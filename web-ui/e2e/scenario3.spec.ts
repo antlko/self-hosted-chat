@@ -6,7 +6,7 @@ test('3. A offline queues 5 messages, reloads, outbox persists; back online: no 
   await send(a, 'first');
   await expect(b.page.locator('.msg .text')).toHaveText(['first']);
   net.off();
-  await expect(a.page.locator('.netbar')).toBeVisible({ timeout: 20_000 });
+  await expect(a.page.locator('.netbar:not(.update-bar)')).toBeVisible({ timeout: 20_000 });
   const msgs = ['q1', 'q2', 'q3', 'q4', 'q5'];
   for (const m of msgs) await send(a, m);
   await expect(a.page.locator('.msg.out .tick[data-status="pending"]')).toHaveCount(5);
