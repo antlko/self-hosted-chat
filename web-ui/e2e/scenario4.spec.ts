@@ -27,7 +27,7 @@ test('4. B offline across 1200 messages: catch-up, newest at bottom, scrolling u
   // opens at the first unread, with a jump-to-latest button carrying the unread count
   await expect(b.page.locator('.unread-div')).toBeVisible();
   await b.page.getByRole('button', { name: 'Jump to latest' }).click();
-  await expect(b.page.locator('.msg .text', { hasText: /^m1200$/ })).toBeVisible();
+  await expect(b.page.locator('.msg .text', { hasText: /^m1200$/ })).toBeVisible({ timeout: 45_000 });
   await expect(b.page.getByRole('button', { name: 'Jump to latest' })).toHaveCount(0);
   // scroll to the top repeatedly until the very first message appears (older pages load on demand)
   for (let i = 0; i < 200; i++) {

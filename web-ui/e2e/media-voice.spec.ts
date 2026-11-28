@@ -1,8 +1,8 @@
 import { expect, pair, test } from './fixtures';
 
 // Firefox does not know the 'microphone' permission name (hence the conditional below).
-// Chromium: its own fake capture device. WebKit: a synthetic stream (e2e/syntheticMedia.ts, installed by fixtures.ts newUser).
-test.use({ launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } });
+// Chromium: its own fake capture device (the launch flags are in playwright.config.ts: Linux WebKit refuses Chromium flags and does not start).
+// WebKit: a synthetic stream (e2e/syntheticMedia.ts, installed by fixtures.ts newUser).
 
 test('hold to record sends; B plays it; slide-left cancels; tap locks', async ({ browser, stack, browserName }, info) => {
   test.setTimeout(120_000);

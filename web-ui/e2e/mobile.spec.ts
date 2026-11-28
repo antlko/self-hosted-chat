@@ -8,7 +8,8 @@ test('mobile: single pane, slide navigation, browser back, no overflow at 320px'
   await expect(main).toBeVisible();
   const vw = await p.evaluate(() => innerWidth);
   // chat is open: main covers the screen
-  expect(await main.evaluate((e) => Math.round(e.getBoundingClientRect().left))).toBe(0);
+  // wait for the slide-in to finish (on a slow machine the first sample is mid-animation)
+  await expect.poll(() => main.evaluate((e) => Math.round(e.getBoundingClientRect().left))).toBe(0);
   await p.getByRole('button', { name: 'Back' }).click();
   await expect(main).toBeHidden();
   await expect(side).toBeVisible();

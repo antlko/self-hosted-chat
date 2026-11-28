@@ -114,6 +114,59 @@ TRUST_CF_CONNECTING_IP=true            # per-user rate limits use the real clien
 
 4. `docker compose up -d`, then read the one-time setup link from `docker compose logs app` (it uses `PUBLIC_URL`) and open it.
 
+### Minimal compose for your own `cloudflared` (copy and run)
+
+One file, no `.env`, no Caddy: app and Postgres only, the app on host port `7771`. Replace the two `CHANGE_ME` values and the URL, point your
+tunnel at `http://<host>:7771` and firewall that port (see below).
+
+```yaml
+services:
+  chat:
+    container_name: chat-app
+    image: ghcr.io/antlko/self-hosted-chat:v1.0.0
+    ports:
+      - '7771:8080'
+    environment:
+      DATABASE_URL: postgres://chat:CHANGE_ME@postgres:5432/chat?sslmode=disable
+      ADDR: ':8080'
+      DATA_DIR: /data
+      PUBLIC_URL: https://chat.example.com
+      TRUST_CF_CONNECTING_IP: 'true'
+      REGISTRATION_MODE: invite
+      MAX_USERS: '0'
+    volumes:
+      - chat_media:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    container_name: chat-postgres
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_PASSWORD: CHANGE_ME
+      POSTGRES_DB: chat
+    volumes:
+      - chat_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U chat -d chat']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  chat_media:
+    name: chat_media
+  chat_pgdata:
+    name: chat_pgdata
+```
+
+Use letters and digits only in the password (it sits inside a URL, e.g. `openssl rand -hex 24`, the same value in both places). Start with
+`docker compose up -d`, then read the one-time setup link from `docker compose logs chat`. Never run `docker compose down -v`.
+
 ### If `cloudflared` runs in its own container (another compose project)
 
 Leave the bundled one off: `COMPOSE_PROFILES=` (empty; add `calls` if you want calls), keep `PUBLIC_URL` and `TRUST_CF_CONNECTING_IP=true`.
