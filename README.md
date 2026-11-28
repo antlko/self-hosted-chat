@@ -56,7 +56,7 @@ container and Caddy, which obtains a Let's Encrypt certificate for `DOMAIN` by i
 > `chat_media`, `caddy_data`, `caddy_config`), so they do not depend on the directory you started from.
 > `scripts/verify-compose.sh` proves this on every release (see [Development](#development)).
 
-Pin a release instead of `latest` for production: `APP_TAG=v1.0.0` in `.env` (`1.0.0` is published too).
+Pin a release instead of `latest` for production: `APP_TAG=v1.0.1` in `.env` (`1.0.1` is published too).
 
 ### Option B: Behind your own reverse proxy
 
@@ -123,7 +123,7 @@ One file, no Caddy: app and Postgres only, the app on host port `7771`. Set `POS
 services:
   chat:
     container_name: chat-app
-    image: ghcr.io/antlko/self-hosted-chat:v1.0.0
+    image: ghcr.io/antlko/self-hosted-chat:v1.0.1
     ports:
       - '7771:8080'
     environment:
