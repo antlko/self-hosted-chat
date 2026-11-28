@@ -10,7 +10,7 @@ test('mobile: single pane, slide navigation, browser back, no overflow at 320px'
   // chat is open: main covers the screen
   // wait for the slide-in to finish (on a slow machine the first sample is mid-animation)
   await expect.poll(() => main.evaluate((e) => Math.round(e.getBoundingClientRect().left))).toBe(0);
-  await p.getByRole('button', { name: 'Back' }).click();
+  await main.getByRole('button', { name: 'Back' }).click(); // scoped: the New chat / Invite panels may still be sliding out
   await expect(main).toBeHidden();
   await expect(side).toBeVisible();
   await expect(p.locator('.row').first()).toBeVisible();

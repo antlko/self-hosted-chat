@@ -262,6 +262,22 @@ export function VirtualList<T>(props: VListProps<T>) {
         const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
         if (smooth && !reduced && dist < s.vh * 4 && 'scrollBehavior' in document.documentElement.style) {
           el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+          // Heights of unmeasured rows are estimates: while the animation runs they get measured and the real bottom moves away,
+          // so the animation can stop short of it. Land exactly once it has stopped.
+          let done = false;
+          const land = () => {
+            if (done) return;
+            done = true;
+            el.removeEventListener('scrollend', land);
+            clearTimeout(timer);
+            if (el.scrollHeight - el.scrollTop - el.clientHeight > 1) {
+              s.stuck = true;
+              s.anchorKey = null;
+              force(0);
+            }
+          };
+          const timer = setTimeout(land, 700);
+          el.addEventListener('scrollend', land);
           return;
         }
         s.stuck = true;

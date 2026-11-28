@@ -432,10 +432,15 @@ func TestDeviceMessagesDeliveredBeforeMsgsAndAcked(t *testing.T) {
 	}
 	// Live forwarding to an online recipient.
 	a.write(map[string]any{"t": "send_dm", "toDevice": us[1].DeviceID, "chatId": chat, "payload": envelope(10)})
-	b2.expect("chat_state")
-	live := b2.expect("dm")
-	if live["id"] == m["id"] {
-		t.Fatal("live dm id")
+	// The hello of b2 may still be flushing its chat_state/msgs frames: skip those, the live dm is the next "dm".
+	var live map[string]any
+	for i := 0; i < 5 && live == nil; i++ {
+		if x := b2.recv(); x["t"] == "dm" {
+			live = x
+		}
+	}
+	if live == nil || live["id"] == m["id"] {
+		t.Fatalf("live dm: %v", live)
 	}
 	// A non-member cannot send a DM into the chat.
 	o := storetest.Register(t, e.st)

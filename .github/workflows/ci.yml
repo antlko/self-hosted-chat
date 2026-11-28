@@ -152,6 +152,8 @@ jobs:
 
   calls:
     name: Calls (real coturn) + coturn script
+    # Slow (real coturn + three browsers): not on every push. Run it by hand (Actions > CI > Run workflow) before a release.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     defaults:

@@ -7,6 +7,7 @@ import { expect, pair, test } from './fixtures';
 test('hold to record sends; B plays it; slide-left cancels; tap locks', async ({ browser, stack, browserName }, info) => {
   test.setTimeout(120_000);
   const { a, b } = await pair(browser, stack, 'Alice', 'Bob', { permissions: browserName === 'firefox' ? [] : ['microphone'] });
+  test.skip(await a.page.evaluate(() => typeof MediaRecorder === 'undefined'), 'this browser build has no MediaRecorder (Playwright WebKit on Linux)');
   let upBytes = 0;
   a.page.on('request', (r) => {
     if (r.method() === 'POST' && r.url().includes('/api/media')) upBytes += (r.postDataBuffer() ?? Buffer.alloc(0)).length;
@@ -47,6 +48,7 @@ test('hold to record sends; B plays it; slide-left cancels; tap locks', async ({
 
 test('microphone denied shows one calm line', async ({ browser, stack }) => {
   const { a } = await pair(browser, stack);
+  test.skip(await a.page.evaluate(() => typeof MediaRecorder === 'undefined'), 'this browser build has no MediaRecorder (Playwright WebKit on Linux)');
   await a.page.evaluate(() => {
     navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no', 'NotAllowedError'));
   });
@@ -58,6 +60,7 @@ test('microphone denied shows one calm line', async ({ browser, stack }) => {
 test('webm/opus voice plays on a browser that cannot play it natively (WASM Opus fallback)', async ({ browser, stack, browserName }) => {
   test.setTimeout(120_000);
   const { a, b } = await pair(browser, stack, 'Alice', 'Bob', { permissions: browserName === 'firefox' ? [] : ['microphone'] });
+  test.skip(await a.page.evaluate(() => typeof MediaRecorder === 'undefined'), 'this browser build has no MediaRecorder (Playwright WebKit on Linux)');
   // A records webm/opus (as old Android does); B behaves like iOS 16.4-18.3: <audio> cannot play webm
   await a.page.evaluate(() => {
     const orig = MediaRecorder.isTypeSupported.bind(MediaRecorder);
