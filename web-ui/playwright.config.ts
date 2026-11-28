@@ -23,7 +23,7 @@ export default defineConfig({
   projects: [
     // opt-in (E2E_FIREFOX=1, needs `npx playwright install firefox`): voice only, with a synthetic microphone (e2e/syntheticMedia.ts)
     ...(process.env.E2E_FIREFOX ? [{ name: 'firefox', use: { ...devices['Desktop Firefox'] }, testMatch: /media-voice\.spec\.ts/ }] : []),
-    { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: ignore(/mobile\.spec\.ts/) },
+    { name: 'chromium', use: { ...devices['Desktop Chrome'], launchOptions: { args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] } }, testIgnore: ignore(/mobile\.spec\.ts/) },
     { name: 'webkit', use: { ...devices['Desktop Safari'] }, testIgnore: ignore(/(mobile|perf)\.spec\.ts/) },
     { name: 'mobile', use: { ...devices['Pixel 7'] }, testMatch: /(mobile|scenario1|screens)\.spec\.ts/ },
     { name: 'mobile-webkit', use: { ...devices['iPhone 14'] }, testMatch: /(mobile|scenario1|screens)\.spec\.ts/ },

@@ -26,8 +26,9 @@ describe.skipIf(!!skipReason())('S2: A sends while B is offline; ticks pending -
     const texts = ['one', 'two', 'three'];
     for (const t of texts) await a.engine.sendText(chatId, t);
 
-    // Right after sendText resolves the messages are sealed + persisted in the outbox and show the clock.
-    expect(await ownStatuses(a, chatId)).toEqual(['pending', 'pending', 'pending']);
+    // Right after sendText resolves the messages are sealed + persisted (clock) and the ack may already have arrived (one check);
+    // nothing can be delivered or read: B is offline.
+    expect((await ownStatuses(a, chatId)).every((s) => s === 'pending' || s === 'sent')).toBe(true);
     expect((await a.store.listOutbox()).length + (await a.messages(chatId)).filter((m) => m.seq !== null && m.kind === 'text').length).toBe(3);
 
     // Server acks: 1 check each; nobody has delivered.

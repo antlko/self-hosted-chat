@@ -114,6 +114,92 @@ TRUST_CF_CONNECTING_IP=true            # per-user rate limits use the real clien
 
 4. `docker compose up -d`, then read the one-time setup link from `docker compose logs app` (it uses `PUBLIC_URL`) and open it.
 
+### Minimal compose for your own `cloudflared` (copy and run)
+
+One file, no Caddy: app and Postgres only, the app on host port `7771`. Set `POSTGRES_PASSWORD` as a variable (Portainer: the stack's
+*Environment variables*; plain compose: `.env` or the shell) and change the URL. Point your tunnel at `http://<host>:7771` and firewall that port (see below).
+
+```yaml
+services:
+  chat:
+    container_name: chat-app
+    image: ghcr.io/antlko/self-hosted-chat:v1.0.0
+    ports:
+      - '7771:8080'
+    environment:
+      DATABASE_URL: postgres://chat:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/chat?sslmode=disable
+      ADDR: ':8080'
+      DATA_DIR: /data
+      PUBLIC_URL: https://chat.example.com
+      TRUST_CF_CONNECTING_IP: 'true'
+      REGISTRATION_MODE: invite
+      MAX_USERS: '0'
+    volumes:
+      - chat_media:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    container_name: chat-postgres
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: chat
+    volumes:
+      - chat_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U chat -d chat']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+volumes:
+  chat_media:
+    name: chat_media
+  chat_pgdata:
+    name: chat_pgdata
+```
+
+Use letters and digits only in the password (it sits inside a URL, e.g. `openssl rand -hex 24`). Portainer "secrets" are Docker Swarm only and the app has no `*_FILE` option, so a stack variable is the way. Start with
+`docker compose up -d`, then read the one-time setup link from `docker compose logs chat`. Never run `docker compose down -v`.
+
+### If `cloudflared` runs in its own container (another compose project)
+
+Leave the bundled one off: `COMPOSE_PROFILES=` (empty; add `calls` if you want calls), keep `PUBLIC_URL` and `TRUST_CF_CONNECTING_IP=true`.
+Your tunnel must reach `app:8080`. Pick one way; compose loads `docker-compose.override.yml` by itself, so the main file stays untouched.
+
+**Shared network (the app stays unpublished).** Put your cloudflared container on a network, e.g. `docker network create proxy`
+(or use the one it is already on), then:
+
+```yaml
+# docker-compose.override.yml
+services:
+  app:
+    networks: [default, proxy]
+networks:
+  proxy:
+    external: true
+```
+
+In the tunnel's public hostname use **`http://chat-app:8080`** (the container name resolves on the shared network).
+
+**Published port (like most single-service compose files).**
+
+```yaml
+# docker-compose.override.yml
+services:
+  app:
+    ports:
+      - '8080:8080'
+```
+
+Tunnel URL: `http://<host LAN or docker gateway IP>:8080`. Firewall that port so only the cloudflared host can reach it: anyone who can
+connect directly bypasses Cloudflare, and the app trusts forwarded client IPs from private peers.
+
 What works with no further settings: the session cookie is `Secure` (the browser is on HTTPS; you do **not** need `INSECURE_COOKIES`),
 the `Origin` check passes (cloudflared forwards the public `Host`), WebSockets work through the tunnel (the app pings every 25 s,
 well inside Cloudflare's idle limit), uploads go in segments of at most 1 MiB (8 MiB server cap), far below Cloudflare's request body limit
