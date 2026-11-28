@@ -116,8 +116,8 @@ TRUST_CF_CONNECTING_IP=true            # per-user rate limits use the real clien
 
 ### Minimal compose for your own `cloudflared` (copy and run)
 
-One file, no `.env`, no Caddy: app and Postgres only, the app on host port `7771`. Replace the two `CHANGE_ME` values and the URL, point your
-tunnel at `http://<host>:7771` and firewall that port (see below).
+One file, no Caddy: app and Postgres only, the app on host port `7771`. Set `POSTGRES_PASSWORD` as a variable (Portainer: the stack's
+*Environment variables*; plain compose: `.env` or the shell) and change the URL. Point your tunnel at `http://<host>:7771` and firewall that port (see below).
 
 ```yaml
 services:
@@ -127,7 +127,7 @@ services:
     ports:
       - '7771:8080'
     environment:
-      DATABASE_URL: postgres://chat:CHANGE_ME@postgres:5432/chat?sslmode=disable
+      DATABASE_URL: postgres://chat:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/chat?sslmode=disable
       ADDR: ':8080'
       DATA_DIR: /data
       PUBLIC_URL: https://chat.example.com
@@ -146,7 +146,7 @@ services:
     image: postgres:17-alpine
     environment:
       POSTGRES_USER: chat
-      POSTGRES_PASSWORD: CHANGE_ME
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
       POSTGRES_DB: chat
     volumes:
       - chat_pgdata:/var/lib/postgresql/data
@@ -164,7 +164,7 @@ volumes:
     name: chat_pgdata
 ```
 
-Use letters and digits only in the password (it sits inside a URL, e.g. `openssl rand -hex 24`, the same value in both places). Start with
+Use letters and digits only in the password (it sits inside a URL, e.g. `openssl rand -hex 24`). Portainer "secrets" are Docker Swarm only and the app has no `*_FILE` option, so a stack variable is the way. Start with
 `docker compose up -d`, then read the one-time setup link from `docker compose logs chat`. Never run `docker compose down -v`.
 
 ### If `cloudflared` runs in its own container (another compose project)
