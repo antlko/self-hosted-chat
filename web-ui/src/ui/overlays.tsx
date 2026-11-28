@@ -42,6 +42,7 @@ let wired = false;
 export function initOverlays(): void {
   if (wired) return;
   wired = true;
+  addEventListener('keydown', onWindowKey);
   addEventListener('popstate', () => {
     const have = hs()?.ov ?? 0;
     while (overlays.peek().length > have) removeTop();
@@ -70,13 +71,26 @@ export function trapFocus(root: HTMLElement, e: KeyboardEvent): void {
   }
 }
 
+function closeLayer(o: Overlay): void {
+  const i = overlays.peek().indexOf(o);
+  if (i < 0) return;
+  if (i === overlays.peek().length - 1 && (hs()?.ov ?? 0) >= i + 1) history.back();
+  else overlays.value = overlays.peek().filter((x) => x !== o);
+}
+
+/** Escape closes the top layer wherever the keyboard focus is (focus can leave the dialog, e.g. when media loads). */
+function onWindowKey(e: KeyboardEvent): void {
+  if (e.key !== 'Escape' || e.defaultPrevented) return;
+  const cur = overlays.peek();
+  const top = cur[cur.length - 1];
+  if (!top) return;
+  e.preventDefault();
+  closeLayer(top);
+}
+
 function Layer({ o, top }: { o: Overlay; top: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
-  const close = () => {
-    const i = overlays.peek().indexOf(o);
-    if (i === overlays.peek().length - 1 && (hs()?.ov ?? 0) >= i + 1) history.back();
-    else overlays.value = overlays.peek().filter((x) => x !== o);
-  };
+  const close = () => closeLayer(o);
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     ref.current?.focus({ preventScroll: true });

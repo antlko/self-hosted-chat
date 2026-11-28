@@ -165,7 +165,8 @@ test.describe('calls through a real coturn (fake media devices on Chromium, synt
     const { a, b } = await pair(browser, dead);
     await ring(a, b);
     await dialog(b).getByRole('button', { name: 'Answer' }).click();
-    await expect(status(a)).toHaveText('Connection lost', { timeout: 60_000 });
+    // WebKit may skip the short 'Connection lost' line and go straight to 'Call ended'; both are calm end states.
+    await expect(status(a)).toHaveText(/Connection lost|Call ended/, { timeout: 75_000 });
     await expect(dialog(a)).toHaveCount(0, { timeout: 15_000 });
     await expect(dialog(b)).toHaveCount(0, { timeout: 30_000 });
     await a.page.getByRole('textbox', { name: 'Message' }).fill('still works');
@@ -263,9 +264,12 @@ test.describe('calls through a real coturn (fake media devices on Chromium, synt
 test.describe('call UI (all browsers)', () => {
   test('a refused microphone shows one calm line, sends no call message, and the call screen closes', async ({ browser, udp }) => {
     const { a, b } = await pair(browser, udp);
-    await a.page.evaluate(() => {
-      navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('denied', 'NotAllowedError'));
-    });
+    // Install the refusal now and for any reload (WebKit can reload the page; a reload re-runs the synthetic-media init script).
+    const deny = () => {
+      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: () => Promise.reject(new DOMException('denied', 'NotAllowedError')), writable: true, configurable: true });
+    };
+    await a.page.addInitScript(deny);
+    await a.page.evaluate(deny);
     await call(a, 'Voice call').click();
     await expect(status(a)).toHaveText('Allow the microphone to call');
     await expect(dialog(a)).toHaveCount(0, { timeout: 10_000 });

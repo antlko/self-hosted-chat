@@ -105,6 +105,17 @@ describe('overlays', () => {
       }, 50),
     );
   });
+  it('Escape closes the top layer even when the keyboard focus is outside the dialog', async () => {
+    initOverlays();
+    let closed = 0;
+    openOverlay({ id: 'viewer', label: 'Viewer', render: () => <button type="button">x</button>, onClose: () => closed++ });
+    expect(overlays.value.length).toBe(1);
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(overlays.value.length).toBe(0);
+    expect(closed).toBe(1);
+  });
   it('trapFocus wraps Tab at both ends', () => {
     const root = document.createElement('div');
     root.innerHTML = '<button id="a"></button><button id="b"></button>';
