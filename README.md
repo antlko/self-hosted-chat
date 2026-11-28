@@ -114,6 +114,39 @@ TRUST_CF_CONNECTING_IP=true            # per-user rate limits use the real clien
 
 4. `docker compose up -d`, then read the one-time setup link from `docker compose logs app` (it uses `PUBLIC_URL`) and open it.
 
+### If `cloudflared` runs in its own container (another compose project)
+
+Leave the bundled one off: `COMPOSE_PROFILES=` (empty; add `calls` if you want calls), keep `PUBLIC_URL` and `TRUST_CF_CONNECTING_IP=true`.
+Your tunnel must reach `app:8080`. Pick one way; compose loads `docker-compose.override.yml` by itself, so the main file stays untouched.
+
+**Shared network (the app stays unpublished).** Put your cloudflared container on a network, e.g. `docker network create proxy`
+(or use the one it is already on), then:
+
+```yaml
+# docker-compose.override.yml
+services:
+  app:
+    networks: [default, proxy]
+networks:
+  proxy:
+    external: true
+```
+
+In the tunnel's public hostname use **`http://chat-app:8080`** (the container name resolves on the shared network).
+
+**Published port (like most single-service compose files).**
+
+```yaml
+# docker-compose.override.yml
+services:
+  app:
+    ports:
+      - '8080:8080'
+```
+
+Tunnel URL: `http://<host LAN or docker gateway IP>:8080`. Firewall that port so only the cloudflared host can reach it: anyone who can
+connect directly bypasses Cloudflare, and the app trusts forwarded client IPs from private peers.
+
 What works with no further settings: the session cookie is `Secure` (the browser is on HTTPS; you do **not** need `INSECURE_COOKIES`),
 the `Origin` check passes (cloudflared forwards the public `Host`), WebSockets work through the tunnel (the app pings every 25 s,
 well inside Cloudflare's idle limit), uploads go in segments of at most 1 MiB (8 MiB server cap), far below Cloudflare's request body limit
