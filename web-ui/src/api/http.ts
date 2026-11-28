@@ -1,0 +1,114 @@
+import { ApiError } from '../engine/errors';
+import type { ChatKind, InviteInfo, JoinResponse, MeResponse, RegisterRequest, RegisterResponse, WireBundle, WireSpk } from './types';
+
+export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal; credentials?: 'same-origin' | 'include' | 'omit' }) => Promise<{
+  ok: boolean;
+  status: number;
+  text(): Promise<string>;
+}>;
+
+export interface ApiClientOptions {
+  /** '' for same-origin (browser) or e.g. 'http://127.0.0.1:8080' (tests). No trailing slash. */
+  baseUrl: string;
+  fetch: FetchLike;
+  timeoutMs?: number;
+  /**
+   * Called once when an authenticated call gets 401. Resolve true after a successful silent re-login
+   * and the call is retried once.
+   */
+  reauth?: () => Promise<boolean>;
+}
+
+/** Typed REST client for docs/BACKEND.md. All failures are ApiError (status 0 = network). */
+export class ApiClient {
+  constructor(private readonly o: ApiClientOptions) {}
+
+  private async raw<T>(method: string, path: string, body?: unknown): Promise<T> {
+    const ctl = new AbortController();
+    const timer = globalThis.setTimeout(() => ctl.abort(), this.o.timeoutMs ?? 15_000);
+    try {
+      const res = await this.o.fetch(this.o.baseUrl + path, {
+        method,
+        credentials: 'same-origin',
+        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: ctl.signal,
+      });
+      const text = await res.text();
+      let json: unknown;
+      if (text) {
+        try {
+          json = JSON.parse(text);
+        } catch {
+          json = undefined;
+        }
+      }
+      if (!res.ok) {
+        const code = typeof (json as { error?: unknown })?.error === 'string' ? (json as { error: string }).error : 'unknown';
+        throw new ApiError(res.status, code);
+      }
+      return json as T;
+    } catch (e) {
+      if (e instanceof ApiError) throw e;
+      throw new ApiError(0, 'network');
+    } finally {
+      globalThis.clearTimeout(timer);
+    }
+  }
+
+  private async authed<T>(method: string, path: string, body?: unknown): Promise<T> {
+    try {
+      return await this.raw<T>(method, path, body);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401 && this.o.reauth && (await this.o.reauth())) return this.raw<T>(method, path, body);
+      throw e;
+    }
+  }
+
+  register(req: RegisterRequest): Promise<RegisterResponse> {
+    return this.raw('POST', '/api/register', req);
+  }
+  challenge(deviceId: string): Promise<{ nonce: string; expiresInSec: number }> {
+    return this.raw('POST', '/api/auth/challenge', { deviceId });
+  }
+  login(deviceId: string, nonce: string, sig: string): Promise<{ userId: string; deviceId: string }> {
+    return this.raw('POST', '/api/auth/login', { deviceId, nonce, sig });
+  }
+  logout(): Promise<void> {
+    return this.raw('POST', '/api/logout');
+  }
+  me(): Promise<MeResponse> {
+    return this.raw('GET', '/api/me');
+  }
+  getBundle(deviceId: string): Promise<WireBundle> {
+    return this.authed('GET', `/api/devices/${deviceId}/bundle`);
+  }
+  putPrekey(spk: WireSpk): Promise<void> {
+    return this.authed('PUT', '/api/prekeys', { spk });
+  }
+  createChat(kind: ChatKind): Promise<{ chatId: string; kind: ChatKind }> {
+    return this.authed('POST', '/api/chats', { kind });
+  }
+  createInvite(id: string, chatId: string, expiresInSec?: number): Promise<{ id: string; chatId: string; expiresAt: string | number }> {
+    return this.authed('POST', '/api/invites', { id, chatId, expiresInSec });
+  }
+  /** Unauthenticated lookup; includes the inviter's bundle. */
+  getInvite(id: string): Promise<InviteInfo> {
+    return this.raw('GET', `/api/invites/${id}`);
+  }
+  joinInvite(id: string, proof: string): Promise<JoinResponse> {
+    return this.authed('POST', `/api/invites/${id}/join`, { proof });
+  }
+  deleteInvite(id: string): Promise<void> {
+    return this.authed('DELETE', `/api/invites/${id}`);
+  }
+  leaveChat(chatId: string): Promise<void> {
+    return this.authed('DELETE', `/api/chats/${chatId}/members/me`);
+  }
+  removeMember(chatId: string, userId: string): Promise<void> {
+    return this.authed('DELETE', `/api/chats/${chatId}/members/${userId}`);
+  }
+  turn(): Promise<{ username: string; password: string; ttl: number; urls: string[] }> {
+    return this.authed('GET', '/api/turn');
+  }
+}

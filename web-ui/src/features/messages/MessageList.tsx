@@ -1,0 +1,187 @@
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { engine, onChatMessages } from '../../app/state';
+import { dayLabel } from '../../app/format';
+import type { ChatSummary, MessageView } from '../../engine';
+import { lang, t } from '../../i18n';
+import { IconDown } from '../../ui/Icons';
+import { VirtualList, type VListApi, type VListViewport } from '../../ui/VirtualList';
+import { Bubble, sameMessage } from './Bubble';
+import { type Item, buildItems } from './grouping';
+
+const PAGE = 40;
+const WINDOW = 80;
+
+export function mergeLatest(prev: MessageView[], page: MessageView[]): { list: MessageView[]; added: MessageView[] } {
+  const firstSeq = page.find((m) => m.seq !== null)?.seq ?? undefined;
+  const older = prev.filter((m) => m.seq !== null && (firstSeq === undefined || m.seq < firstSeq));
+  const byKey = new Map(prev.map((m) => [m.key, m] as const));
+  const ids = new Set(prev.map((m) => m.clientMsgId));
+  const added: MessageView[] = [];
+  const list = page.map((m) => {
+    if (!byKey.has(m.key) && !ids.has(m.clientMsgId)) added.push(m);
+    const o = byKey.get(m.key);
+    return o && sameMessage(o, m) ? o : m;
+  });
+  return { list: older.length ? [...older, ...list] : list, added };
+}
+
+const isItem = (i: Item): i is Extract<Item, { t: 'msg' }> => i.t === 'msg';
+
+export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { current: VListApi | null } }) {
+  const chatId = chat.chatId;
+  const [messages, setMessages] = useState<MessageView[] | null>(null);
+  const [hasMore, setHasMore] = useState(false);
+  const [unreadFrom, setUnreadFrom] = useState<string | null>(null);
+  const [atBottom, setAtBottom] = useState(true);
+  const [live, setLive] = useState('');
+  const fresh = useRef(new Set<string>());
+  const loadingOlder = useRef(false);
+  const reported = useRef(0);
+  const initialUnread = useRef(chat.unread);
+  const loaded = useRef(false);
+  const msgsRef = useRef<MessageView[]>([]);
+  msgsRef.current = messages ?? [];
+  void lang.value;
+
+  // initial load + live refresh (coalesced: one in flight, one queued)
+  useEffect(() => {
+    let alive = true;
+    let busy = false;
+    let again = false;
+    loaded.current = false;
+    reported.current = 0;
+    const refresh = async () => {
+      if (busy) {
+        again = true;
+        return;
+      }
+      busy = true;
+      try {
+        const page = await engine.loadLatest(chatId, loaded.current ? WINDOW : 50);
+        if (!alive) return;
+        if (!loaded.current) {
+          loaded.current = true;
+          setMessages(page.messages);
+          setHasMore(page.hasMore);
+          const u = initialUnread.current;
+          if (u > 0) {
+            const inc = page.messages.filter((m) => !m.outgoing && m.seq !== null && !['meta', 'profile', 'member_add'].includes(m.kind));
+            const first = inc[Math.max(0, inc.length - u)];
+            if (first) setUnreadFrom(first.key);
+          }
+        } else {
+          const { list, added } = mergeLatest(msgsRef.current, page.messages);
+          if (added.length) {
+            for (const m of added) {
+              const k = m.outgoing ? `o:${m.clientMsgId}` : m.key;
+              fresh.current.add(k);
+              setTimeout(() => fresh.current.delete(k), 700);
+            }
+            const lastIn = [...added].reverse().find((m) => !m.outgoing && m.kind === 'text' && m.state === 'ok');
+            const txt = (lastIn?.body as { text?: string } | null)?.text;
+            if (txt) setLive(txt);
+          }
+          setMessages(list);
+          if (!msgsRef.current.some((m) => m.seq !== null)) setHasMore(page.hasMore);
+        }
+      } finally {
+        busy = false;
+        if (again && alive) {
+          again = false;
+          void refresh();
+        }
+      }
+    };
+    void refresh();
+    const off = onChatMessages(chatId, () => void refresh());
+    return () => {
+      alive = false;
+      off();
+    };
+  }, [chatId]);
+
+  const items = useMemo(() => (messages ? buildItems(messages, { unreadFromKey: unreadFrom }) : []), [messages, unreadFrom]);
+  const names = useMemo(() => new Map(chat.members.map((m) => [m.userId, m.name ?? ''] as const)), [chat.members]);
+  const itemsRef = useRef(items);
+  itemsRef.current = items;
+
+  const onViewport = (v: VListViewport) => {
+    setAtBottom(v.atBottom);
+    const its = itemsRef.current;
+    // read cursor: highest sequenced message in view
+    for (let i = Math.min(v.last, its.length - 1); i >= v.first && i >= 0; i--) {
+      const it = its[i]!;
+      if (isItem(it) && it.msg.seq !== null) {
+        if (it.msg.seq > reported.current) {
+          reported.current = it.msg.seq;
+          engine.reportViewed(chatId, it.msg.seq);
+        }
+        break;
+      }
+    }
+    // older page near the top
+    if (v.first <= 6 && hasMore && !loadingOlder.current) {
+      const firstSeq = msgsRef.current.find((m) => m.seq !== null)?.seq ?? undefined;
+      if (firstSeq !== undefined) {
+        loadingOlder.current = true;
+        engine
+          .loadBefore(chatId, firstSeq, PAGE)
+          .then((p) => {
+            const have = new Set(msgsRef.current.map((m) => m.key));
+            setMessages([...p.messages.filter((m) => !have.has(m.key)), ...msgsRef.current]);
+            setHasMore(p.hasMore);
+          })
+          .catch(() => undefined)
+          .finally(() => {
+            loadingOlder.current = false;
+          });
+      }
+    }
+  };
+
+  const onClick = (e: MouseEvent) => {
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-retry]');
+    if (el) void engine.retrySend(el.dataset.retry!);
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const el = (e.target as HTMLElement).closest<HTMLElement>('[data-retry]');
+    if (el) {
+      e.preventDefault();
+      void engine.retrySend(el.dataset.retry!);
+    }
+  };
+
+  if (!messages) return <div class="vl" />;
+  const initial = unreadFrom ? ({ key: 'unread', offset: 48 } as const) : 'bottom';
+  return (
+    <div class="msglist" onClick={onClick} onKeyDown={onKey}>
+      <VirtualList<Item>
+        key={chatId}
+        items={items}
+        keyOf={(i) => i.key}
+        estimate={56}
+        initial={initial}
+        apiRef={apiRef}
+        onViewport={onViewport}
+        isHeader={(i) => i.t === 'date'}
+        label={chat.title ?? t('chats.untitled')}
+        render={(it) => {
+          if (it.t === 'date') return <div class="date"><span>{dayLabel(it.ts)}</span></div>;
+          if (it.t === 'unread') return <div class="unread-div"><span>{t('msg.new')}</span></div>;
+          const sender = chat.kind === 'group' && it.first && !it.msg.outgoing ? names.get(it.msg.senderUserId) || null : null;
+          return <Bubble msg={it.msg} first={it.first} last={it.last} fresh={fresh.current.has(it.key)} sender={sender} locale={lang.value} />;
+        }}
+      />
+      {!atBottom && (
+        <button type="button" class="jump" aria-label={t('chat.jump')} onClick={() => apiRef.current?.scrollToBottom(true)}>
+          <IconDown />
+          {chat.unread > 0 && <span class="badge">{chat.unread > 99 ? '99+' : chat.unread}</span>}
+        </button>
+      )}
+      <div class="sr-only" role="status" aria-live="polite">
+        {live}
+      </div>
+    </div>
+  );
+}

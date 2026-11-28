@@ -1,0 +1,80 @@
+name: Publish Docker image
+
+# Releases are cut by tag, not by push: `git tag v0.1.0 && git push origin v0.1.0`.
+# CI already builds the image on every push to prove the single-binary path still
+# works; this workflow is the only one that publishes.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+# Least privilege: the workflow token can read the repo and write packages (GHCR), nothing else.
+permissions:
+  contents: read
+  packages: write
+
+# Never two publishes of the same ref at once; a running publish is not cancelled halfway.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # Only tag pushes and manual runs publish. There is deliberately no pull_request trigger above.
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    steps:
+      - uses: actions/checkout@v5
+
+      # QEMU is what makes the linux/arm64 leg possible. The Go stage
+      # cross-compiles natively (CGO is off, every dependency is pure Go), so
+      # emulation only ever runs the distroless layer.
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          # moneyfly uses a PAT secret (GLOGIN_TOKEN); the built-in GITHUB_TOKEN
+          # is enough for pushing to this repository's own package.
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Docker metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          # Lowercase. Placeholder owner: change to your GitHub user/org.
+          images: ghcr.io/antlko/self-hosted-chat
+          labels: |
+            org.opencontainers.image.title=self-hosted-chat
+            org.opencontainers.image.description=Self-hosted end-to-end encrypted chat
+            org.opencontainers.image.licenses=MIT
+          # `latest` is pinned to tag pushes deliberately. The usual
+          # `enable={{is_default_branch}}` never fires under a `tags:` trigger.
+          tags: |
+            type=ref,event=tag
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=sha,format=short
+
+      - name: Build and push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          # Without this every published image reports its version as "dev":
+          # the Dockerfile bakes VERSION into the binary via -ldflags -X.
+          build-args: VERSION=${{ github.ref_name }}
+          tags: ${{ steps.meta.outputs.tags }}
+          # OCI labels (title, source, revision, version, created, licenses) come from the metadata step.
+          labels: ${{ steps.meta.outputs.labels }}
+          # Supply-chain evidence stored next to the image in GHCR (inspect: docker buildx imagetools inspect <image>).
+          provenance: mode=max
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

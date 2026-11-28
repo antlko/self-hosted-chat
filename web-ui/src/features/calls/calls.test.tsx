@@ -1,0 +1,164 @@
+import { fireEvent, render, screen } from '@testing-library/preact';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { IDLE, type CallState } from '../../calls/types';
+import type { ChatSummary, MessageView } from '../../engine';
+
+const h = vi.hoisted(() => ({
+  state: null as unknown as { value: CallState },
+  mgr: { decline: vi.fn(), accept: vi.fn(), hangup: vi.fn(), setMuted: vi.fn(), setCameraOff: vi.fn(), flipCamera: vi.fn() },
+  startCall: vi.fn(),
+}));
+vi.mock('./core', async () => {
+  const { signal: sig } = await import('@preact/signals');
+  const { IDLE: idle } = await import('../../calls/types');
+  h.state = sig({ ...idle });
+  return { callState: h.state, manager: () => h.mgr };
+});
+vi.mock('./loader', () => ({ startCall: h.startCall }));
+
+import { callsAvailable, inCall } from './host';
+import { CallButtons } from './CallButtons';
+import { CallBubble } from './CallBubble';
+import { CallScreen } from './CallScreen';
+import { DirectToggle } from './DirectToggle';
+import { iceMode } from '../../calls/rtc';
+import { recordOutcome, resetLogCache } from './log';
+import { setDict } from '../../i18n';
+
+const chat = (over: Partial<ChatSummary> = {}): ChatSummary =>
+  ({
+    chatId: 'c1',
+    kind: 'direct',
+    state: 'active',
+    blockedBy: [],
+    members: [
+      { userId: 'me', self: true, left: false },
+      { userId: 'peer', self: false, left: false, name: 'Anna' },
+    ],
+    title: 'Anna',
+    ...over,
+  }) as unknown as ChatSummary;
+
+const st = (p: Partial<CallState>): void => {
+  h.state.value = { ...IDLE, ...p };
+};
+
+beforeEach(() => {
+  setDict({});
+  callsAvailable.value = true;
+  inCall.value = false;
+  h.startCall.mockClear();
+  Object.values(h.mgr).forEach((f) => f.mockClear());
+  st({});
+  localStorage.clear();
+  resetLogCache();
+});
+
+describe('call buttons', () => {
+  it('start an audio or a video call in a direct chat', () => {
+    render(<CallButtons chat={chat()} />);
+    fireEvent.click(screen.getByLabelText('Voice call'));
+    expect(h.startCall).toHaveBeenLastCalledWith('c1', 'peer', false);
+    fireEvent.click(screen.getByLabelText('Video call'));
+    expect(h.startCall).toHaveBeenLastCalledWith('c1', 'peer', true);
+  });
+  it('render nothing in groups, closed chats, blocked chats, without calls support or with a call running', () => {
+    for (const c of [chat({ kind: 'group' }), chat({ state: 'left' }), chat({ blockedBy: ['peer'] })]) {
+      const { container, unmount } = render(<CallButtons chat={c} />);
+      expect(container.querySelector('button')).toBeNull();
+      unmount();
+    }
+    callsAvailable.value = false;
+    const a = render(<CallButtons chat={chat()} />);
+    expect(a.container.querySelector('button')).toBeNull();
+    a.unmount();
+    callsAvailable.value = true;
+    inCall.value = true;
+    const b = render(<CallButtons chat={chat()} />);
+    expect(b.container.querySelectorAll('button:disabled')).toHaveLength(2);
+  });
+});
+
+describe('call screen', () => {
+  it('incoming: only accept and decline, both wired', () => {
+    st({ phase: 'incoming', callId: 'x', chatId: 'c1', peerUserId: 'peer', video: false });
+    render(<CallScreen />);
+    expect(screen.getByRole('status').textContent).toBe('Incoming call');
+    expect(screen.queryByLabelText('Mute')).toBeNull();
+    fireEvent.click(screen.getByLabelText('Answer'));
+    expect(h.mgr.accept).toHaveBeenCalled();
+    fireEvent.click(screen.getByLabelText('Decline'));
+    expect(h.mgr.decline).toHaveBeenCalled();
+  });
+  it('outgoing: calling line and one hang up button', () => {
+    st({ phase: 'outgoing', callId: 'x', chatId: 'c1', peerUserId: 'peer', outgoing: true });
+    render(<CallScreen />);
+    expect(screen.getByRole('status').textContent).toBe('Calling…');
+    fireEvent.click(screen.getByLabelText('End call'));
+    expect(h.mgr.hangup).toHaveBeenCalled();
+  });
+  it('active audio call: timer, mute toggle, no camera controls', () => {
+    st({ phase: 'active', callId: 'x', chatId: 'c1', peerUserId: 'peer', startedAt: Date.now() - 65_000 });
+    render(<CallScreen />);
+    expect(screen.getByRole('status').textContent).toBe('1:05');
+    fireEvent.click(screen.getByLabelText('Mute'));
+    expect(h.mgr.setMuted).toHaveBeenCalledWith(true);
+    expect(screen.queryByLabelText('Camera off')).toBeNull();
+  });
+  it('active video call shows camera controls', () => {
+    st({ phase: 'active', video: true, callId: 'x', chatId: 'c1', peerUserId: 'peer', startedAt: Date.now() });
+    render(<CallScreen />);
+    fireEvent.click(screen.getByLabelText('Camera off'));
+    expect(h.mgr.setCameraOff).toHaveBeenCalledWith(true);
+  });
+  it('reconnecting shows the calm state; end reasons show one line and no buttons', () => {
+    st({ phase: 'reconnecting', callId: 'x', chatId: 'c1', peerUserId: 'peer', startedAt: Date.now() });
+    const r = render(<CallScreen />);
+    expect(screen.getByRole('status').textContent).toBe('Reconnecting…');
+    r.unmount();
+    for (const [reason, text] of [['busy', 'Busy'], ['declined', 'Declined'], ['noanswer', 'No answer'], ['denied', 'Allow the microphone to call']] as const) {
+      st({ phase: 'ended', endReason: reason, callId: 'x', chatId: 'c1', peerUserId: 'peer' });
+      const x = render(<CallScreen />);
+      expect(screen.getByRole('status').textContent).toBe(text);
+      expect(x.container.querySelector('button')).toBeNull();
+      x.unmount();
+    }
+  });
+});
+
+describe('call bubble', () => {
+  const msg = (o: Partial<MessageView>): MessageView =>
+    ({ kind: 'call', outgoing: false, body: { v: 1, t: 'call', callId: 'cid', callKey: 'k', video: false }, ...o }) as unknown as MessageView;
+  it('plain entry without a recorded outcome', () => {
+    render(<CallBubble msg={msg({})} />);
+    expect(screen.getByText('Voice call')).toBeTruthy();
+  });
+  it('missed incoming call, declined, no answer and duration', () => {
+    recordOutcome('cid', { reason: 'missed', outgoing: false, durationMs: 0 });
+    const a = render(<CallBubble msg={msg({})} />);
+    expect(screen.getByText('Missed call')).toBeTruthy();
+    a.unmount();
+    recordOutcome('cid', { reason: 'noanswer', outgoing: true, durationMs: 0 });
+    const b = render(<CallBubble msg={msg({ outgoing: true })} />);
+    expect(screen.getByText('No answer')).toBeTruthy();
+    b.unmount();
+    recordOutcome('cid', { reason: 'hangup', outgoing: true, durationMs: 83_000 });
+    render(<CallBubble msg={msg({ outgoing: true, body: { v: 1, t: 'call', callId: 'cid', callKey: 'k', video: true } as never })} />);
+    expect(screen.getByText('Video call · 1:23')).toBeTruthy();
+  });
+});
+
+
+describe('direct connection setting', () => {
+  it('toggles relay-only off and on, and hides without calls support', () => {
+    const r = render(<DirectToggle />);
+    expect(iceMode()).toBe('relay');
+    fireEvent.click(screen.getByLabelText('Direct connection'));
+    expect(iceMode()).toBe('all');
+    fireEvent.click(screen.getByLabelText('Direct connection'));
+    expect(iceMode()).toBe('relay');
+    r.unmount();
+    callsAvailable.value = false;
+    expect(render(<DirectToggle />).container.querySelector('input')).toBeNull();
+  });
+});

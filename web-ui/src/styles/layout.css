@@ -1,0 +1,160 @@
+/* App shell: two panes on wide screens, one sliding pane on phones. */
+.app {
+  position: fixed;
+  inset-inline: 0;
+  inset-block-start: var(--app-top, 0px);
+  block-size: var(--app-h, 100dvh);
+  display: grid;
+  grid-template-columns: var(--sidebar-w, 340px) 0 minmax(0, 1fr);
+  overflow: hidden;
+  background: var(--bg);
+}
+.sidebar {
+  min-inline-size: 260px;
+  max-inline-size: 480px;
+  position: relative;
+  background: var(--bg);
+  border-inline-end: 1px solid var(--line);
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+}
+.main {
+  position: relative;
+  min-inline-size: 0;
+  min-block-size: 0;
+  background: var(--chat-bg);
+}
+.placeholder {
+  block-size: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--text-2);
+  font-size: 15px;
+}
+.resizer {
+  position: relative;
+  z-index: 6;
+  inline-size: 10px;
+  margin-inline-start: -5px;
+  touch-action: none;
+  cursor: col-resize;
+}
+.resizer::after {
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 4px;
+  inline-size: 2px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity var(--dur-fast);
+}
+.resizer:hover::after,
+.resizer.drag::after,
+.resizer:focus-visible::after {
+  opacity: 1;
+}
+.resizer:focus-visible {
+  outline: none;
+}
+
+/* screens (new chat, info, settings, ...) */
+.screen {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  inline-size: min(100%, 440px);
+  z-index: 20;
+  background: var(--bg);
+  border-inline-start: 1px solid var(--line);
+  box-shadow: -6px 0 24px rgba(0, 0, 0, 0.12);
+  animation: slide-in var(--dur) var(--ease) both;
+}
+.screen.leaving {
+  animation: slide-out var(--dur) var(--ease) both;
+  pointer-events: none;
+}
+.screen-body {
+  block-size: 100%;
+  display: flex;
+  flex-direction: column;
+  outline: none;
+}
+.screen-scroll {
+  flex: 1;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px;
+  padding-block-end: calc(16px + var(--safe-b));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 56px;
+  padding-inline: 8px;
+  padding-block-start: var(--safe-t);
+  background: var(--bg);
+  border-block-end: 1px solid var(--line);
+  flex: none;
+}
+.bar h1,
+.bar h2 {
+  font-size: 19px;
+  font-weight: 700;
+  flex: 1;
+  min-inline-size: 0;
+  padding-inline-start: 8px;
+}
+
+@media (max-width: 767.98px) {
+  .app {
+    display: block;
+  }
+  .sidebar,
+  .main {
+    position: absolute;
+    inset: 0;
+    min-inline-size: 0;
+    max-inline-size: none;
+    border: 0;
+  }
+  .resizer {
+    display: none;
+  }
+  .sidebar {
+    transition: transform var(--dur) var(--ease);
+  }
+  .main {
+    transform: translateX(100%);
+    visibility: hidden;
+    transition: transform var(--dur) var(--ease), visibility 0s linear var(--dur);
+  }
+  .app[data-view='chat'] .main {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--dur) var(--ease), visibility 0s;
+  }
+  .app[data-view='chat'] .sidebar {
+    transform: translateX(-22%);
+  }
+  .screen {
+    inline-size: 100%;
+    border: 0;
+    box-shadow: none;
+  }
+}
+@media (min-width: 768px) {
+  .chat-bar .back {
+    display: none;
+  }
+  .shield-text {
+    display: inline;
+  }
+}

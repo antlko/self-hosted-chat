@@ -1,0 +1,17 @@
+.idea/
+.vscode/
+.DS_Store
+.env
+*.log
+
+# build output
+/bin/
+web-ui/node_modules/
+web-ui/dist/
+web-ui/coverage/
+# embedded SPA is copied here by `make build` / the Dockerfile
+backend/internal/webui/dist/*
+!backend/internal/webui/dist/.gitkeep
+
+# orchestrator working notes (local only)
+.agent-context/

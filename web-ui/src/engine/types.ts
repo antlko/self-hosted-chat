@@ -1,0 +1,194 @@
+/** Public engine types: options, events, views. See docs/CLIENT-ENGINE.md. */
+import type { EnvSources } from '../api/env';
+import type { FetchLike } from '../api/http';
+import type { ConnectionState, WebSocketFactory } from '../api/ws';
+import type { SpkPolicy } from '../session/session';
+import type { DecryptBackend } from '../sync/decrypt';
+import type { OutgoingStatus } from '../sync/status';
+import type { ChatKindT, ChatState, LocalStore, MessageRecord, MessageState, TrustLevel } from '../store/types';
+import type { MessageBody, MessageKind } from './body';
+import type { EngineErrorCode } from './errors';
+import type { LockProvider } from './locks';
+import type { Timers } from './util';
+
+export interface HighWaterStore {
+  /** False for memory-only stores: marks do not survive a restart, so chains are rotated on the first seal afterwards. */
+  readonly durable?: boolean;
+  get(key: string): Promise<number | undefined> | number | undefined;
+  set(key: string, n: number): Promise<void> | void;
+}
+
+export type { ConnectionState, OutgoingStatus, TrustLevel, ChatKindT, ChatState, MessageBody, MessageKind, MessageState, MessageRecord };
+
+export interface EngineOptions {
+  store: LocalStore;
+  /** '' = same origin (browser). Tests: 'http://127.0.0.1:PORT'. No trailing slash. */
+  baseUrl?: string;
+  /** Exact Origin the server sees (signed into login). Default: `location.origin`. Required outside a browser. */
+  origin?: string;
+  /** Default: global fetch. Node tests inject a wrapper that adds Origin + cookie jar. */
+  fetch?: FetchLike;
+  /** Default: `new WebSocket(url)`. Node tests inject a `ws` based factory with Origin + cookie headers. */
+  webSocket?: WebSocketFactory;
+  /** Default: derived from baseUrl/origin. */
+  wsUrl?: string;
+  /** online / visibilitychange / pageshow sources. Default: browserEnv(). */
+  env?: EnvSources;
+  timers?: Timers;
+  now?: () => number;
+  random?: () => number;
+  /** Where decrypt+verify runs. Default: inline on the calling thread; a Worker-backed implementation can be injected. */
+  decrypt?: DecryptBackend;
+  /** Search-indexing hook: called after decrypted messages were committed locally. */
+  onMessagesStored?: (batch: StoredBatch) => void;
+  /** PBKDF2 iterations for app-lock (default 600000). Tests lower it. */
+  lockIterations?: number;
+  /** Minimum iterations accepted when unlocking (default 600000). */
+  minIterations?: number;
+  spkPolicy?: Partial<SpkPolicy>;
+  /** Sender-key rotation thresholds (defaults: 1000 messages, 7 days). */
+  rotation?: { maxMessages?: number; maxAgeMs?: number };
+  /** `navigator.storage` equivalent; `persist()` is called (guarded) after onboarding. */
+  storage?: { persist?: () => Promise<boolean> } | null;
+  /** Monotonic per-chain high-water marks, stored SEPARATELY from the (restorable) store; default: IndexedDB database 'hw', else localStorage, else memory (+ rotate after restart). */
+  highWater?: HighWaterStore;
+  /** Exclusive per-account lock provider (default: Web Locks). Inject `new MemoryLocks()` to simulate tabs. */
+  locks?: LockProvider;
+  /** UNSAFE with several tabs: run without Web Locks (tests, single-tab embeds). Default false: without Web Locks the engine is read-only (tabState 'unsupported'). */
+  allowUnlockedSingleTab?: boolean;
+  /** Catch-up watchdog: a pull (hello page / sync_more) with no reply for this long is re-requested once, then the socket is reconnected (default 8000 ms). */
+  syncWatchdogMs?: number;
+  /** Cap on stored-but-undecryptable messages per chat before back-pressure (default 2000). */
+  maxPending?: number;
+  /** Trailing debounce for read cursors (default 300 ms). */
+  readDebounceMs?: number;
+  /** Coalescing window for delivered acks (default 100 ms). */
+  ackDebounceMs?: number;
+  /** Delay before re-sending an outbox item the server answered with rate_limited/internal (default 3000 ms). */
+  sendRetryMs?: number;
+  /** Client-side frame budget (server allows 30/s, burst 60). Default 25/s, burst 50. */
+  sendRatePerSec?: number;
+  /** Test-only hooks. */
+  testHooks?: { dropIncoming?: (frame: { t: string; [k: string]: unknown }) => boolean };
+}
+
+export interface StoredBatch {
+  chatId: string;
+  /** Decrypted messages (state 'ok') that were just committed, own and incoming, ascending by seq. */
+  messages: MessageRecord[];
+}
+
+export interface EngineEvents {
+  /** Websocket state. */
+  connection: { state: ConnectionState; attempt: number; retryInMs?: number };
+  /** Session state changed (unregistered/locked/ready). */
+  session: { state: 'unregistered' | 'locked' | 'ready' };
+  /** Chat list data changed (order, previews, unread, members, trust, titles). Re-read with listChats()/getChat(). */
+  chats: { chatIds: string[] };
+  /** Message data changed for a chat. `added`: new rows; `updated`: existing rows changed (decrypted, failed, outbox state);
+   *  `status`: only tick state changed (receipts, sent acks). */
+  messages: { chatId: string; change: 'added' | 'updated' | 'status'; seqs: number[]; clientMsgIds: string[] };
+  /** Same batches as onMessagesStored. */
+  stored: StoredBatch;
+  /** A member's identity key changed. Sending to the listed chats is blocked until acceptKeyChange(userId). */
+  keyChange: { userId: string; chatIds: string[] };
+  /** I was removed from the chat by its admin (or the server says I am not a member). */
+  removed: { chatId: string };
+  /** A new group member is waiting for vouch/acceptance (see `acceptMember`). */
+  newMemberPending: { chatId: string; userId: string };
+  /** Tab role changed: only the 'active' engine seals, sends, acks and does key work; 'passive' is read-only until the lock frees; 'unsupported' = no Web Locks (read-only for good). */
+  tabState: { state: 'active' | 'passive' | 'unsupported'; lockMode: 'webLocks' | 'memory' | 'none' };
+  /** Sender key rotated (policy, removal, rollback, key change). */
+  rotation: { chatId: string; reason: RotationReason; skId: number };
+  /** Ephemeral call signalling relayed by the server (opaque, sealed by the calls stage). */
+  call: { fromUser: string; fromDevice: string; callId: string; blob: Uint8Array };
+  /** Non-fatal problem worth surfacing or logging (never contains secrets). */
+  error: { code: EngineErrorCode | string; message: string; chatId?: string; ref?: string };
+}
+
+export type RotationReason = 'removal' | 'leave' | 'periodic-count' | 'periodic-time' | 'rollback' | 'unverifiable' | 'key-change' | 'manual';
+
+export interface MemberView {
+  userId: string;
+  deviceId: string;
+  name?: string;
+  role: 'admin' | 'member';
+  left: boolean;
+  self: boolean;
+  trust: TrustLevel | 'self';
+  /** A different key was announced and not accepted yet. */
+  keyChanged: boolean;
+  /** New/unauthenticated member (group): no sender key is sent to them and their messages wait until a verified inviter vouches or `acceptMember()`. */
+  newMemberPending: boolean;
+}
+
+export interface ChatSummary {
+  chatId: string;
+  kind: ChatKindT;
+  state: ChatState;
+  /** Group name (from the admin's `meta` message), or null. */
+  name: string | null;
+  /** Display title: group name, else peer name(s) from `profile` messages; null when still unknown. */
+  title: string | null;
+  role: 'admin' | 'member';
+  unread: number;
+  lastActivityTs: number;
+  lastMessage: { kind: MessageKind; preview: string; ts: number; outgoing: boolean; status?: OutgoingStatus } | null;
+  members: MemberView[];
+  /** No other active member yet ("Waiting for someone to join"). */
+  waitingForJoin: boolean;
+  /** userIds whose changed key blocks sending; empty = not blocked. */
+  blockedBy: string[];
+  /** Catch-up of this chat stalled (server kept answering hasMore without progress). */
+  syncStalled: boolean;
+  draft: string;
+}
+
+export interface MessageView {
+  /** Unique list key: `chatId:seq` for stored messages, `pending:<clientMsgId>` while only in the outbox (it changes once, when the seq is assigned). */
+  key: string;
+  chatId: string;
+  /** null while the message is only in the outbox. */
+  seq: number | null;
+  clientMsgId: string;
+  senderUserId: string;
+  outgoing: boolean;
+  ts: number;
+  kind: MessageKind;
+  body: MessageBody | null;
+  /** 'pending-decrypt': stored, waiting for the sender key; 'failed': could not be decrypted/verified (see reason). */
+  state: MessageState;
+  reason?: string;
+  /** Tick state; only for own messages. */
+  status?: OutgoingStatus;
+  /** Outbox failure code for status 'failed'. */
+  failure?: string;
+}
+
+export interface MessagePage {
+  /** Ascending by seq; outbox (not yet sequenced) messages come last. */
+  messages: MessageView[];
+  /** More (older) messages exist locally before the first returned stored message. */
+  hasMore: boolean;
+}
+
+export interface SafetyInfo {
+  userId: string;
+  /** 12 groups of 5 digits separated by spaces. */
+  digits: string;
+  /** "sn1:" + 60 digits, for QR comparison. */
+  qrPayload: string;
+  trust: TrustLevel;
+  /** True when the number was computed for a NEW (unaccepted) key. */
+  forPendingKey: boolean;
+  fingerprint: string;
+}
+
+export interface InvitePreview {
+  inviteId: string;
+  kind: 'chat' | 'registration';
+  chatKind: ChatKindT | null;
+  expiresAt: string | number;
+  /** Hex fingerprint of the inviter's identity key (already checked against the code). */
+  inviterFingerprint: string;
+}

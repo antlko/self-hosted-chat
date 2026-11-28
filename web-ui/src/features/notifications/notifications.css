@@ -1,0 +1,52 @@
+.notif-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: 44px;
+}
+.notif-hint {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.share-hint {
+  vertical-align: -3px;
+  margin-inline: 2px;
+}
+.switch {
+  position: relative;
+  inline-size: 46px;
+  block-size: 28px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--input-bg);
+  padding: 0;
+  transition: background-color var(--dur-fast);
+}
+.switch .knob {
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--shadow);
+  transition: transform var(--dur-fast);
+}
+.switch[aria-checked='true'] {
+  background: var(--accent);
+}
+.switch[aria-checked='true'] .knob {
+  transform: translateX(18px);
+}
+[dir='rtl'] .switch[aria-checked='true'] .knob {
+  transform: translateX(-18px);
+}
+.switch:disabled {
+  opacity: 0.5;
+}
+.update-bar .btn {
+  min-block-size: 0;
+  padding-block: 0;
+}

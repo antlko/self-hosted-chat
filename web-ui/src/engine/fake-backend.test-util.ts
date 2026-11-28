@@ -1,0 +1,131 @@
+/** Minimal in-process stand-in for the server: enough REST + WS to unit-test the outbox without a network. */
+import type { FetchLike } from '../api/http';
+import type { ClientFrame, ServerFrame } from '../api/types';
+import type { WebSocketFactory, WebSocketLike } from '../api/ws';
+import { newUuid } from './util';
+
+export class FakeSocket implements WebSocketLike {
+  readyState = 0;
+  onopen: ((ev: unknown) => void) | null = null;
+  onmessage: ((ev: { data: unknown }) => void) | null = null;
+  onclose: ((ev: { code?: number }) => void) | null = null;
+  onerror: ((ev: unknown) => void) | null = null;
+  constructor(private readonly be: FakeBackend) {
+    setTimeout(() => {
+      if (this.be.down) return this.drop();
+      this.readyState = 1;
+      this.onopen?.({});
+    }, 1);
+  }
+  send(data: string): void {
+    this.be.onClient(this, JSON.parse(data) as ClientFrame);
+  }
+  close(): void {
+    this.readyState = 3;
+    this.be.sockets.delete(this);
+  }
+  push(f: ServerFrame): void {
+    setTimeout(() => this.readyState === 1 && this.onmessage?.({ data: JSON.stringify(f) }), 0);
+  }
+  drop(): void {
+    this.readyState = 3;
+    this.be.sockets.delete(this);
+    this.onclose?.({ code: 1006 });
+  }
+}
+
+export class FakeBackend {
+  userId = newUuid();
+  deviceId = '';
+  sockets = new Set<FakeSocket>();
+  down = false;
+  holdAcks = false;
+  /** clientMsgId -> error code to answer with instead of `sent`. */
+  failWith = new Map<string, string>();
+  failNext: string | undefined;
+  /** Every `send` frame received, duplicates included. */
+  received: { chatId: string; clientMsgId: string; envelope: string }[] = [];
+  private seqs = new Map<string, number>();
+  private bySender = new Map<string, number>();
+  private held: ServerFrame[] = [];
+  frames: ClientFrame[] = [];
+  /** deviceId -> bundle served by GET /api/devices/{id}/bundle. */
+  bundles = new Map<string, unknown>();
+  /** Optional per-frame interceptor (return true = handled, no default reply). */
+  intercept?: (s: FakeSocket, f: ClientFrame) => boolean;
+
+  fetch: FetchLike = async (url, init) => {
+    const path = url.replace(/^https?:\/\/[^/]+/, '');
+    const body = init?.body ? (JSON.parse(init.body) as Record<string, unknown>) : {};
+    const ok = (status: number, json: unknown) => ({ ok: status < 300, status, text: async () => JSON.stringify(json) });
+    if (this.down) throw new Error('down');
+    if (path === '/api/register') {
+      this.deviceId = body.deviceId as string;
+      return ok(201, { userId: this.userId, deviceId: this.deviceId, role: 'admin' });
+    }
+    if (path === '/api/me') return ok(200, { userId: this.userId, deviceId: this.deviceId, role: 'admin' });
+    if (path === '/api/chats' && init?.method === 'POST') return ok(201, { chatId: newUuid(), kind: body.kind });
+    const m = /^\/api\/devices\/([^/]+)\/bundle$/.exec(path);
+    if (m && this.bundles.has(m[1]!)) return ok(200, this.bundles.get(m[1]!));
+    return ok(404, { error: 'not_found' });
+  };
+
+  webSocket: WebSocketFactory = () => {
+    const s = new FakeSocket(this);
+    this.sockets.add(s);
+    return s;
+  };
+
+  onClient(s: FakeSocket, f: ClientFrame): void {
+    this.frames.push(f);
+    if (this.intercept?.(s, f)) return;
+    switch (f.t) {
+      case 'hello':
+        s.push({ t: 'welcome', serverTime: Date.now(), userId: this.userId, deviceId: this.deviceId });
+        return;
+      case 'sync_more':
+        if (f.ref?.startsWith('sync:')) s.push({ t: 'msgs', chatId: f.chatId, items: [], hasMore: false });
+        return;
+      case 'ping':
+        s.push({ t: 'pong' });
+        return;
+      case 'send': {
+        this.received.push({ chatId: f.chatId, clientMsgId: f.clientMsgId, envelope: f.envelope });
+        const code = this.failWith.get(f.clientMsgId) ?? this.failNext;
+        if (code) {
+          this.failNext = undefined;
+          s.push({ t: 'error', code, ref: f.clientMsgId });
+          return;
+        }
+        const key = `${f.chatId}/${f.clientMsgId}`;
+        let seq = this.bySender.get(key);
+        if (seq === undefined) {
+          seq = (this.seqs.get(f.chatId) ?? 0) + 1;
+          this.seqs.set(f.chatId, seq);
+          this.bySender.set(key, seq);
+        }
+        const sent: ServerFrame = { t: 'sent', clientMsgId: f.clientMsgId, chatId: f.chatId, seq, ts: Date.now() };
+        if (this.holdAcks) this.held.push(sent);
+        else s.push(sent);
+        return;
+      }
+      default:
+    }
+  }
+
+  /** Push a (possibly hostile) server frame to the connected client. */
+  inject(f: ServerFrame): void {
+    [...this.sockets][0]?.push(f);
+  }
+  releaseAcks(): void {
+    this.holdAcks = false;
+    const s = [...this.sockets][0];
+    for (const f of this.held.splice(0)) s?.push(f);
+  }
+  dropAll(): void {
+    for (const s of [...this.sockets]) s.drop();
+  }
+  get distinctSent(): number {
+    return new Set(this.received.map((r) => r.clientMsgId)).size;
+  }
+}

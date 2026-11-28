@@ -1,0 +1,231 @@
+# Client engine (S4a): public API for the UI
+
+Headless, framework-free TypeScript in `web-ui/src/{engine,api,sync,store,session}`. The UI imports from
+`web-ui/src/engine` (`import { Engine, MemoryStore, openIdbStore, ... } from '../engine'`) and never touches crypto, REST or
+WebSocket frames. Crypto (`web-ui/src/crypto`) is used as-is. Design background: `ARCHITECTURE.md`, `PROTOCOL.md`,
+`BACKEND.md`; storage decision: `decisions/ADR-001-local-store.md`.
+
+## 1. Quick start
+
+```ts
+const store = await openIdbStore('chat');            // or new MemoryStore()
+const engine = await Engine.create({ store });      // browser: same-origin fetch / WebSocket / window events by default
+
+if (engine.sessionState === 'unregistered') {
+  // /setup#<token>  -> { setupToken }       /j#<code> -> { inviteCode }
+  await engine.onboard({ inviteCode, displayName: 'Ann' });   // throws EngineError('INVITE_FP_MISMATCH') on a bad fingerprint
+} else if (engine.sessionState === 'locked') {
+  await engine.unlock(passphrase);                           // EngineError('WRONG_PASSPHRASE')
+}
+await engine.start();                                        // login (silent) + websocket with backoff
+
+engine.subscribe((type, payload) => { /* 'chats' | 'messages' | 'connection' | ... */ });
+const list = engine.listChats();                             // sorted, newest activity first
+const page = await engine.loadLatest(chatId, 50);            // { messages, hasMore }
+await engine.sendText(chatId, 'hello');                      // resolves once sealed + persisted in the outbox
+```
+
+## 2. Lifecycle
+
+| State (`engine.sessionState`) | Meaning | Next step |
+|---|---|---|
+| `unregistered` | no identity yet | `onboard()` |
+| `locked` | app-lock enabled, LDK not in memory | `unlock(passphrase)` |
+| `ready` | identity + LDK available | `start()` |
+
+`Engine.create(opts)` opens the session from the store (no network). `start()` loads local state, runs silent re-login if the
+cookie is gone (challenge-response; REST calls that get 401 also re-login once and retry), opens the websocket and keeps it
+alive until `stop()`. `stop()` is idempotent and awaits in-flight frame handling; a new `Engine.create` on the same store
+resumes exactly where the old one stopped (outbox is resent byte-identically). `lock()` stops and forgets the LDK.
+`logoutAndWipe()` stops the engine, runs the `onWipe` hooks, calls `/api/logout` (best effort, 4 s cap) and clears the store (account is unrecoverable in v1). Settings, *Erase this device* (`src/app/erase.ts`) wraps it and also deletes everything the engine does not own (see SECURITY.md section 6).
+
+`onboard({setupToken | inviteCode, displayName?})`:
+* generates IK + SPK + device key + LDK (non-extractable keys), registers, calls `navigator.storage.persist()` (guarded);
+* with an invite code it first does the unauthenticated lookup and the **fingerprint-prefix check: mismatch = hard stop**
+  (`INVITE_FP_MISMATCH`, nothing registered/consumed). A chat invite then also joins the chat (returns `chatId`).
+* a failed attempt keeps the generated keys (retry reuses them); if a previous attempt succeeded but its reply was lost, the
+  409 is recovered through a login.
+
+Browser vs tests: `baseUrl` (default `''`), `origin` (default `location.origin`, signed into the login challenge), `fetch`,
+`webSocket` (factory), `env` (online / visibility / pageshow sources, default `browserEnv()`), `timers`, `now`, `random`.
+Node tests inject a cookie-jar `fetch`, a `ws` based factory and `ManualEnv` (see `engine/integration/harness.ts`).
+
+## 3. Engine API (`engine.ts`)
+
+App-lock (do offer it at onboarding): `onboard({appLock:{passphrase}})`, `setAppLock({enabled, passphrase})`, `appLockStatus {enabled, locked}`. **Without app-lock the LDK is wrapped only by a device key stored beside the data, which protects against casual reads but not against someone with access to the unlocked profile.** With it, `lock()` stops the engine and clears chats/outbox/keys from memory; `unlock()` reloads.
+
+Session: `sessionState`, `connectionState`, `me {userId, deviceId, role, fingerprint}`, `onboard`, `unlock`, `lock`,
+`enableAppLock(pass)`, `disableAppLock(pass)`, `appLockEnabled`, `requestPersistence()`, `start`, `stop`, `reconnect`, `logoutAndWipe`.
+
+Chats: `listChats(): ChatSummary[]`, `getChat(id)`, `createChat('direct'|'group', name?)`, `createInvite(chatId, ttlSec?)`
+(`{code, inviteId, expiresAt}`; link = `https://host/j#<code>`), `revokeInvite(code)`, `previewInvite(code)`, `joinWithInvite(code)`
+(registered users), `leaveChat`, `removeMember(chatId, userId)` (group admin).
+
+Trust: `acceptMember(chatId, userId)` (explicit trust for a new group member, see below), `getSafetyNumber(userId)` -> `{digits, qrPayload, trust, forPendingKey, fingerprint}`, `verifyContact(userId, scannedQr?)`
+(returns false when the scanned payload differs), `acceptKeyChange(userId)`.
+
+Messages: `sendText(chatId, text)` -> clientMsgId, `retrySend(id)`, `discardFailed(id)`, `loadLatest(chatId, n)`,
+`loadBefore(chatId, seq, n)` -> `MessagePage {messages (ascending), hasMore}` (outbox messages are appended last, `seq: null`),
+`setOpenChat(chatId|null)`, `reportViewed(chatId, seq)`, `setDraft(chatId, text)`.
+
+Profile / calls: `getProfile`, `setProfile({name, avatar?})` (sent encrypted into every active chat), `sendCallSignal(toUser, callId, blob)`.
+
+`subscribe((type, payload) => ...)` / `engine.events.on(type, cb)`.
+
+## 4. Events (`EngineEvents`)
+
+| Event | Payload | Use |
+|---|---|---|
+| `connection` | `{state: 'stopped'\|'connecting'\|'connected'\|'waiting', attempt, retryInMs?}` | offline banner |
+| `session` | `{state}` | lock screen |
+| `chats` | `{chatIds}` | re-read `listChats()`/`getChat()` (order, title, unread, preview, members, trust, blocked, draft) |
+| `messages` | `{chatId, change: 'added'\|'updated'\|'status', seqs, clientMsgIds}` | refresh the open chat; `status` = ticks only |
+| `stored` | `{chatId, messages}` | decrypted messages committed (same data as `onMessagesStored`): **search indexing hook** |
+| `newMemberPending` | `{chatId, userId}` | a new group member waits for a vouch or `acceptMember` (also `MemberView.newMemberPending`) |
+| `keyChange` | `{userId, chatIds}` | show the blocking banner |
+| `removed` | `{chatId}` | removed by the admin |
+| `rotation` | `{chatId, reason, skId}` | diagnostics |
+| `call` | `{fromUser, fromDevice, callId, blob}` | S7 signalling (opaque) |
+| `error` | `{code, message, chatId?, ref?}` | non-fatal; never contains secrets |
+
+Events are coarse invalidations: re-query the engine (it keeps chat/member/contact/outbox state in memory; messages come from the store).
+
+## 5. Views
+
+`ChatSummary`: `chatId, kind, state ('active'|'left'|'removed'), name, title (group name or peer name from `profile` messages, null
+if unknown yet), role, unread, lastActivityTs, lastMessage {kind, preview, ts, outgoing, status?}, members [{userId, name?, role,
+left, self, trust ('verified'|'vouched'|'unverified'|'awaiting'|'rejected'|'self'), keyChanged}], waitingForJoin, blockedBy [userId], draft`.
+
+`MessageView`: `key` (`chatId:seq` for stored messages, `pending:<clientMsgId>` while only in the outbox; it changes once when the seq is assigned; `clientMsgId` is a separate field and may legitimately repeat under another seq), `seq|null`, `senderUserId`, `outgoing`, `ts`, `kind`,
+`body`, `state` (`'ok'|'pending-decrypt'|'failed'`, with `reason`), `status` (own messages), `failure`.
+
+**Ticks** (`status`): `pending` clock (in outbox) -> `sent` 1 check -> `delivered` 2 grey (every eligible other member's
+delivered_seq >= seq) -> `read` 2 accent (any eligible member's read_seq >= seq). Eligible = not me, not left, `joinedSeq < seq`.
+`failed`: outbox item the server refused (code in `failure`). Pure function: `outgoingStatus()` in `sync/status.ts`.
+
+**Message kinds** (`engine/body.ts`): `text`, `meta` (group name), `profile`, `member_add` (inviter's vouch), `call` are built;
+`photo`/`file`/`voice` are typed only. Only `text/photo/file/voice/call` count for unread and previews; render `member_add`/`meta`/
+`profile` as system lines or hide them. Messages that cannot be decrypted yet are `state: 'pending-decrypt'` (placeholder, no body);
+they are retried automatically and flip to `ok`/`failed` with a `messages` `updated` event.
+
+## 6. Read cursors
+
+The UI reports what the user actually sees; the engine applies the rules: `setOpenChat(chatId)` when a chat is on screen,
+`reportViewed(chatId, maxVisibleSeq)` from the viewport observer (call it freely). A read cursor is sent only if the app is visible
+(`env.isVisible()`) and the chat is open, 300 ms after the last report (trailing debounce). `unread` drops accordingly. Delivered acks
+are automatic (store-then-ack, coalesced ~100 ms).
+
+## 7. Trust, safety number, key change
+
+Levels: `verified` (invite-paired: invitee checked the fingerprint prefix, inviter checked the join proof, or user compared the
+number), `vouched`, `unverified` (explicitly accepted by the user; direct chats fall back to it), `awaiting` (**every other group member
+announced by the server starts here**: no sender key is sent to them and their messages stay `pending-decrypt`; UI: `newMemberPending`),
+`rejected` (invalid proof / vouch mismatch).
+
+**Vouch rule** (no server-claimed roles are ever used): a `member_add` message makes a member `vouched` only if its signer
+is a contact at level `verified` (i.e. authenticated out of band: the inviter we checked by fingerprint prefix, a joiner whose join proof we
+verified, or someone the user verified by safety number) and the fingerprint inside matches the key the server announced. When an inviter
+verifies a joiner it vouches for the joiner AND lists the other trusted members (`others`), so a new member can authenticate existing
+members without any manual step. Vouches that arrive before the member is announced are kept (persisted in settings `earlyVouches`).
+Anything else (e.g. a ghost member injected by the server) stays `awaiting` until `acceptMember(chatId, userId)`.
+
+If the server later announces another identity key for a member, `blockedBy` lists them, `keyChange` fires, `sendText` throws
+`KEY_CHANGE_BLOCKED` (`error.data.userIds`) and already queued messages are held. `acceptKeyChange(userId)` pins the new key at
+`unverified`, rotates our sender keys and resumes sending.
+
+## 8. Errors
+
+`EngineError.code`: `NOT_REGISTERED, ALREADY_REGISTERED, LOCKED, WRONG_PASSPHRASE, BAD_INVITE, INVITE_INVALID, INVITE_FP_MISMATCH,
+ALREADY_MEMBER, CHAT_FULL, REGISTRATION_REJECTED, KEY_CHANGE_BLOCKED, CHAT_CLOSED, NOT_FOUND, NOT_ADMIN, NOT_GROUP, MESSAGE_TOO_LARGE,
+BAD_ARGUMENT, AUTH, OFFLINE, SERVER, STORE, INTERNAL`. `data` carries non-secret details. REST failures inside the engine are mapped
+to these; `ApiError` (status 0 = network) is internal.
+
+## 9. Behaviour worth knowing
+
+* **Rollback protection:** (1) while connected but not caught up (hello burst unfinished, cursor < server last seq, a pull in flight) new messages are queued UNSEALED (`outbox.unsealed`, body encrypted at rest) and sealed after catch-up, so a restored old chain is detected from our own messages on the server first; (2) a monotonic high-water mark per `(chat, skId)` is kept OUTSIDE the store (`highWater` option; default localStorage, else memory) and checked before every seal, so a restored store that is behind forces rotation even when sending offline. Supply a persistent `highWater` in the browser build.
+* **Ordering:** per chat the outbox is sent in order; an item that is backed off (`rate_limited`/`internal`, `sendRetryMs`) blocks everything newer in the same chat (other chats continue). Frames already in flight when the error arrives cannot be recalled (pipelining, <= 64 unacked).
+* **Back-pressure:** at most 2000 undecryptable-yet messages per chat are stored; beyond that, messages are NOT stored (the contiguous cursor and the delivered ack stop before them, nothing is lost) and are pulled again when the backlog drains.
+* **Hostile-server hygiene:** receipts and chat_state cursors are clamped to the chat's last seq, chat_state with `joinedSeq > lastSeq` is ignored, a `hasMore` page without progress stops the pull (`SYNC_STALLED`, `ChatSummary.syncStalled`). A forged `removed`/`member leave` cannot be distinguished from a real one (no signature on server events): the chat then shows as closed.
+* **Outbox:** `sendText` seals once (counter consumed), commits `outbox` row + advanced chain state in ONE store write, then the flush
+  loop sends (<= 64 unacked, <= 25 frames/s, nothing before the hello burst is processed). Retransmission re-sends identical bytes with the
+  same clientMsgId; the server answers `sent` idempotently. A UI "retry" for failed items is `retrySend`.
+* **Receive:** `hello` carries contiguous cursors; pages (<= 500) are pulled with `sync_more`; decrypt+verify runs in batches of 100 through
+  `DecryptBackend` (inline now; job/result are structured-cloneable for a Worker); each batch is committed, then acked. Gap (`seq > cursor+1`)
+  -> `sync_more`. Dedupe by `(chatId, seq)`.
+* **Keys:** per-chat sender chain; rotated on removal/leave/key change (mandatory), after 1000 messages or 7 days, and when our own
+  messages on the server prove the local chain state was rolled back (restore from backup). SKDs travel via `send_dm`; receiver chains are keyed
+  `(senderDevice, skId)` and the last 3 per sender are kept. The SKD rewind rule (`shouldInstallSkd`) is enforced.
+* **SPK:** newest prekey older than 7 days is rotated (persist, then publish); retired private keys are deleted after 30 days. Policy via `spkPolicy`.
+* **Memory:** chats/members/contacts/outbox live in memory; messages never (store queries); held dms <= 500; pending-decrypt per chat <= 2000.
+
+## 10. Store interface
+
+`store/types.ts` (`LocalStore`): atomic `apply(ops)`, point/range reads, `queryMessages`, `listPending`, `listOutbox`, secrets by prefix. Implementations:
+`openIdbStore(name)`, `MemoryStore` (+ `snapshot()/fromSnapshot()` for restore tests). A conformance suite runs against both.
+
+## 11. Tests and how to run them
+
+```
+cd web-ui && npm ci
+npx vitest run                  # unit tests (store conformance x2, status machine, backoff, ws client, outbox idempotency, session, decrypt worker shape)
+npx tsc --noEmit && npm run lint
+npm run test:integration        # real Go backend + throwaway Postgres (docker); skipped with a message if docker or go is missing
+```
+The integration suite (`engine/integration/*.itest.ts`, one file per scenario) builds `backend/cmd/server` into a temp dir, starts ONE
+`postgres:17-alpine` container (random loopback port, tmpfs data, no volumes, removed afterwards), creates a database per test file and runs 2-4
+engines with in-memory stores against the binary. It never touches `chat_*` volumes or other containers.
+
+## 12. Backend gaps and assumptions found (not patched)
+
+1. `member{op:"join"}` carries no `joinedSeq`; the engine estimates it with the highest seq it has seen and corrects it on the next `chat_state`. Adding `joinedSeq` to the frame would remove the estimate.
+2. No signal for "you were removed while offline": the engine probes chats missing from the hello burst with `sync_more` and treats `not_member` as removal. A `removed` replay (or a terminator frame for the hello burst) would be cleaner; today the end of the burst is detected with a `ping` sentinel whose `pong` is assumed to follow the burst.
+3. Browsers cannot see a 401 on a websocket upgrade: the engine checks `GET /api/me` before each (re)connect and logs in silently when needed.
+4. Dropping the *last* live frame is undetectable until the next frame or reconnect (no periodic last_seq heartbeat).
+5. Rate limits shape the client: 30 frames/s (hence the client pacer), 5 registrations/h/IP, 30 websocket upgrades/min/IP.
+
+## 13. Known limitations
+
+* Message bodies, previews, drafts, profile and contact names are LDK-encrypted per record (ADR-001); ids/seq/timestamps/membership are not. Without app-lock the LDK itself is only device-key wrapped.
+* Existing group members become trusted for a joiner only through the verified inviter's `others` vouch (or `acceptMember`); if the inviter is offline right after the join they stay `awaiting`.
+* Messages sealed before a member joined but sent after the join cannot be read by that member (`REPLAY`, shown as `failed`).
+* After a restore from backup, own messages that the backup lacks appear as `failed` placeholders (`OWN_UNKNOWN`): their content is not recoverable.
+* The Worker decrypt backend, media kinds, search, calls and push are later stages; only the hooks/types exist.
+
+## 14. Changes in round 2 (review fixes; all additive unless marked CHANGED)
+
+**Types / options (`EngineOptions`)**: `highWater?: HighWaterStore` (default: separate IndexedDB database `hw`, else localStorage, else memory),
+`locks?: LockProvider` (default: Web Locks; `MemoryLocks` for tests), `allowUnlockedSingleTab?: boolean` (UNSAFE with several tabs; tests/single-tab embeds), `maxPending?`, `sendRetryMs?`.
+Exports: `MemoryLocks` (+ `revoke()` test hook), `WebLocksProvider`, `noLocks` (`engine/locks.ts`; `BroadcastLockProvider` was removed), `MemoryHighWater`, `IdbHighWater`, `LocalStorageHighWater` (`engine/highwater.ts`), `SealedStore` (`store/sealed.ts`).
+
+**Engine API**
+* `engine.tabState: 'active' | 'passive' | 'unsupported'` (CHANGED: gained `'unsupported'`) and event `tabState {state, lockMode: 'webLocks'|'memory'|'none'}`. The lock `engine:<userId>` is taken when a registered, unlocked engine opens
+  (`create`/`onboard`/`unlock`/`start`) and released by `stop()`/`lock()`. **Passive** engines are read-only: `listChats/getChat/loadLatest/loadBefore/getSafetyNumber` work on the
+  state loaded at open; every mutating call (`sendText`, `retrySend`, `discardFailed`, `createChat`, `createInvite`, `revokeInvite`, `joinWithInvite`, `leaveChat`, `removeMember`,
+  `acceptMember`, `acceptKeyChange`, `verifyContact`, `setProfile`, `setDraft`) throws `EngineError('PASSIVE_TAB')`; `reportViewed` is ignored; `sendCallSignal` returns false; no socket is opened.
+  When the active tab goes away the passive engine is promoted automatically: it reloads its state from the store, emits `tabState: active` and connects. UI: show a read-only banner on `passive`.
+  **Without Web Locks** (not expected on iOS 16.4+/Android 7+ with updated browsers) the engine is `tabState: 'unsupported'`: read-only for good, mutating calls throw `PASSIVE_TAB` (`error.data.tabState === 'unsupported'`), no socket. `allowUnlockedSingleTab: true` makes it `active` without coordination and re-reads sender state from the store before every seal (unsafe with several tabs).
+  If the lock is lost (stolen/revoked) the engine turns `passive` immediately, stops its socket, in-flight seals refuse to apply/send, and it queues for the lock again. `stop()`/`lock()`/`logoutAndWipe()` first mark the engine passive, drain every in-flight chat task (seal, trySeal, rotate, distribute) and only then release the lock. Acquisition is a single shared in-flight promise, so create/onboard/unlock/start can overlap safely. High-water read -> seal -> write -> persist all run inside the chat mutex.
+* New error code `PASSIVE_TAB`. New rotation reason `'unverifiable'`. New events/warnings (`error` event codes): `HIGHWATER_UNAVAILABLE`, `HIGHWATER_WRITE_FAILED`, `BAD_CHAT_STATE`, `SYNC_STALLED`, `PENDING_BACKLOG`, `JOIN_PROOF_INVALID`, `VOUCH_MISMATCH`.
+* **High-water fail-closed:** a sender chain that already issued counters but has no readable mark (no storage in a Worker, throwing `get`, mark never persisted, store restored) is rotated before the first seal of the run (`rotation` reason `unverifiable`, or `rollback` if the mark is ahead). A throwing `set` never blocks sending: one warning, rotation after the next restart.
+* `engine.acceptMember(chatId, userId)`, `MemberView.newMemberPending`, event `newMemberPending`, `ChatSummary.syncStalled`; `onboard({appLock})`, `setAppLock`, `appLockStatus` (round 1).
+* **Chat-level trust (CHANGED semantics of `newMemberPending`/`acceptMember`):** each chat keeps a trusted member set (`ChatRecord.trustedUsers`, always set; legacy records are migrated on load to `[self]` + verified contacts, never trust-all): the creator, the verified inviter, joiners whose join proof we verified, members vouched by a verified signer, or accepted by `acceptMember`. Any other member the server announces (new users, KNOWN contacts added to another group, a third member of a direct chat) is `newMemberPending`: no sender key is sent to them and their messages stay `pending-decrypt`. The kind of an existing chat can never change (`BAD_CHAT_STATE`).
+* **CHANGED `MessageView.key`:** `chatId:seq` (stored) or `pending:<clientMsgId>` (outbox). `loadLatest` no longer drops a message that moves outbox -> store while the page is being read.
+* A stalled catch-up (`SYNC_STALLED`) keeps new messages queued unsealed (visible as `pending`); it clears on the next reconnect.
+* Store: `LocalStore.existingSeqs(chatId, seqs)` (new method, implemented by both stores); `OutboxRecord.unsealed`, `ChatRecord.trustedUsers` (new optional fields); all content fields are sealed by `SealedStore` (ADR-001).
+
+## 15. Public facade for features (S9)
+Features never reach into the engine. `engine.internals` (the raw context) is a diagnostics handle for engine tests only; an eslint rule (`no-restricted-syntax`, `web-ui/eslint.config.js`) and a test (`src/engine/internals-usage.test.ts`) fail the build when it is used outside `src/engine/`, `*.test.*` files and the legacy allowlist below. Everything a feature needs is a method on `Engine` (all additive):
+
+| Method | Purpose |
+|---|---|
+| `sealForFeature(feature, label, plain)` / `openForFeature(feature, label, blob)` | Seal a small feature secret (e.g. the search index master key) under the account key (LDK-derived record key, AES-GCM, AAD = feature + label). `feature` is `[a-z][a-z0-9-]{1,23}` and may not be an engine table name; opening a blob under another feature/label fails with `AUTH_FAILED`. Search uses `('search','master')`, which is byte-compatible with the previous direct call. |
+| `enqueueBody(chatId, body)` | Queue any already-validated message body through the outbox (sealed once, persisted with the advanced chain state before anything is sent). `engine/media.ts::sendMedia` validates photo/file/voice bodies and calls it. Throws `PASSIVE_TAB` when this tab does not hold the account lock. |
+| `sendCallMessage(chatId, {callId, callKey, video})` | The sealed call-invite message of a 1:1 call (also the history entry). |
+| `signWithIdentity(bytes)` | ECDSA-P256 signature with this device's identity key (call signalling). The private key never leaves the engine. |
+| `peerIdentityPub(userId)` | `{identityPub, deviceId}` of a known contact, or `null` when unknown or when a changed key waits for `acceptKeyChange` (no signed signalling to or from such a peer). Own device id: `engine.me.deviceId`. |
+| `turnCredentials()` | `GET /api/turn` through the engine's authenticated client (re-login on 401 included). |
+| `onWipe(hook)` -> unsubscribe | Runs inside `logoutAndWipe()` after `stop()` and BEFORE the server session is closed and the local store is cleared; hooks run in registration order, a throwing hook never blocks the logout. Used by search (index deletion) and notifications (push unsubscribe). |
+
+Jump-to-message needs no engine support: search results open the chat window around a seq with the existing `loadBefore(chatId, seq + 1, n)`.
+
+The calls feature uses this facade too; the legacy allowlist is gone (eslint rule and `internals-usage.test.ts` have no exceptions).

@@ -1,0 +1,379 @@
+<p align="center">
+  <img src="web-ui/public/icon.svg" width="88" alt="">
+</p>
+
+<h1 align="center">self-hosted-chat</h1>
+
+<p align="center">Self-hosted, end-to-end encrypted chat that installs as an app. One compose file to run it, a PWA for iOS, Android and desktop.</p>
+
+<p align="center">
+  <a href="https://github.com/antlko/self-hosted-chat/pkgs/container/self-hosted-chat"><img src="https://img.shields.io/badge/ghcr.io-antlko%2Fself--hosted--chat-2496ED?logo=docker&logoColor=white" alt="Docker image"></a>
+  <img src="https://img.shields.io/badge/stack-Go%20%2B%20Preact-00ADD8?logo=go&logoColor=white" alt="Made with Go + Preact">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+</p>
+
+---
+
+self-hosted-chat is a private messenger you run yourself. Messages, photos, voice messages and calls are encrypted in the
+browser before they leave it; your server stores ciphertext and the minimum metadata needed to deliver it.
+One image, one Postgres, one Caddy. No accounts with anyone else, no e-mail, no phone number.
+
+> **Status.** Every v1 feature is built and tested (see [Roadmap](#roadmap) for what is not). The cryptographic design has been
+> reviewed internally but **not independently audited**. Read [docs/SECURITY.md](docs/SECURITY.md) before you rely on it
+> where the stakes are high.
+
+## Why
+
+- **Self-hosted.** `docker compose up -d` and you own the server, the database and the keys' only home: the phones.
+- **End-to-end encrypted.** The server never sees plaintext, names, chat titles or keys. A seized or compromised server yields ciphertext.
+- **Installs like an app.** A PWA: Add to Home Screen on iOS 16.4+ and Android 7+, or install from desktop Chrome/Edge/Safari. Works offline. Needs Chrome 109+, Safari 16.4+ or Firefox 115+.
+- **Fast on weak phones.** About 70 KB of JavaScript on first load, windowed message list, search over a million messages in tens of milliseconds.
+- **Built for hostile networks.** No third-party CDN, fonts or analytics; no IP logging; relay-only calls; a strict CSP. See [docs/SECURITY.md](docs/SECURITY.md) for what this does and does not buy you.
+- **Your data stays yours.** All state is in named Docker volumes that survive `down`, `pull` and recreate.
+
+## Quick start
+
+You need a Linux server with Docker (Compose v2), a domain name pointing at it, and ports 80 and 443 open. HTTPS is mandatory:
+browsers only allow the crypto, service-worker and camera APIs the app needs on a secure origin.
+
+### Option A: Docker Compose with a domain (recommended)
+
+```bash
+git clone https://github.com/antlko/self-hosted-chat.git
+cd self-hosted-chat
+cp .env.example .env
+# edit .env: DOMAIN=chat.example.com   POSTGRES_PASSWORD=$(openssl rand -hex 24)   (COMPOSE_PROFILES=caddy is already set there)
+docker compose up -d
+```
+
+No public ports, or Cloudflare in front? See [Behind a Cloudflare Tunnel](#behind-a-cloudflare-tunnel).
+
+Compose pulls the app image from GHCR (`ghcr.io/antlko/self-hosted-chat`), starts a **separate** `postgres:17-alpine`
+container and Caddy, which obtains a Let's Encrypt certificate for `DOMAIN` by itself. Open `https://<your domain>`.
+
+> **Never run `docker compose down -v`.** It deletes the database and media volumes. Plain `docker compose down`,
+> `pull`, `up -d` and `up -d --force-recreate` keep your data. The volumes have fixed names (`chat_pgdata`,
+> `chat_media`, `caddy_data`, `caddy_config`), so they do not depend on the directory you started from.
+> `scripts/verify-compose.sh` proves this on every release (see [Development](#development)).
+
+Pin a release instead of `latest` for production: `APP_TAG=v1.0.0` in `.env` (`1.0.0` is published too).
+
+### Option B: Behind your own reverse proxy
+
+Remove `caddy` from `COMPOSE_PROFILES` (and the `caddy_*` volumes if you like), uncomment `ports:` under `app` to publish it on localhost only
+(`127.0.0.1:8080:8080`) and proxy your HTTPS site to it, **including WebSocket upgrades** on `/ws`. Keep `DOMAIN` in `.env`
+(it builds the setup link). Example for nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $remote_addr;   # the app reads it for rate limits when the peer is local/private
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 3600s;
+    client_max_body_size 16m;                         # uploads go in 8 MiB segments
+}
+```
+
+Do not log client IPs on that proxy if you want the metadata promises below to hold. If the proxy runs on another host, set
+`TRUST_PROXY=true` and make sure only that proxy can reach the app port.
+
+### Option C: Build from source
+
+```bash
+git clone https://github.com/antlko/self-hosted-chat.git
+cd self-hosted-chat
+make docker VERSION=local                 # builds ghcr.io/antlko/self-hosted-chat:local (Node 24 + Go 1.26 inside Docker)
+echo 'APP_TAG=local' >> .env              # then: cp .env.example .env first, and set DOMAIN, POSTGRES_PASSWORD
+docker compose up -d
+```
+
+For a local trial with a self-signed certificate set `DOMAIN=localhost`.
+
+## Behind a Cloudflare Tunnel
+
+Use this when the server has no public IP or open ports 80/443 (home server, CGNAT, hosting that forbids it) or you already run your
+domain on Cloudflare. `cloudflared` makes an outbound connection to Cloudflare; Cloudflare terminates HTTPS and forwards requests to the
+`app` container. Caddy and Let's Encrypt are not used.
+
+1. Cloudflare Zero Trust dashboard, *Networks, Tunnels, Create a tunnel* (type *Cloudflared*). Copy the **token**.
+2. In the tunnel, *Public hostname*: `chat.example.com`, service type **HTTP**, URL **`app:8080`** (the compose service name; cloudflared
+   runs on the same compose network). Nothing else (no path rules).
+3. `.env`:
+
+```bash
+cp .env.example .env
+COMPOSE_PROFILES=cloudflare            # instead of caddy; `cloudflare,calls` adds voice/video calls (see below)
+CLOUDFLARE_TUNNEL_TOKEN=<the token>
+POSTGRES_PASSWORD=$(openssl rand -hex 24)
+PUBLIC_URL=https://chat.example.com    # required: it builds the setup link in the log. DOMAIN is not needed
+TRUST_CF_CONNECTING_IP=true            # per-user rate limits use the real client IP (see "Client IPs" below)
+```
+
+4. `docker compose up -d`, then read the one-time setup link from `docker compose logs app` (it uses `PUBLIC_URL`) and open it.
+
+What works with no further settings: the session cookie is `Secure` (the browser is on HTTPS; you do **not** need `INSECURE_COOKIES`),
+the `Origin` check passes (cloudflared forwards the public `Host`), WebSockets work through the tunnel (the app pings every 25 s,
+well inside Cloudflare's idle limit), uploads go in segments of at most 1 MiB (8 MiB server cap), far below Cloudflare's request body limit
+(100 MB on the free plan). The app sends HSTS and the security headers itself; Cloudflare's own HSTS setting is optional.
+
+**Client IPs.** Rate limits (5 registrations/hour/IP, login, invites, WebSocket upgrades) are per client IP. The app container sees only
+cloudflared's docker address, so it must read the client address from the headers. `TRUST_CF_CONNECTING_IP=true` uses `CF-Connecting-IP`,
+which Cloudflare always overwrites at its edge, and only when the direct peer is a private/loopback address (the tunnel; `app` has no
+published port). Without it the right-most `X-Forwarded-For` entry is used, which is correct only if cloudflared adds nothing after
+Cloudflare's own entry. Tested with a stand-in proxy (`scripts/verify-compose.sh`, step 11); the real Cloudflare was not available to test.
+
+**Do not** put Cloudflare Access (login in front of the site), a WAF challenge, *Bot Fight Mode* or *Under Attack* mode on `/api/*` or
+`/ws`: they answer API calls and the WebSocket upgrade with an HTML challenge and the app stops working. Turn them off for the hostname
+(or skip those paths). Do not enable *Rocket Loader*, *Auto Minify* or other content rewriting: the app's CSP and the integrity of its
+JavaScript depend on it being served unchanged. Web Application Firewall rules that only block known-bad traffic are fine.
+
+**Calls need a direct path to coturn.** A tunnel carries HTTP(S) and WebSocket only, never TURN's UDP/TCP. For calls: `COMPOSE_PROFILES=cloudflare,calls`,
+`TURN_SECRET` (`openssl rand -hex 32`), a DNS record for the TURN host that is **DNS only (grey cloud, not proxied)** pointing at the
+server's public IP, e.g. `turn.example.com`, and these ports forwarded to the server: `3478` tcp+udp, `5349` tcp, relay range udp (default
+`49152-49551`; sizing in [docs/CALLS.md](docs/CALLS.md)). Set `DOMAIN=turn.example.com` (in tunnel mode it names only the TURN host), a certificate for that name in
+`deploy/certs/` (`fullchain.pem`, `privkey.pem`; without one set `TURN_TLS=off` and drop `turns:` from `TURN_URLS`), `TURN_URLS`
+(e.g. `turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp`) and `TURN_EXTERNAL_IP=<public>[/<private>]`
+behind NAT. Without a reachable coturn **calls fail while chat keeps working** (the call buttons disappear if TURN is not configured at all;
+if it is configured but unreachable the call ends with "Connection lost" after about 30 s; tested).
+
+Honest limits: Cloudflare sees every request (who connects when, how much) and terminates TLS, but only ever holds ciphertext; Cloudflare's
+addresses are blocked in some countries; the tunnel is a single point you do not control. See [docs/SECURITY.md](docs/SECURITY.md).
+
+## Install it as an app
+
+Open the site on your phone, then:
+
+- **iOS (16.4 or newer), Safari:** Share, then *Add to Home Screen*. Notifications only work for the installed app.
+- **Android, Chrome:** menu, then *Install app* (Settings in the app also shows an *Install app* row when the browser offers it).
+- **Desktop Chrome/Edge:** the install icon in the address bar. Safari: File, *Add to Dock*.
+
+The app shell is cached, so it opens and reloads offline; chats come from the local store, and anything you send offline goes out
+when the connection returns.
+
+## First run
+
+On the first start the server prints a one-time admin setup link:
+
+```bash
+docker compose logs app | grep "ADMIN SETUP"
+# ... url=https://chat.example.com/setup#<token>
+```
+
+Open it, choose a name, set a passphrase for the app lock (recommended) and you are the admin. The token lives in the URL
+fragment, which never reaches the server, and stops working with the first admin registration. A fresh link is printed at every
+start while no admin exists. Lost it? `docker compose restart app` prints a new one. (Alternatively set `ADMIN_SETUP_TOKEN` in the
+app's environment to a value of your own.)
+
+**There is no password and no account recovery.** Your identity is a key stored in this browser. See [Security](#security-notes-for-operators).
+
+## Inviting people
+
+Registration is by invitation only by default (`REGISTRATION_MODE=invite`).
+
+1. Tap **New chat**, pick *Direct* or *Group* (up to 50 members).
+2. Share the QR code or the link (`https://<domain>/j#<code>`) over any channel you trust. The code stays in the URL fragment.
+3. The other person opens it, types a name and is in. Invite-paired chats are marked **Verified**: the link carries a fingerprint of
+   your key, so a server that swaps keys is detected.
+
+Group invites work for several people (7 days, revocable); direct invites are single-use. The admin screen (Settings, *Admin*)
+changes the registration mode at runtime (`invite`, `open`, `closed`), lists users, disables accounts and creates a registration
+invite that is not tied to a chat.
+
+## How encryption works
+
+Everything is done with the browser's WebCrypto on P-256 curves. A short, accurate version (full spec: [docs/PROTOCOL.md](docs/PROTOCOL.md)):
+
+```
+ Alice's browser                              Server                               Bob's browser
+ ---------------                              ------                               -------------
+ identity key (ECDSA P-256, never leaves)                                          identity key
+ signed prekey (ECDH P-256)                                                        signed prekey
+
+ per chat: a random "sender key"
+   (a hash chain; one new key per message,
+    old keys deleted = forward secrecy)
+        |
+        | sender key, sealed to each member's        stores it until Bob's           opens it with his
+        | prekey (ECDH + AES-GCM), signed  ------->  device collects it  ---------->  prekey, verifies Alice's
+        |                                            (cannot read it)                 signature
+        v
+ message  ->  pad  ->  AES-256-GCM(key from chain)  ->  sign with identity key
+                                |
+                                v
+                       opaque bytes + chat id + seq + time   ---------->  verify signature, decrypt, show
+                       (what the server keeps for you)
+```
+
+- **Per message:** a fresh AES-256-GCM key from a one-way chain; the message id, chat and sender are bound as authenticated data, and every message is signed by the sender's identity key.
+- **Rotation:** a new sender key is created when someone leaves or is removed, after 7 days, and after 1000 messages.
+- **Trust:** keys are pinned on first contact (through the invite). A changed key blocks sending until you accept it; the safety number screen compares keys by number or QR.
+- **Media:** every file gets its own random key, encrypted in 64 KiB chunks (a truncated or reordered download is rejected). The key travels inside the encrypted message.
+- **On the device:** the local database is encrypted with a device key; the optional app-lock passphrase (PBKDF2-SHA256, 600k iterations) wraps it.
+- **Not implemented:** Double Ratchet (there is no post-compromise healing beyond rotation), deniability (messages are signed), multi-device in v1.
+
+## Calls
+
+One-to-one voice and video calls. Media is WebRTC (DTLS-SRTP); the signalling that carries the keys' fingerprints is sealed and signed
+with the identity keys, so the server cannot swap them. Calls go through your own TURN relay (coturn) and hide both IP addresses by default
+(*Direct connection* in Settings trades that for latency).
+
+```bash
+# .env: TURN_SECRET=<openssl rand -hex 32>   COMPOSE_PROFILES=caddy,calls
+docker compose up -d      # (or: docker compose --profile calls up -d)
+```
+
+Open on the firewall: `3478` tcp+udp, `5349` tcp (TLS), `49152-49551` udp (measured: 12 relay ports per call on a 3-network laptop with the default URLs, about 6 extrapolated for a one-network phone; the default 400 ports serve 33 or more simultaneous calls, see [docs/CALLS.md](docs/CALLS.md)). The container refuses to start without `TURN_SECRET`.
+Behind NAT or in the cloud, `TURN_EXTERNAL_IP` is usually needed. For networks that allow nothing but HTTPS, TURN over TLS can be served
+on 443 (needs a second IP). Details, the NAT note and troubleshooting: [docs/CALLS.md](docs/CALLS.md). No group calls yet.
+
+## Notifications
+
+Off by default. Settings has one switch, **Notifications**. While the app is open you get in-app toasts, a `(3) Chat` title and an
+app badge. When it is closed, opt-in Web Push wakes the app:
+
+- The push contains only a constant-size encrypted marker for "message" or "call": no chat, no name, no text. The notification says "New message" or "Incoming call".
+- The server pushes only when you have no live connection, at most once per minute per kind.
+- VAPID keys are created on first start and kept in the database. Nothing to configure.
+- iOS needs 16.4+ and the app added to the Home Screen.
+- **Honest limits:** pushes travel through your browser vendor's service (Google, Apple or Mozilla). It sees that a push happened, when, and for which device, never content. In regions where those services are blocked, subscribing fails or times out; the switch then says "Not available on this device" and the app keeps working. It simply cannot wake itself while closed, so open it to receive. Real-device delivery through FCM/APNs was not verified in this repository's tests. Details: [docs/PUSH.md](docs/PUSH.md).
+
+## Search
+
+Global and in-chat search runs entirely on the device. The index is encrypted at rest (key derived from your account key, never plaintext on disk),
+built in the background in a worker, resumable, and tolerant of typos and Cyrillic variants (ё/е, і/и). Measured on a synthetic 1,000,000-message
+corpus: query p95 about 12 ms on a laptop and about 46 ms with a 4x CPU slowdown, 22 MB on disk ([docs/SEARCH.md](docs/SEARCH.md)).
+
+## Backups and upgrades
+
+All state is in named volumes: `chat_pgdata` (Postgres 17), `chat_media` (encrypted uploads), `caddy_data` (certificates), `caddy_config`.
+Backups contain ciphertext and metadata only, but protect them like the server itself.
+
+```bash
+# Database (a single consistent SQL dump)
+docker compose exec -T postgres pg_dump -U chat -d chat --no-owner > chat-$(date +%F).sql
+
+# Media volume
+docker run --rm -v chat_media:/data:ro -v "$PWD":/out alpine tar czf /out/chat-media-$(date +%F).tgz -C /data .
+
+# Restore the database into an empty server (new volume or fresh install; the app must be stopped or pointed elsewhere)
+docker compose exec -T postgres psql -U chat -d chat -v ON_ERROR_STOP=1 < chat-2026-01-01.sql
+# Restore media
+docker run --rm -v chat_media:/data -v "$PWD":/in:ro alpine tar xzf /in/chat-media-2026-01-01.tgz -C /data
+```
+
+`scripts/verify-compose.sh` runs exactly this dump, restores it into a second database and compares the rows.
+
+**Upgrade:** `docker compose pull && docker compose up -d`. Migrations run at startup; only the app container is replaced and the
+database and media stay. Take a dump first for major releases. `docker compose up -d` after `pull` never touches the volumes.
+
+**Postgres major upgrade (17 to 18 and later):** the image is pinned to 17 because data directories are not compatible across majors.
+Dump with the old version, stop the stack (`docker compose down`, never `-v`), point `postgres` at the new image and at a **new,
+empty** named volume (change the `name:` of `chat_pgdata`; check the image's documentation, since newer majors changed the data
+directory layout), start it and restore the dump. Keep the old volume until you have verified the new one.
+
+## Configuration
+
+Set in `.env` (see [.env.example](.env.example)); compose passes these to the containers. Leaving optional values empty uses the default.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `COMPOSE_PROFILES` | `caddy` (in `.env.example`) | `caddy` (HTTPS here) or `cloudflare` (tunnel), plus `calls` for coturn |
+| `DOMAIN` | required with Caddy | Public hostname for HTTPS (also the host in the setup link). Tunnel mode: only the TURN host |
+| `CLOUDFLARE_TUNNEL_TOKEN` | tunnel mode | Token of the Cloudflare tunnel |
+| `POSTGRES_PASSWORD` | required | Database password (letters and digits: it goes into a URL) |
+| `APP_TAG` | `latest` | App image tag; pin a release in production |
+| `REGISTRATION_MODE` | `invite` | `invite`, `open` or `closed`; the admin can change it at runtime |
+| `MAX_USERS` | `0` | Maximum number of accounts (disabled ones do not count); `0` means unlimited. Lowering it never removes existing accounts |
+| `MESSAGE_RETENTION_DAYS` | `30` | Ciphertext is kept until every member has received it **and** this many days passed |
+| `MAX_UPLOAD_MB` | `100` | Largest single upload (plaintext size) |
+| `MEDIA_QUOTA_MB` | `2048` | Media storage per user |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
+| `LOG_IPS` | `false` | Reserved, no effect: the app logs no IP addresses at all |
+| `PUBLIC_URL` | `https://$DOMAIN` | Used for the setup link and the VAPID default subject. Required in tunnel mode |
+| `ALLOWED_ORIGINS` | empty | Extra allowed `Origin`s (comma separated) for a second hostname |
+| `TRUST_PROXY` | auto | `true`/`false`: trust `X-Forwarded-For`. Auto = only when the direct peer is loopback/private |
+| `TRUST_CF_CONNECTING_IP` | `false` | `true` (tunnel mode): client IP from `CF-Connecting-IP`, only when the peer is private/loopback |
+| `VAPID_SUBJECT` | `PUBLIC_URL` | `mailto:` or `https:` contact sent to push services |
+| `HTTP_PORT`, `HTTPS_PORT` | `80`, `443` | Host ports of Caddy (tests / non-standard setups) |
+| `VOLUME_PREFIX` | empty | Prefix for the volume names. Leave empty in production; tests use it for throwaway volumes |
+| `TURN_SECRET` | required for calls | Shared secret between the app and coturn (at least 16 characters) |
+| `TURN_URLS` | derived from `DOMAIN` | ICE servers handed to clients (comma separated) |
+| `TURN_TLS_PORT`, `TURN_LISTEN_IP`, `TURN_EXTERNAL_IP` | `5349`, empty, empty | coturn TLS port and addresses (`TURN_EXTERNAL_IP` behind NAT) |
+| `TURN_MIN_PORT`, `TURN_MAX_PORT` | `49152`, `49551` | UDP relay port range |
+| `TURN_USER_QUOTA`, `TURN_TOTAL_QUOTA` | `12`, port range size | Allocations per user and in total (capped by the port range) |
+| `TURN_ALLOW_SELF_IP` | `false` | Allow relaying to this server's own address (cloud 1:1 NAT) |
+| `TURN_LOG` | `off` | `on` makes coturn log client IPs |
+
+The app container also reads (not set by compose unless you add them to `environment:`): `DATABASE_URL`, `ADDR` (`:8080`), `DATA_DIR`
+(`/data`), `ADMIN_SETUP_TOKEN`, `INSECURE_COOKIES` (plain-HTTP tests only) and `PUSH_TEST_ALLOW_PRIVATE_TARGETS` (tests only; disables a
+protection and logs a warning). Backend details: [docs/BACKEND.md](docs/BACKEND.md).
+
+## Security notes for operators
+
+The short list; the full threat model and a hardening checklist are in [docs/SECURITY.md](docs/SECURITY.md).
+
+- **TLS and domain.** Use a domain you control. Caddy renews certificates; keep ports 80 and 443 reachable. A blocked or seized domain is a loss of availability, not of confidentiality.
+- **Firewall.** Publish only 80/443 (and the TURN ports if you enable calls). Postgres has no published port; keep it that way.
+- **Registration.** Keep `invite`. Use `closed` once everyone is in. `open` invites abuse.
+- **Logs.** The app logs no IP addresses and Caddy's access log is discarded. Docker's own log driver and your host still see what you configure them to. The container log shows the admin setup link until the first admin registers; finish setup right away (see [docs/SECURITY.md](docs/SECURITY.md)).
+- **Retention.** Ciphertext is deleted after delivery to everyone plus `MESSAGE_RETENTION_DAYS`. Lower it if you can.
+- **What the server can see:** who talks to whom (account and chat ids), when, how big (padded) messages and files are, which devices are online, and IPs on the network layer. **What it cannot see:** message text, names, titles, file contents, keys.
+- **A web app trusts its server for code.** A malicious or compromised server can serve modified JavaScript. Mitigations (a strict CSP, which is the main defence; Trusted Types, which only browsers that implement `require-trusted-types-for` enforce, currently the Chromium-based ones, so it is not enforced everywhere; no third-party code, an installed app that updates only when you tap Update) reduce but do not remove this. Run the server you trust, from the image you built or verified.
+- **One device per account, no recovery.** A lost phone is a lost account in v1.
+- **Seized or sold phone:** Settings, *Erase this device* deletes every chat and key on that device (the server keeps ciphertext until retention removes it). Limits: [docs/SECURITY.md](docs/SECURITY.md).
+- **Browser floor.** The build targets Chrome 109+, Safari 16.4+ and Firefox 115+. Android 7 phones qualify only if they can still update Chrome through Google Play to such a version; otherwise the app will not run there.
+- Third-party licences: [THIRD-PARTY.md](THIRD-PARTY.md).
+
+## Development
+
+```bash
+make dev        # Vite + Go server (needs DATABASE_URL)
+make test       # go vet, go test -race, vitest
+make lint       # gofmt, go vet, eslint, tsc
+make build      # SPA embedded into bin/server
+make docker     # image ghcr.io/antlko/self-hosted-chat:$(VERSION)
+```
+
+| Check | Command |
+|---|---|
+| Go (needs Postgres: `TEST_DATABASE_URL=postgres://user:pass@localhost:5432/postgres?sslmode=disable`) | `cd backend && go vet ./... && go test -race -count=1 ./...` |
+| Web unit tests, types, lint, bundle budget | `cd web-ui && npx vitest run && npx tsc --noEmit && npm run lint && npm run build && npm run check:bundle` |
+| Engine against the real Go server and Postgres (docker) | `cd web-ui && npm run test:integration` |
+| Browser e2e (Chromium, WebKit, phone viewports) | `cd web-ui && npx playwright install chromium webkit && E2E_NO_PERF=1 npx playwright test` |
+| Calls with a real coturn | `cd web-ui && npx playwright test -c playwright.calls.config.ts` and `sh deploy/test-coturn.sh` |
+| Release check: redeploy keeps data, backup/restore | `scripts/verify-compose.sh` (builds the image, throwaway names, never touches `chat_*` volumes) |
+| Benchmarks | `node web-ui/scripts/bench-search.mjs`, `cd backend && go run ./cmd/loadgen -dsn postgres://.../postgres` |
+| Change the GHCR owner everywhere | `scripts/set-owner.sh <owner>` |
+
+What each feature is tested with: [docs/TESTING.md](docs/TESTING.md). Releasing and the places the owner name appears: [docs/RELEASE.md](docs/RELEASE.md).
+
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): stack, protocol, data model, security checklist, staged plan.
+- [docs/SECURITY.md](docs/SECURITY.md): threat model, trust model of a web app, metadata, operator checklist, reporting.
+- [docs/PROTOCOL.md](docs/PROTOCOL.md) and [vectors](docs/PROTOCOL-vectors.json): the cryptographic protocol.
+- [docs/BACKEND.md](docs/BACKEND.md): REST/WebSocket API, auth, rate limits.
+- [docs/CLIENT-ENGINE.md](docs/CLIENT-ENGINE.md): the headless client engine and its public facade.
+- [docs/UX.md](docs/UX.md), [docs/MEDIA.md](docs/MEDIA.md), [docs/SEARCH.md](docs/SEARCH.md), [docs/CALLS.md](docs/CALLS.md), [docs/PUSH.md](docs/PUSH.md): feature design and measurements.
+- [docs/TESTING.md](docs/TESTING.md), [docs/RELEASE.md](docs/RELEASE.md): tests and releases.
+- [THIRD-PARTY.md](THIRD-PARTY.md): bundled dependencies and their licences.
+- [docs/decisions](docs/decisions): architecture decision records.
+
+## Roadmap
+
+- [x] Accounts, invites, groups, ticks, offline outbox and catch-up
+- [x] Photos, files, voice messages
+- [x] Global and in-chat search
+- [x] 1:1 voice and video calls, push notifications, installable PWA
+- [ ] Link another device by QR (multi-device)
+- [ ] Encrypted key backup, so a lost phone is not a lost account
+- [ ] Group calls
+- [ ] Message editing and deletion, disappearing messages
+- [ ] Independent security audit
+
+## License
+
+[MIT](LICENSE)

@@ -1,0 +1,139 @@
+# Self-hosted chat: app + Postgres + an entry point [+ coturn for calls].
+# Entry point = compose profile `caddy` (HTTPS with Let's Encrypt, the default) or `cloudflare` (Cloudflare Tunnel).
+# COMPOSE_PROFILES in .env selects it (.env.example sets `caddy`), so `docker compose up -d` is all you run.
+#
+#   cp .env.example .env     # set DOMAIN, POSTGRES_PASSWORD (and TURN_SECRET for calls)
+#   docker compose up -d
+#
+# DATA SAFETY: all state lives in named volumes (explicit `name:` below).
+# `docker compose down` and `up --force-recreate` keep them.
+# NEVER run `docker compose down -v` -- that deletes the database and media.
+
+services:
+  app:
+    # APP_TAG in .env pins a release (e.g. v1.0.0); `make docker VERSION=local` + APP_TAG=local runs a local build.
+    image: ghcr.io/antlko/self-hosted-chat:${APP_TAG:-latest}
+    container_name: chat-app
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://chat:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/chat?sslmode=disable
+      ADDR: ":8080"
+      DATA_DIR: /data
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      REGISTRATION_MODE: ${REGISTRATION_MODE:-invite}
+      MAX_USERS: ${MAX_USERS:-0}
+      MESSAGE_RETENTION_DAYS: ${MESSAGE_RETENTION_DAYS:-30}
+      MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+      # Calls: TURN_SECRET is shared with the coturn service (empty = /api/turn answers turn_disabled).
+      TURN_SECRET: ${TURN_SECRET:-}
+      TURN_URLS: ${TURN_URLS:-turns:${DOMAIN:-}:${TURN_TLS_PORT:-5349}?transport=tcp,turn:${DOMAIN:-}:3478?transport=udp,turn:${DOMAIN:-}:3478?transport=tcp}
+      # Used for the admin setup link in the log. Empty values below mean "use the built-in default".
+      PUBLIC_URL: ${PUBLIC_URL:-${DOMAIN:+https://${DOMAIN}}} # Cloudflare Tunnel: set PUBLIC_URL (DOMAIN is then the TURN host)
+      MEDIA_QUOTA_MB: ${MEDIA_QUOTA_MB:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
+      TRUST_CF_CONNECTING_IP: ${TRUST_CF_CONNECTING_IP:-} # Cloudflare Tunnel: prefer CF-Connecting-IP (docs/SECURITY.md)
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      LOG_IPS: ${LOG_IPS:-} # reserved, no effect: nothing logs IPs
+    volumes:
+      - chat_media:/data
+    # Not published: Caddy is the only entry point. Behind your own reverse
+    # proxy instead of Caddy, publish it to localhost only:
+    # ports:
+    #   - '127.0.0.1:8080:8080'
+    # Client IPs for rate limits: X-Forwarded-For is trusted only when the direct peer is loopback/private
+    # (Caddy, docker bridge, a local proxy). Override with TRUST_PROXY=true|false.
+
+  postgres:
+    image: postgres:17-alpine
+    container_name: chat-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: chat
+    volumes:
+      - chat_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U chat -d chat']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    # No `ports:` on purpose: the database is reachable only from the compose network.
+
+  # Entry point 1 (profile `caddy`): HTTPS on 80/443 with automatic Let's Encrypt.
+  caddy:
+    profiles: ['caddy']
+    image: caddy:2-alpine
+    container_name: chat-caddy
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - '${HTTP_PORT:-80}:80'
+      - '${HTTPS_PORT:-443}:443'
+      - '${HTTPS_PORT:-443}:443/udp'
+    environment:
+      DOMAIN: ${DOMAIN:-} # required for Caddy (compose reads inactive profiles too, so no `:?` here)
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+  # Entry point 2 (profile `cloudflare`): Cloudflare Tunnel. Outbound connection only, no published ports.
+  # In the Zero Trust dashboard the tunnel's public hostname must point to  http://app:8080  (README: Behind a Cloudflare Tunnel).
+  # The app needs no DOMAIN here: set PUBLIC_URL. TLS ends at Cloudflare; the app still sends HSTS and the security headers.
+  cloudflared:
+    profiles: ['cloudflare']
+    image: cloudflare/cloudflared:2026.11.1
+    container_name: chat-cloudflared
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    depends_on:
+      - app
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-} # empty: cloudflared exits with a clear message (no `:?`: compose reads inactive profiles too)
+
+  # Voice/video calls need a TURN relay. Off by default; enable with
+  #   docker compose --profile calls up -d   (or add `calls` to COMPOSE_PROFILES)
+  # Needs TURN_SECRET in .env (COMPOSE_PROFILES=caddy,calls or cloudflare,calls) (the container refuses to start without it; see docs/CALLS.md).
+  # Firewall: 3478 tcp+udp, 5349 tcp (TLS), relay range 49152-49551 udp. TLS on 443 needs a second IP (docs/CALLS.md).
+  coturn:
+    profiles: ['calls']
+    image: coturn/coturn:4.19.2-alpine
+    container_name: chat-coturn
+    restart: unless-stopped
+    network_mode: host
+    user: root # reads Caddy's private key; turnserver drops to `nobody` right after start (proc-user)
+    entrypoint: ['/bin/sh', '/etc/turn/entrypoint.sh']
+    environment:
+      DOMAIN: ${DOMAIN:-} # empty = the entrypoint refuses to start. Cloudflare Tunnel mode: the TURN hostname (realm + certificate)
+      TURN_TLS: ${TURN_TLS:-on} # off = no turns: listener and no certificate needed (docs/CALLS.md)
+      TURN_SECRET: ${TURN_SECRET:-} # empty = the entrypoint refuses to start
+      TURN_TLS_PORT: ${TURN_TLS_PORT:-5349}
+      TURN_LISTEN_IP: ${TURN_LISTEN_IP:-}
+      TURN_EXTERNAL_IP: ${TURN_EXTERNAL_IP:-}
+      TURN_MIN_PORT: ${TURN_MIN_PORT:-49152}
+      TURN_MAX_PORT: ${TURN_MAX_PORT:-49551}
+      TURN_ALLOW_SELF_IP: ${TURN_ALLOW_SELF_IP:-}
+      TURN_LOG: ${TURN_LOG:-}
+      TURN_USER_QUOTA: ${TURN_USER_QUOTA:-}
+      TURN_TOTAL_QUOTA: ${TURN_TOTAL_QUOTA:-}
+    volumes:
+      - ./deploy/turnserver.conf.tmpl:/etc/turn/turnserver.conf.tmpl:ro
+      - ./deploy/coturn-entrypoint.sh:/etc/turn/entrypoint.sh:ro
+      - caddy_data:/caddy_data:ro
+      - ${TURN_CERT_DIR:-./deploy/certs}:/certs:ro # optional standalone fullchain.pem + privkey.pem (wins over Caddy's)
+
+volumes:
+  chat_pgdata:
+    name: ${VOLUME_PREFIX:-}chat_pgdata
+  chat_media:
+    name: ${VOLUME_PREFIX:-}chat_media
+  caddy_data:
+    name: ${VOLUME_PREFIX:-}caddy_data
+  caddy_config:
+    name: ${VOLUME_PREFIX:-}caddy_config

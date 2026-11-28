@@ -1,0 +1,64 @@
+# coturn configuration template. deploy/coturn-entrypoint.sh renders every ${VAR} from the container
+# environment (see the coturn service in docker-compose.yml) into /tmp/turnserver.conf and starts turnserver.
+# Lines whose value is empty are dropped by the renderer, so optional settings simply disappear.
+
+realm=${DOMAIN}
+listening-port=3478
+tls-listening-port=${TURN_TLS_PORT}
+listening-ip=${TURN_LISTEN_IP}
+external-ip=${TURN_EXTERNAL_IP}
+min-port=${TURN_MIN_PORT}
+max-port=${TURN_MAX_PORT}
+
+# Credentials: short-lived REST credentials minted by the app (GET /api/turn). No static users, no CLI.
+use-auth-secret
+static-auth-secret=${TURN_SECRET}
+no-cli
+fingerprint
+stale-nonce=600
+
+# TLS (turns:) with the certificate Caddy obtained for DOMAIN (or the standalone one from TURN_CERT_DIR).
+cert=${TURN_CERT}
+pkey=${TURN_KEY}
+# coturn 4.19 already refuses TLS < 1.2 by default (`no-tlsv1`/`no-tlsv1_1` are rejected as bad options there; checked in test-coturn.sh).
+cipher-list=ECDHE+AESGCM:ECDHE+CHACHA20
+
+# Calls are 1:1 and relay UDP only: no TCP relaying (RFC 6062), no multicast, no CLI, no vendor banner.
+no-tcp-relay
+no-multicast-peers
+no-software-attribute
+no-rfc5780
+
+# A relay must never reach the server's own network or cloud metadata: private, loopback, link-local, CGNAT, benchmark and
+# documentation ranges (IPv4) and loopback, IPv4-mapped, NAT64, 6to4, unique-local, link-local (IPv6) are denied as peers.
+# (`::-::` is NOT usable: coturn then denies every IPv4 peer too. Found by test-coturn.sh.)
+denied-peer-ip=0.0.0.0-0.255.255.255
+denied-peer-ip=10.0.0.0-10.255.255.255
+denied-peer-ip=100.64.0.0-100.127.255.255
+denied-peer-ip=127.0.0.0-127.255.255.255
+denied-peer-ip=169.254.0.0-169.254.255.255
+denied-peer-ip=172.16.0.0-172.31.255.255
+denied-peer-ip=192.0.0.0-192.0.2.255
+denied-peer-ip=192.168.0.0-192.168.255.255
+denied-peer-ip=198.18.0.0-198.19.255.255
+denied-peer-ip=198.51.100.0-198.51.100.255
+denied-peer-ip=203.0.113.0-203.0.113.255
+denied-peer-ip=240.0.0.0-255.255.255.255
+denied-peer-ip=::1-::1
+denied-peer-ip=::ffff:0:0-::ffff:ffff:ffff
+denied-peer-ip=64:ff9b::-64:ff9b::ffff:ffff
+denied-peer-ip=2002::-2002:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fc00::-fdff:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+denied-peer-ip=fe80::-febf:ffff:ffff:ffff:ffff:ffff:ffff:ffff
+# allowed-peer-ip lines (the server's own address, see TURN_ALLOW_SELF_IP) are appended by the entrypoint.
+
+# Quotas: one call needs 1 allocation per side (2 during an ICE restart). The app issues one stable username per user, so
+# user-quota counts all of a user's allocations; total-quota is clamped by the entrypoint to the size of the relay port range.
+user-quota=${TURN_USER_QUOTA}
+total-quota=${TURN_TOTAL_QUOTA}
+max-bps=1000000
+
+# Drop root after the sockets are open and the certificate is read.
+proc-user=nobody
+proc-group=nogroup
+# Logging (TURN_LOG=on|off) is appended by the entrypoint; the default is off because coturn logs client IP addresses.

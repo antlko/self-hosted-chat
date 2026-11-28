@@ -1,0 +1,677 @@
+/**
+ * Headless client engine: the single public facade used by the UI. See docs/CLIENT-ENGINE.md.
+ * Lifecycle: create() -> onboard() (first run) | unlock() (app-lock) -> start() -> ... -> stop().
+ */
+import { ApiClient, type FetchLike } from '../api/http';
+import { browserEnv } from '../api/env';
+import type { ClientFrame, ServerFrame } from '../api/types';
+import { type WebSocketFactory, WsClient } from '../api/ws';
+import { Session, type SessionState } from '../session/session';
+import { sign } from '../crypto/identity';
+import { inlineDecryptBackend } from '../sync/decrypt';
+import { SealedStore } from '../store/sealed';
+import { type StoreOp } from '../store/types';
+import { ApiError, EngineError } from './errors';
+import { ChatService } from './chats';
+import type { Ctx } from './ctx';
+import { KeyService } from './keys';
+import { MessageService } from './messages';
+import type { MessageBody } from './body';
+import type { ChatSummary, ConnectionState, EngineEvents, EngineOptions, InvitePreview, MessagePage, SafetyInfo } from './types';
+import { type LockHandle, type LockProvider, defaultLocks, noLocks } from './locks';
+import { Emitter, KeyedMutex, Pacer, type Unsubscribe, b64, realTimers, unb64 } from './util';
+
+export interface OnboardInput {
+  /** First-run admin setup token (from `/setup#<token>`). Exactly one of setupToken / inviteCode. */
+  setupToken?: string;
+  /** Invite code (from `/j#<code>`). A chat invite also joins that chat. */
+  inviteCode?: string;
+  /** Display name, sent as an encrypted `profile` message to the chats you join. */
+  displayName?: string;
+  /** Enable the passphrase lock right away (recommended). */
+  appLock?: { passphrase: string };
+}
+
+/** Longest we wait for the server to revoke the session during logoutAndWipe (the local wipe happens regardless). */
+const LOGOUT_TIMEOUT_MS = 4000;
+const FEATURE_RE = /^[a-z][a-z0-9-]{1,23}$/;
+// store table names are reserved: a feature blob must never be openable as engine data
+const RESERVED = new Set(['settings', 'chats', 'members', 'contacts', 'messages', 'pending', 'outbox', 'secrets', 'drafts']);
+function checkFeature(feature: string, label: string): void {
+  if (!FEATURE_RE.test(feature) || RESERVED.has(feature) || !label || label.length > 64) throw new EngineError('BAD_ARGUMENT', 'bad feature label');
+}
+
+export class Engine {
+  readonly events = new Emitter<EngineEvents>();
+  private readonly ctx: Ctx;
+  private readonly ws: WsClient;
+  private readonly session: Session;
+  private readonly frameMu = new KeyedMutex();
+  private loaded = false;
+  private running = false;
+  private spkTimer: unknown;
+  private envUnsub: Unsubscribe | undefined;
+  private lastSessionState: SessionState;
+  private readonly locks: LockProvider | null;
+  private tab: 'active' | 'passive' | 'unsupported' = 'passive';
+  private acquiring: Promise<void> | undefined;
+  private holder: LockHandle | undefined;
+  private waitCtl: AbortController | undefined;
+  private readonly wipeHooks = new Set<() => void | Promise<void>>();
+
+  private constructor(opts: EngineOptions, session: Session, origin: string) {
+    this.session = session;
+    this.lastSessionState = session.state;
+    const timers = opts.timers ?? realTimers;
+    const now = opts.now ?? Date.now;
+    const fetchImpl: FetchLike = opts.fetch ?? ((url, init) => globalThis.fetch(url, init as RequestInit));
+    const api = new ApiClient({
+      baseUrl: opts.baseUrl ?? '',
+      fetch: fetchImpl,
+      reauth: async () => {
+        try {
+          await session.login(api);
+          return true;
+        } catch {
+          return false;
+        }
+      },
+    });
+    const base = opts.baseUrl || origin;
+    const wsUrl = opts.wsUrl ?? base.replace(/^http/, 'ws') + '/ws';
+    const factory: WebSocketFactory = opts.webSocket ?? ((url) => new WebSocket(url) as unknown as ReturnType<WebSocketFactory>);
+    const events = this.events;
+    const lp = opts.locks ?? defaultLocks();
+    this.locks = lp ?? (opts.allowUnlockedSingleTab ? noLocks : null);
+    if (!this.locks) this.tab = 'unsupported';
+    // Everything except device keys goes through the sealing store (field-level AES-GCM under an LDK-derived subkey).
+    const store = new SealedStore(opts.store, { seal: (t, pk, p) => session.sealRecord(t, pk, p), open: (t, pk, b) => session.openRecord(t, pk, b) });
+    const ctx = {
+      o: opts,
+      store,
+      session,
+      api,
+      decrypt: opts.decrypt ?? inlineDecryptBackend,
+      timers,
+      locks: new KeyedMutex(),
+      pacer: new Pacer(opts.sendRatePerSec ?? 25, 50, now, timers),
+      events,
+      now,
+      send: (f: ClientFrame) => this.tab === 'active' && this.ws.send(f),
+      online: () => this.ws.connectionState === 'connected',
+      reconnect: () => this.ws.forceReconnect(),
+      isActive: () => this.tab === 'active',
+      rereadSender: !lp,
+      chats: new Map(),
+      members: new Map(),
+      contacts: new Map(),
+      outbox: new Map(),
+      drafts: new Map(),
+      apply: async (ops: StoreOp[]) => {
+        try {
+          await store.apply(ops);
+        } catch (e) {
+          events.emit('error', { code: 'STORE', message: 'local store write failed' });
+          throw new EngineError('STORE', e instanceof Error ? e.message : 'store failure');
+        }
+      },
+      applyActive: async (ops: StoreOp[]) => {
+        if (this.tab !== 'active') throw new EngineError('PASSIVE_TAB', 'lost the account lock');
+        await ctx.apply(ops);
+      },
+      emitChats: (...ids: string[]) => {
+        if (ids.length) events.emit('chats', { chatIds: ids });
+      },
+      activeMembers: (chatId: string) => [...(ctx.members.get(chatId)?.values() ?? [])].filter((m) => !m.left),
+    } as unknown as Ctx;
+    ctx.keys = new KeyService(ctx);
+    ctx.chatsvc = new ChatService(ctx);
+    ctx.msgs = new MessageService(ctx);
+    this.ctx = ctx;
+    const env = opts.env ?? browserEnv();
+    ctx.o = { ...opts, env };
+    this.ws = new WsClient({
+      url: wsUrl,
+      factory,
+      env,
+      timers,
+      random: opts.random,
+      cursors: () => [...ctx.chats.values()].filter((c) => c.state === 'active').map((c) => [c.chatId, c.cursor] as [string, number]),
+      onFrame: (f) => void this.frameMu.run('frames', () => this.handleFrame(f)),
+      onState: (state, info) => {
+        events.emit('connection', { state, attempt: info.attempt, retryInMs: info.retryInMs });
+      },
+      onClosed: () => {
+        ctx.msgs.onDisconnected();
+      },
+      beforeConnect: () => this.ensureSession(),
+      dropIncoming: opts.testHooks?.dropIncoming ? (f) => opts.testHooks!.dropIncoming!(f as unknown as { t: string }) : undefined,
+    });
+  }
+
+  /** Opens the session (loads keys from the store). Does not touch the network. */
+  static async create(opts: EngineOptions): Promise<Engine> {
+    const origin = opts.origin || opts.baseUrl || globalThis.location?.origin;
+    if (!origin) throw new EngineError('BAD_ARGUMENT', 'origin or baseUrl is required outside a browser');
+    const session = await Session.open(opts.store, {
+      origin,
+      now: opts.now,
+      lockIterations: opts.lockIterations,
+      minIterations: opts.minIterations,
+      spkPolicy: opts.spkPolicy,
+    });
+    const e = new Engine(opts, session, origin);
+    if (session.state === 'ready') {
+      await e.load();
+      await e.acquireRole();
+    }
+    return e;
+  }
+
+  private async load(): Promise<void> {
+    if (this.loaded) return;
+    await this.ctx.chatsvc.loadState();
+    this.ctx.msgs.init();
+    this.loaded = true;
+  }
+
+  // ---- session ---------------------------------------------------------------------------------
+
+  get sessionState(): SessionState {
+    return this.session.state;
+  }
+  get connectionState(): ConnectionState {
+    return this.ws.connectionState;
+  }
+  get appLockEnabled(): boolean {
+    return this.session.appLockEnabled;
+  }
+  /** Own identity (public data only). */
+  get me(): { userId: string; deviceId: string; role: 'admin' | 'user'; fingerprint: string } {
+    return { userId: this.session.userId, deviceId: this.session.deviceId, role: this.session.role, fingerprint: this.session.fingerprintHex };
+  }
+
+  private setSessionState(): void {
+    if (this.lastSessionState !== this.session.state) {
+      this.lastSessionState = this.session.state;
+      this.events.emit('session', { state: this.session.state });
+    }
+  }
+
+  /**
+   * First run. Generates the identity, registers with a setup token or an invite code and (for chat invites) joins the chat.
+   * For invites the fingerprint check happens BEFORE anything is registered: a mismatch throws INVITE_FP_MISMATCH and changes nothing.
+   */
+  async onboard(input: OnboardInput): Promise<{ userId: string; role: 'admin' | 'user'; chatId?: string }> {
+    if (this.session.state !== 'unregistered') throw new EngineError('ALREADY_REGISTERED');
+    if (!!input.setupToken === !!input.inviteCode) throw new EngineError('BAD_ARGUMENT', 'provide exactly one of setupToken / inviteCode');
+    const preview = input.inviteCode ? await this.ctx.chatsvc.previewInvite(input.inviteCode) : undefined;
+    await this.session.register(this.ctx.api, { inviteId: preview?.inviteId, setupToken: input.setupToken });
+    this.setSessionState();
+    await this.load();
+    await this.acquireRole();
+    // Not awaited: Firefox answers persist() only after the user decides on its permission prompt (never, in automation),
+    // and onboarding must not wait for that. The grant does not change anything we do next.
+    void this.requestPersistence();
+    if (input.appLock) await this.setAppLock({ enabled: true, passphrase: input.appLock.passphrase });
+    if (input.displayName) await this.setProfile({ name: input.displayName });
+    let chatId: string | undefined;
+    if (preview?.kind === 'chat') chatId = await this.ctx.chatsvc.joinWithInvite(input.inviteCode!, preview);
+    return { userId: this.session.userId, role: this.session.role, chatId };
+  }
+
+  /** Ask the browser not to evict our storage. Guarded: missing/failing API is ignored. Returns the grant, or undefined. */
+  async requestPersistence(): Promise<boolean | undefined> {
+    const s = this.ctx.o.storage === undefined ? (globalThis.navigator as Navigator | undefined)?.storage : this.ctx.o.storage;
+    if (!s || typeof s.persist !== 'function') return undefined;
+    try {
+      return await s.persist();
+    } catch {
+      return undefined;
+    }
+  }
+
+  /**
+   * App-lock (passphrase-wrapped LDK). WITHOUT it the LDK is wrapped only by a non-extractable key stored next to the data in the
+   * same origin storage: that protects against casual reads of the database, NOT against someone with the unlocked device/profile.
+   * The UI should offer it during onboarding (`onboard({appLock})`) and keep nagging gently when `appLockStatus.enabled` is false.
+   */
+  async setAppLock(opts: { enabled: true; passphrase: string } | { enabled: false; passphrase: string }): Promise<void> {
+    if (opts.enabled) await this.session.enableAppLock(opts.passphrase);
+    else await this.session.disableAppLock(opts.passphrase);
+  }
+  get appLockStatus(): { enabled: boolean; locked: boolean } {
+    return { enabled: this.session.appLockEnabled, locked: this.session.state === 'locked' };
+  }
+  enableAppLock(passphrase: string): Promise<void> {
+    return this.setAppLock({ enabled: true, passphrase });
+  }
+  disableAppLock(passphrase: string): Promise<void> {
+    return this.setAppLock({ enabled: false, passphrase });
+  }
+  /** Stops the engine and forgets the LDK until unlock(). */
+  async lock(): Promise<void> {
+    if (!this.session.appLockEnabled) throw new EngineError('BAD_ARGUMENT', 'app-lock is not enabled');
+    await this.stop();
+    const c = this.ctx;
+    c.chats.clear();
+    c.members.clear();
+    c.contacts.clear();
+    c.outbox.clear();
+    c.drafts.clear();
+    c.keys.reset();
+    c.msgs.reset();
+    this.loaded = false;
+    this.session.lock();
+    this.setSessionState();
+  }
+  async unlock(passphrase: string): Promise<void> {
+    await this.session.unlock(passphrase);
+    this.setSessionState();
+    await this.load();
+    await this.acquireRole();
+  }
+
+  /** Server logout + wipe of all local data (identity included: the account is unrecoverable afterwards in v1). */
+  async logoutAndWipe(): Promise<void> {
+    await this.stop();
+    // features holding their own local data (e.g. the search index) erase it BEFORE the engine's own store goes; never blocks the logout
+    for (const h of [...this.wipeHooks]) await Promise.resolve().then(h).catch(() => undefined);
+    // server session revoke is best effort: offline or slow servers must never keep the local data alive
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([this.ctx.api.logout().catch(() => undefined), new Promise<void>((r) => (timer = setTimeout(r, LOGOUT_TIMEOUT_MS)))]);
+    clearTimeout(timer);
+    await this.ctx.store.clear();
+  }
+
+  /** Registers a hook that runs inside logoutAndWipe(), before the engine's own data is cleared. Failures are swallowed. Returns the unsubscribe. */
+  onWipe(hook: () => void | Promise<void>): Unsubscribe {
+    this.wipeHooks.add(hook);
+    return () => void this.wipeHooks.delete(hook);
+  }
+
+  // ---- lifecycle -----------------------------------------------------------------------------------
+
+  /**
+   * Account lock (multi-tab). Taken when the engine opens a registered, unlocked session (create/onboard/unlock/start) and held until
+   * stop(). Only the holder ('active') seals, sends, acks or does key work. A second engine on the same account becomes 'passive'
+   * (read-only, mutating calls throw PASSIVE_TAB) and is promoted automatically when the lock frees: it then reloads its state from the
+   * store BEFORE doing anything.
+   */
+  private acquireRole(): Promise<void> {
+    // one in-flight acquisition, registered synchronously: create()/onboard()/unlock()/start() can overlap safely
+    this.acquiring ??= this.doAcquire().finally(() => {
+      this.acquiring = undefined;
+    });
+    return this.acquiring;
+  }
+
+  private async doAcquire(): Promise<void> {
+    if (!this.locks || this.holder || this.waitCtl || this.session.state !== 'ready') return;
+    const name = 'engine:' + this.session.userId;
+    const h = await this.locks.tryAcquire(name);
+    if (h) return this.activate(h);
+    this.setTab('passive');
+    const ctl = (this.waitCtl = new AbortController());
+    void this.locks.waitAcquire(name, ctl.signal).then(async (got) => {
+      this.waitCtl = undefined;
+      if (!got) return;
+      if (ctl.signal.aborted) return got.release();
+      await this.session.refresh();
+      this.ctx.keys.reset();
+      this.ctx.msgs.reset();
+      this.loaded = false;
+      await this.load(); // state written by the previous holder
+      this.activate(got);
+    });
+  }
+
+  private activate(h: LockHandle): void {
+    this.holder = h;
+    h.onLost(() => this.onLockLost(h));
+    this.setTab('active');
+    if (this.running) this.beginRunning();
+  }
+
+  /** The lock was taken away: stop acting immediately (in-flight seals refuse to apply), then queue for it again. */
+  private onLockLost(h: LockHandle): void {
+    if (this.holder !== h) return;
+    this.holder = undefined;
+    this.setTab('passive');
+    this.ctx.timers.clearInterval(this.spkTimer);
+    this.envUnsub?.();
+    this.envUnsub = undefined;
+    this.ws.stop();
+    this.ctx.msgs.stop();
+    void this.acquireRole();
+  }
+
+  private setTab(state: 'active' | 'passive' | 'unsupported'): void {
+    if (this.tab === state) return;
+    this.tab = state;
+    this.events.emit('tabState', { state, lockMode: this.locks?.mode ?? 'none' });
+  }
+
+  /** 'active' = this engine holds the account lock; 'passive' = another tab/engine does (read-only here). */
+  get tabState(): 'active' | 'passive' | 'unsupported' {
+    return this.tab;
+  }
+
+  private guard(): void {
+    if (this.tab !== 'active' && this.session.state !== 'unregistered') throw new EngineError('PASSIVE_TAB', this.tab === 'unsupported' ? 'Web Locks unavailable: engine is read-only' : 'another tab holds the account lock', { tabState: this.tab });
+  }
+
+  /** Connects (login if needed) and keeps the connection alive with backoff until stop(). A passive engine connects once promoted. */
+  async start(): Promise<void> {
+    if (this.session.state === 'unregistered') throw new EngineError('NOT_REGISTERED');
+    if (this.session.state === 'locked') throw new EngineError('LOCKED');
+    await this.load();
+    if (this.running) return;
+    this.running = true;
+    await this.acquireRole();
+    if (this.tab === 'active') this.beginRunning();
+    // (a passive engine is started by activate() when promoted)
+  }
+
+  private beginRunning(): void {
+    if (this.envUnsub) return;
+    this.envUnsub = this.ctx.o.env!.onVisibility(() => this.ctx.msgs.onVisibility());
+    this.checkSpk();
+    this.spkTimer = this.ctx.timers.setInterval(() => this.checkSpk(), this.session.spkPolicy.checkEveryMs);
+    this.ws.start();
+  }
+
+  async stop(): Promise<void> {
+    this.waitCtl?.abort();
+    this.waitCtl = undefined;
+    await this.acquiring; // an acquisition in flight must settle first
+    const wasActive = this.tab === 'active';
+    if (wasActive) this.tab = 'passive'; // from now on in-flight seals/rotations refuse to apply or send
+    if (this.running) {
+      this.running = false;
+      this.ctx.timers.clearInterval(this.spkTimer);
+      this.envUnsub?.();
+      this.envUnsub = undefined;
+      this.ws.stop();
+      this.ctx.msgs.stop();
+      this.ctx.keys.clearHeld();
+      await this.frameMu.run('frames', async () => undefined);
+    }
+    await this.ctx.locks.drain(); // every chat mutex (sealInto / trySeal / rotate / distribute) finishes BEFORE the lock is released
+    if (this.holder) {
+      this.holder.release();
+      this.holder = undefined;
+    }
+    if (wasActive) this.events.emit('tabState', { state: 'passive', lockMode: this.locks?.mode ?? 'none' });
+  }
+
+  /** Drop the socket and reconnect through the normal backoff path. */
+  reconnect(): void {
+    this.ws.forceReconnect();
+  }
+
+  private checkSpk(): void {
+    if (this.session.state !== 'ready') return;
+    void this.session.rotateSpkIfDue(this.ctx.api).catch(() => undefined);
+  }
+
+  /** Silent re-login when the cookie is gone (challenge-response, no UI). */
+  private async ensureSession(): Promise<void> {
+    try {
+      await this.ctx.api.me();
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 401) await this.session.login(this.ctx.api);
+      else throw e;
+    }
+  }
+
+  // ---- frames ------------------------------------------------------------------------------------------
+
+  private async handleFrame(f: ServerFrame): Promise<void> {
+    const c = this.ctx;
+    try {
+      switch (f.t) {
+        case 'welcome':
+          if (f.userId !== this.session.userId || f.deviceId !== this.session.deviceId) {
+            this.events.emit('error', { code: 'AUTH', message: 'server session belongs to a different device' });
+            this.ws.stop();
+            this.running = false;
+            return;
+          }
+          c.msgs.onConnected();
+          return;
+        case 'pong':
+          c.msgs.onPong();
+          await this.afterHello();
+          return;
+        case 'dm':
+          await c.keys.receiveDm(f);
+          return;
+        case 'chat_state':
+          await c.chatsvc.applyChatState(f);
+          return;
+        case 'msgs':
+          await c.msgs.onMsgs(f);
+          return;
+        case 'msg':
+          await c.msgs.onMsg(f);
+          return;
+        case 'sent':
+          await c.msgs.onSent(f);
+          return;
+        case 'receipt':
+          await c.msgs.onReceipt(f);
+          return;
+        case 'member':
+          await c.chatsvc.onMemberFrame(f);
+          return;
+        case 'removed':
+          await c.chatsvc.markClosed(f.chatId, 'removed');
+          return;
+        case 'call':
+          try {
+            this.events.emit('call', { fromUser: f.fromUser, fromDevice: f.fromDevice, callId: f.callId, blob: unb64(f.blob) });
+          } catch {
+            /* malformed blob: drop */
+          }
+          return;
+        case 'error':
+          await c.msgs.onError(f);
+          return;
+      }
+    } catch (e) {
+      this.events.emit('error', { code: e instanceof EngineError ? e.code : 'INTERNAL', message: `frame ${f.t} failed: ${e instanceof Error ? e.name : 'error'}` });
+    }
+  }
+
+  /** Runs once the hello burst (dms, chat_states, first msgs pages) has been processed. */
+  private afterHello(): Promise<void> {
+    const c = this.ctx;
+    if (!c.online()) return Promise.resolve();
+    return (async () => {
+      for (const chat of c.chats.values()) if (chat.state === 'active') await c.keys.distribute(chat.chatId);
+      for (const chat of c.chats.values()) if (chat.state === 'active') await c.msgs.trySeal(chat.chatId);
+      await c.keys.drainHeld();
+      c.keys.flushDmAcks();
+      c.msgs.kick();
+    })();
+  }
+
+  // ---- chats ----------------------------------------------------------------------------------------------
+
+  /** Chat list, newest activity first. */
+  listChats(): ChatSummary[] {
+    return this.ctx.chatsvc.list();
+  }
+  getChat(chatId: string): ChatSummary | undefined {
+    return this.ctx.chatsvc.summary(chatId);
+  }
+  /** `direct` (2 members) or `group` (<= 50, creator is admin). */
+  createChat(kind: 'direct' | 'group', name?: string): Promise<string> {
+    this.guard();
+    return this.ctx.chatsvc.createChat(kind, name);
+  }
+  /** New invite (admin only). The code goes into the link fragment: `https://host/j#<code>`. */
+  createInvite(chatId: string, expiresInSec?: number): Promise<{ code: string; inviteId: string; expiresAt: number }> {
+    this.guard();
+    return this.ctx.chatsvc.createInvite(chatId, expiresInSec);
+  }
+  revokeInvite(code: string): Promise<void> {
+    this.guard();
+    return this.ctx.chatsvc.revokeInvite(code);
+  }
+  /** Fingerprint-checked lookup (throws INVITE_FP_MISMATCH on mismatch). Safe before registration. */
+  async previewInvite(code: string): Promise<InvitePreview> {
+    const { info: _info, ...p } = await this.ctx.chatsvc.previewInvite(code);
+    void _info;
+    return p;
+  }
+  /** Already-registered users: join the chat behind an invite. Returns the chatId. */
+  joinWithInvite(code: string): Promise<string> {
+    this.guard();
+    return this.ctx.chatsvc.joinWithInvite(code);
+  }
+  leaveChat(chatId: string): Promise<void> {
+    this.guard();
+    return this.ctx.chatsvc.leaveChat(chatId);
+  }
+  /** Group admin only: removes the member, rotates our sender key and redistributes it to the remaining members. */
+  removeMember(chatId: string, userId: string): Promise<void> {
+    this.guard();
+    return this.ctx.chatsvc.removeMember(chatId, userId);
+  }
+
+  getSafetyNumber(userId: string): Promise<SafetyInfo> {
+    return this.ctx.chatsvc.getSafetyNumber(userId);
+  }
+  /** After the user compared the number (or scanned the QR: pass the scanned payload; returns false on mismatch). */
+  verifyContact(userId: string, scannedQr?: string): Promise<boolean> {
+    this.guard();
+    return this.ctx.chatsvc.verifyContact(userId, scannedQr);
+  }
+  /** Explicitly trust a new group member nobody vouched for (see MemberView.newMemberPending); they then receive our sender key. */
+  acceptMember(chatId: string, userId: string): Promise<void> {
+    this.guard();
+    return this.ctx.chatsvc.acceptMember(chatId, userId);
+  }
+  /** Accept a changed identity key (unblocks sending; level becomes 'unverified'; sender keys rotate). */
+  acceptKeyChange(userId: string): Promise<void> {
+    this.guard();
+    return this.ctx.chatsvc.acceptKeyChange(userId);
+  }
+
+  // ---- messages -----------------------------------------------------------------------------------------------
+
+  /** Queues a text message; resolves with its clientMsgId once it is sealed and persisted in the outbox. */
+  sendText(chatId: string, text: string): Promise<string> {
+    this.guard();
+    if (typeof text !== 'string' || text.length === 0) throw new EngineError('BAD_ARGUMENT', 'empty message');
+    return this.ctx.msgs.enqueue(chatId, { v: 1, t: 'text', text });
+  }
+  retrySend(clientMsgId: string): Promise<void> {
+    this.guard();
+    return this.ctx.msgs.retry(clientMsgId);
+  }
+  discardFailed(clientMsgId: string): Promise<void> {
+    this.guard();
+    return this.ctx.msgs.discard(clientMsgId);
+  }
+  /** Newest `n` stored messages ascending + outbox messages last. */
+  loadLatest(chatId: string, n: number): Promise<MessagePage> {
+    return this.ctx.msgs.loadLatest(chatId, n);
+  }
+  /** `n` messages older than `seq`, ascending. */
+  loadBefore(chatId: string, seq: number, n: number): Promise<MessagePage> {
+    return this.ctx.msgs.loadBefore(chatId, seq, n);
+  }
+  /** Which chat is on screen. Read receipts are only sent for it. Pass null when leaving. */
+  setOpenChat(chatId: string | null): void {
+    this.ctx.msgs.setOpenChat(chatId);
+  }
+  /** Viewport signal: message `seq` is visible. Combined with app visibility and the open chat, debounced 300 ms. */
+  reportViewed(chatId: string, seq: number): void {
+    if (this.tab !== 'active') return; // passive tabs never send read receipts
+    this.ctx.msgs.reportViewed(chatId, seq);
+  }
+  setDraft(chatId: string, text: string): Promise<void> {
+    this.guard();
+    return this.ctx.msgs.setDraft(chatId, text);
+  }
+
+  // ---- profile / calls -----------------------------------------------------------------------------------------
+
+  async getProfile(): Promise<{ name: string; avatar?: string } | undefined> {
+    return this.ctx.store.getSetting('profile');
+  }
+  /** Stores the profile and sends it (encrypted) into every active chat. */
+  async setProfile(p: { name: string; avatar?: string }): Promise<void> {
+    this.guard();
+    if (!p.name || p.name.length > 200) throw new EngineError('BAD_ARGUMENT', 'bad name');
+    await this.ctx.apply([{ op: 'put', table: 'settings', value: { key: 'profile', value: p } }]);
+    for (const c of this.ctx.chats.values()) if (c.state === 'active') await this.ctx.msgs.sendProfile(c.chatId);
+  }
+  /** Ephemeral call relay (opaque blob, <= 32 KiB). Returns false when offline. */
+  sendCallSignal(toUser: string, callId: string, blob: Uint8Array): boolean {
+    if (this.tab !== 'active') return false;
+    return this.ctx.send({ t: 'call', toUser, callId, blob: b64(blob) });
+  }
+
+  // ---- public facade for features (S9): replaces `internals` ------------------------------------------------------
+
+  /** Queues any already-validated message body (media sends use this). Resolves with the clientMsgId once persisted in the outbox. */
+  enqueueBody(chatId: string, body: MessageBody): Promise<string> {
+    this.guard();
+    return this.ctx.msgs.enqueue(chatId, body);
+  }
+
+  /** Queues the (sealed) call-invite message of a 1:1 call. */
+  sendCallMessage(chatId: string, c: { callId: string; callKey: string; video: boolean }): Promise<string> {
+    this.guard();
+    return this.ctx.msgs.enqueue(chatId, { v: 1, t: 'call', callId: c.callId, callKey: c.callKey, video: c.video });
+  }
+
+  /** ECDSA-sign `data` with this device's identity key (call signalling). */
+  signWithIdentity(data: Uint8Array): Promise<Uint8Array> {
+    return sign(this.session.identity.privateKey, data);
+  }
+
+  /**
+   * The identity key and device of a known contact, or null when unknown or when a changed key is awaiting acceptance (then no signed
+   * signalling is allowed).
+   */
+  peerIdentityPub(userId: string): { identityPub: Uint8Array; deviceId: string } | null {
+    const c = this.ctx.contacts.get(userId);
+    if (!c || c.pendingChange) return null;
+    return { identityPub: c.identityPub, deviceId: c.deviceId };
+  }
+
+  /** Short-lived TURN credentials (404 -> ApiError when the server has no TURN). */
+  turnCredentials(): Promise<{ username: string; password: string; ttl: number; urls: string[] }> {
+    return this.ctx.api.turn();
+  }
+
+  /**
+   * Seals a small feature secret (e.g. an index master key) with the account key. Domain-separated by `feature` + `label`
+   * (AES-GCM, AAD = both), so one feature cannot open another's blob.
+   */
+  async sealForFeature(feature: string, label: string, plain: Uint8Array): Promise<Uint8Array> {
+    checkFeature(feature, label);
+    return this.session.sealRecord(feature, label, plain);
+  }
+  async openForFeature(feature: string, label: string, blob: Uint8Array): Promise<Uint8Array> {
+    checkFeature(feature, label);
+    return this.session.openRecord(feature, label, blob);
+  }
+
+  /** Every event, e.g. for a store/signal bridge: `engine.subscribe((type, payload) => ...)`. */
+  subscribe(listener: <K extends keyof EngineEvents>(type: K, payload: EngineEvents[K]) => void): Unsubscribe {
+    return this.events.onAny(listener as (t: keyof EngineEvents, p: EngineEvents[keyof EngineEvents]) => void);
+  }
+
+  /** Diagnostics for tests ONLY; a lint rule + test forbid it outside engine/ and *.test.* files. Features use the public methods above. */
+  get internals(): { ctx: Ctx } {
+    return { ctx: this.ctx };
+  }
+}
+
+export const createEngine = Engine.create;

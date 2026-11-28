@@ -1,0 +1,113 @@
+/** Wire types for docs/BACKEND.md. Binary fields are base64url (no padding); ids are lower-case UUID text. */
+
+export interface WireSpk {
+  keyId: number;
+  pub: string;
+  sig: string;
+}
+
+export interface WireBundle {
+  deviceId: string;
+  userId: string;
+  identityPub: string;
+  spk: WireSpk;
+}
+
+export interface RegisterRequest {
+  deviceId: string;
+  identityPub: string;
+  spk: WireSpk;
+  inviteId?: string;
+  setupToken?: string;
+}
+
+export interface RegisterResponse {
+  userId: string;
+  deviceId: string;
+  role: 'admin' | 'user';
+}
+
+export interface MeResponse {
+  userId: string;
+  deviceId: string;
+  role: 'admin' | 'user';
+}
+
+export type ChatKind = 'direct' | 'group';
+
+export interface WireMember {
+  userId: string;
+  deviceId: string;
+  identityPub: string;
+  role: 'admin' | 'member';
+  joinedSeq: number;
+  deliveredSeq: number;
+  readSeq: number;
+  joinProof?: string;
+  invitedBy?: string;
+  left: boolean;
+}
+
+export interface ChatStateFrame {
+  t: 'chat_state';
+  chatId: string;
+  kind: ChatKind;
+  lastSeq: number;
+  joinedSeq: number;
+  members: WireMember[];
+}
+
+export type ChatStateBody = Omit<ChatStateFrame, 't'>;
+
+export interface InviteInfo {
+  id: string;
+  kind: 'chat' | 'registration';
+  chatId?: string | null;
+  createdBy: string;
+  expiresAt: string | number;
+  maxUses: number;
+  uses: number;
+  chatKind?: ChatKind | null;
+  inviter: WireBundle;
+}
+
+export interface JoinResponse {
+  chat: ChatStateBody;
+  inviter: WireBundle;
+}
+
+export interface WireMsgItem {
+  seq: number;
+  from: string;
+  clientMsgId: string;
+  envelope: string;
+  ts: number;
+}
+
+/** Server -> client frames. */
+export type ServerFrame =
+  | { t: 'welcome'; serverTime: number; userId: string; deviceId: string }
+  | { t: 'sent'; clientMsgId: string; chatId: string; seq: number; ts: number }
+  | { t: 'msgs'; chatId: string; items: WireMsgItem[]; hasMore: boolean }
+  | ({ t: 'msg'; chatId: string } & WireMsgItem)
+  | { t: 'dm'; id: number; from: string; chatId: string; payload: string }
+  | { t: 'receipt'; chatId: string; userId: string; deliveredSeq: number; readSeq: number }
+  | ChatStateFrame
+  | { t: 'removed'; chatId: string }
+  | { t: 'member'; chatId: string; op: 'join' | 'leave' | 'removed' | 'promoted'; userId: string; deviceBundle?: WireBundle; joinProof?: string; invitedBy?: string }
+  | { t: 'call'; fromUser: string; fromDevice: string; callId: string; blob: string }
+  | { t: 'error'; code: string; ref?: string }
+  | { t: 'pong' };
+
+/** Client -> server frames. `ref` is echoed in `error` frames so failures can be attributed. */
+export type ClientFrame = { ref?: string } & (
+  | { t: 'hello'; cursors: [string, number][] }
+  | { t: 'send'; chatId: string; clientMsgId: string; envelope: string }
+  | { t: 'ack'; chatId: string; deliveredSeq: number }
+  | { t: 'read'; chatId: string; readSeq: number }
+  | { t: 'dm_ack'; ids: number[] }
+  | { t: 'sync_more'; chatId: string; afterSeq: number }
+  | { t: 'send_dm'; toDevice: string; chatId: string; payload: string }
+  | { t: 'call'; toUser: string; callId: string; blob: string }
+  | { t: 'ping' }
+);

@@ -1,0 +1,12 @@
+.git
+.idea
+.agent-context
+.github
+.env
+docs
+deploy
+web-ui/node_modules
+web-ui/dist
+backend/internal/webui/dist
+bin
+*.md

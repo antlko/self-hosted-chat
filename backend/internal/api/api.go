@@ -1,0 +1,287 @@
+// Package api serves the REST endpoints and mounts the WebSocket handler (docs/BACKEND.md).
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net"
+	"net/http"
+	"strings"
+	"time"
+
+	"self-hosted-chat/internal/admin"
+	"self-hosted-chat/internal/auth"
+	"self-hosted-chat/internal/hub"
+	"self-hosted-chat/internal/media"
+	"self-hosted-chat/internal/push"
+	"self-hosted-chat/internal/ratelimit"
+	"self-hosted-chat/internal/store"
+	"self-hosted-chat/internal/ws"
+)
+
+// Limits are the rate limiters. DefaultLimits matches docs/ARCHITECTURE.md section 5.
+type Limits struct {
+	Auth      *ratelimit.Limiter // challenge+login, per IP
+	Register  *ratelimit.Limiter // per IP
+	Invite    *ratelimit.Limiter // invite lookup/join, per IP
+	Circuit   *ratelimit.Circuit // global invite failure circuit
+	API       *ratelimit.Limiter // authenticated REST, per device
+	WSUpgrade *ratelimit.Limiter // WebSocket upgrades, per IP (nil = unlimited)
+}
+
+// DefaultLimits: auth 10/min/IP, register 5/h/IP, invite 20/min/IP + circuit (200 failures/min -> 1 min), API 20/s burst 40.
+func DefaultLimits() Limits {
+	return Limits{
+		Auth:      ratelimit.New(10, time.Minute, 10),
+		Register:  ratelimit.New(5, time.Hour, 5),
+		Invite:    ratelimit.New(20, time.Minute, 20),
+		Circuit:   ratelimit.NewCircuit(200, time.Minute, time.Minute),
+		API:       ratelimit.New(20, time.Second, 40),
+		WSUpgrade: ratelimit.New(30, time.Minute, 30),
+	}
+}
+
+// Config wires the API.
+type Config struct {
+	Store               *store.Store
+	Hub                 *hub.Hub
+	Auth                *auth.Service
+	Nonces              *auth.NonceStore
+	Limits              Limits
+	RegistrationDefault string // invite | open | closed (admin setting overrides)
+	MaxUsers            int    // MAX_USERS: cap on enabled accounts, 0 = unlimited
+	SetupTokenEnv       string // ADMIN_SETUP_TOKEN
+	PublicURL           string // for the setup link in the log
+	TurnSecret          string
+	TurnURLs            []string
+	// TrustProxy: nil = auto (trust X-Forwarded-For only when the direct peer is loopback/private); true/false force.
+	TrustProxy *bool
+	// TrustCFConnectingIP: prefer CF-Connecting-IP (Cloudflare Tunnel mode); only honoured when the peer is trusted as above.
+	TrustCFConnectingIP bool
+	WS                  ws.Options
+	// Media is the encrypted attachment store (nil = media endpoints disabled).
+	Media *media.Service
+	// Push is the Web Push service (nil = push endpoints disabled).
+	Push *push.Service
+}
+
+// Server is the REST + WS surface.
+type Server struct {
+	c  Config
+	ws *ws.Handler
+}
+
+// New builds the Server, filling defaults.
+func New(c Config) *Server {
+	if c.Nonces == nil {
+		c.Nonces = auth.NewNonceStore()
+	}
+	if c.Limits.Auth == nil {
+		c.Limits = DefaultLimits()
+	}
+	if c.RegistrationDefault == "" {
+		c.RegistrationDefault = "invite"
+	}
+	c.WS.Store, c.WS.Hub, c.WS.Auth = c.Store, c.Hub, c.Auth
+	return &Server{c: c, ws: ws.New(c.WS)}
+}
+
+var b64 = base64.RawURLEncoding
+
+// Mount registers every route, including /ws and a JSON 404 for unknown /api paths.
+func (s *Server) Mount(mux *http.ServeMux) {
+	mux.Handle("GET /ws", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if l := s.c.Limits.WSUpgrade; l != nil && !l.Allow(s.ip(r)) {
+			writeErr(w, http.StatusTooManyRequests, "rate_limited")
+			return
+		}
+		s.ws.ServeHTTP(w, r)
+	}))
+	mux.Handle("POST /api/register", s.public(s.register))
+	mux.Handle("POST /api/auth/challenge", s.public(s.challenge))
+	mux.Handle("POST /api/auth/login", s.public(s.login))
+	mux.Handle("POST /api/logout", s.guard(s.logout))
+	mux.Handle("GET /api/me", s.guard(s.me))
+	mux.Handle("GET /api/devices/{id}/bundle", s.guard(s.bundle))
+	mux.Handle("PUT /api/prekeys", s.guard(s.putPrekeys))
+	mux.Handle("POST /api/chats", s.guard(s.createChat))
+	mux.Handle("DELETE /api/chats/{id}/members/me", s.guard(s.leave))
+	mux.Handle("DELETE /api/chats/{id}/members/{userId}", s.guard(s.removeMember))
+	mux.Handle("POST /api/invites", s.guard(s.createInvite))
+	mux.Handle("GET /api/invites/{id}", s.public(s.getInvite))
+	mux.Handle("POST /api/invites/{id}/join", s.guard(s.join))
+	mux.Handle("DELETE /api/invites/{id}", s.guard(s.revoke))
+	mux.Handle("GET /api/turn", s.guard(s.turn))
+	if s.c.Push != nil {
+		s.c.Push.Mount(mux, push.Guard(s.guard))
+	}
+	if s.c.Media != nil {
+		s.c.Media.Mount(mux, s.guard)
+	}
+	admin.Mount(mux, admin.Deps{Store: s.c.Store, Hub: s.c.Hub, RegistrationDefault: s.c.RegistrationDefault,
+		Guard: s.guard, JSON: writeJSON, Err: writeErr, Body: readJSON})
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, http.StatusNotFound, "not_found") })
+}
+
+// Bootstrap prepares the admin setup token: with ADMIN_SETUP_TOKEN set nothing is stored; otherwise, while no admin
+// exists, a fresh one-time token is generated (hash in settings) and the setup link is logged.
+func (s *Server) Bootstrap(ctx context.Context) error {
+	if s.c.SetupTokenEnv != "" { // a stale generated token must not stay valid next to the env one
+		if err := s.c.Store.DeleteSetting(ctx, store.SettingSetupToken); err != nil {
+			return err
+		}
+	}
+	has, err := s.c.Store.AdminExists(ctx)
+	if err != nil || has {
+		return err
+	}
+	if s.c.SetupTokenEnv != "" {
+		slog.Info("no admin yet: register with the ADMIN_SETUP_TOKEN value at /setup")
+		return nil
+	}
+	raw := make([]byte, 32)
+	_, _ = rand.Read(raw)
+	tok := b64.EncodeToString(raw)
+	h := sha256.Sum256([]byte(tok))
+	if err := s.c.Store.SetSetting(ctx, store.SettingSetupToken, h[:]); err != nil {
+		return err
+	}
+	base := strings.TrimRight(s.c.PublicURL, "/")
+	if base == "" {
+		base = "https://<your-domain>"
+	}
+	slog.Info("ADMIN SETUP (one-time, valid until the first admin registers): open this link", "url", base+"/setup#"+tok)
+	return nil
+}
+
+// ---- helpers ----
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, status int, code string) {
+	writeJSON(w, status, map[string]string{"error": code})
+}
+
+const maxBody = 16 << 10
+
+// readJSON decodes a capped JSON body; on failure it writes the error response and returns false.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "too_large")
+		} else {
+			writeErr(w, http.StatusBadRequest, "bad_request")
+		}
+		return false
+	}
+	return true
+}
+
+func (s *Server) ip(r *http.Request) string {
+	return ClientIPCF(r.RemoteAddr, r.Header.Get("X-Forwarded-For"), r.Header.Get("CF-Connecting-IP"), s.c.TrustProxy, s.c.TrustCFConnectingIP)
+}
+
+// ClientIP returns the client address for rate limiting (no CF-Connecting-IP support; see ClientIPCF).
+func ClientIP(remoteAddr, xff string, trust *bool) string {
+	return ClientIPCF(remoteAddr, xff, "", trust, false)
+}
+
+// ClientIPCF returns the client address for rate limiting. Forwarding headers are used only if trust is true, or if trust is
+// nil and the direct peer is loopback/private (RFC1918, unique-local, docker bridge): a public peer cannot spoof its way into
+// fresh rate-limit buckets.
+//
+// With trustCF (TRUST_CF_CONNECTING_IP=true, Cloudflare Tunnel mode) a syntactically valid CF-Connecting-IP wins: Cloudflare
+// always overwrites it at the edge, so the client cannot choose it. Otherwise the right-most X-Forwarded-For entry is used
+// (the one our own proxy appended; Cloudflare appends the connecting IP, so `spoof, client` yields `client`).
+func ClientIPCF(remoteAddr, xff, cfIP string, trust *bool, trustCF bool) string {
+	h, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		h = remoteAddr
+	}
+	use := false
+	if trust != nil {
+		use = *trust
+	} else if ip := net.ParseIP(h); ip != nil {
+		use = ip.IsLoopback() || ip.IsPrivate()
+	}
+	if !use {
+		return h
+	}
+	if trustCF {
+		if ip := net.ParseIP(strings.TrimSpace(cfIP)); ip != nil {
+			return ip.String()
+		}
+	}
+	if xff != "" {
+		parts := strings.Split(xff, ",")
+		if v := strings.TrimSpace(parts[len(parts)-1]); v != "" {
+			return v
+		}
+	}
+	return h
+}
+
+func safeMethod(m string) bool {
+	return m == http.MethodGet || m == http.MethodHead || m == http.MethodOptions
+}
+
+// originOK enforces the Origin check on state-changing requests.
+func (s *Server) originOK(w http.ResponseWriter, r *http.Request) bool {
+	if safeMethod(r.Method) || s.c.Auth.OriginAllowed(r) {
+		return true
+	}
+	writeErr(w, http.StatusForbidden, "origin_denied")
+	return false
+}
+
+// public wraps unauthenticated handlers (Origin check on state-changing methods).
+func (s *Server) public(fn http.HandlerFunc) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.originOK(w, r) {
+			fn(w, r)
+		}
+	})
+}
+
+// guard wraps authenticated handlers: Origin check, session, per-device rate limit.
+func (s *Server) guard(fn func(http.ResponseWriter, *http.Request, store.Principal)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !s.originOK(w, r) {
+			return
+		}
+		p, err := s.c.Auth.Authenticate(r.Context(), w, r)
+		if err != nil {
+			if errors.Is(err, auth.ErrUnauthorized) {
+				writeErr(w, http.StatusUnauthorized, "unauthorized")
+			} else {
+				writeErr(w, http.StatusInternalServerError, "internal")
+			}
+			return
+		}
+		if !s.c.Limits.API.Allow(p.DeviceID) {
+			writeErr(w, http.StatusTooManyRequests, "rate_limited")
+			return
+		}
+		fn(w, r, p)
+	})
+}
+
+func (s *Server) internal(w http.ResponseWriter, err error) {
+	slog.Error("api", "err", err)
+	writeErr(w, http.StatusInternalServerError, "internal")
+}
+
+func constEq(a, b string) bool { return subtle.ConstantTimeCompare([]byte(a), []byte(b)) == 1 }

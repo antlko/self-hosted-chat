@@ -1,0 +1,182 @@
+package store
+
+import (
+	"context"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// Invite is an invite row (never contains the secret, which the server does not know).
+type Invite struct {
+	ID        B64        `json:"id"`
+	Kind      string     `json:"kind"`
+	ChatID    string     `json:"chatId,omitempty"`
+	CreatedBy string     `json:"createdBy"`
+	ExpiresAt time.Time  `json:"expiresAt"`
+	MaxUses   int        `json:"maxUses"`
+	Uses      int        `json:"uses"`
+	RevokedAt *time.Time `json:"revokedAt,omitempty"`
+}
+
+// CreateInvite stores a chat invite. Direct chats: single use, creator only. Groups: admin only, multi-use (<= 50).
+func (s *Store) CreateInvite(ctx context.Context, id []byte, chatID, creator string, ttl time.Duration) error {
+	return s.tx(ctx, func(t pgx.Tx) error {
+		var kind, role string
+		err := t.QueryRow(ctx, `SELECT c.kind, m.role FROM chats c JOIN chat_members m ON m.chat_id=c.id
+			WHERE c.id=$1 AND m.user_id=$2 AND m.left_at IS NULL`, chatID, creator).Scan(&kind, &role)
+		if isNoRows(err) {
+			return ErrNotMember
+		}
+		if err != nil {
+			return err
+		}
+		if role != "admin" {
+			return ErrForbidden
+		}
+		maxUses := 1
+		if kind == "group" {
+			maxUses = MaxGroupMembers
+		}
+		_, err = t.Exec(ctx, `INSERT INTO invites(id,kind,chat_id,created_by,expires_at,max_uses) VALUES($1,'chat',$2,$3,now()+make_interval(secs=>$4),$5)`,
+			id, chatID, creator, ttl.Seconds(), maxUses)
+		if isUnique(err) {
+			return ErrConflict
+		}
+		return err
+	})
+}
+
+// CreateRegistrationInvite stores an admin-created registration invite.
+func (s *Store) CreateRegistrationInvite(ctx context.Context, id []byte, creator string, ttl time.Duration, maxUses int) error {
+	_, err := s.Pool.Exec(ctx, `INSERT INTO invites(id,kind,created_by,expires_at,max_uses) VALUES($1,'registration',$2,now()+make_interval(secs=>$3),$4)`,
+		id, creator, ttl.Seconds(), maxUses)
+	if isUnique(err) {
+		return ErrConflict
+	}
+	return err
+}
+
+// InviteInfo is the public view of a live invite, including the inviter's bundle.
+type InviteInfo struct {
+	Invite
+	ChatKind string  `json:"chatKind,omitempty"`
+	Inviter  *Bundle `json:"inviter,omitempty"`
+}
+
+// GetInvite returns a live (unexpired, unrevoked, unexhausted) invite or ErrInviteInvalid.
+func (s *Store) GetInvite(ctx context.Context, id []byte) (InviteInfo, error) {
+	var in InviteInfo
+	var chat *string
+	err := s.Pool.QueryRow(ctx, `SELECT i.kind, i.chat_id, i.created_by, i.expires_at, i.max_uses, i.uses, COALESCE(c.kind,'')
+		FROM invites i LEFT JOIN chats c ON c.id=i.chat_id
+		WHERE i.id=$1 AND i.revoked_at IS NULL AND i.expires_at>now() AND i.uses<i.max_uses`, id).
+		Scan(&in.Kind, &chat, &in.CreatedBy, &in.ExpiresAt, &in.MaxUses, &in.Uses, &in.ChatKind)
+	if isNoRows(err) {
+		return in, ErrInviteInvalid
+	}
+	if err != nil {
+		return in, err
+	}
+	in.ID = id
+	if chat != nil {
+		in.ChatID = *chat
+	}
+	dev, err := s.DeviceOfUser(ctx, in.CreatedBy)
+	if err != nil {
+		return in, err
+	}
+	b, err := s.Bundle(ctx, dev)
+	if err != nil {
+		return in, err
+	}
+	in.Inviter = &b
+	return in, nil
+}
+
+// RevokeInvite revokes an invite created by userID (or any chat invite of a chat the user administers).
+func (s *Store) RevokeInvite(ctx context.Context, id []byte, userID string, isAdmin bool) error {
+	ct, err := s.Pool.Exec(ctx, `UPDATE invites i SET revoked_at=COALESCE(revoked_at, now()) WHERE i.id=$1 AND (
+		i.created_by=$2 OR $3 OR EXISTS(SELECT 1 FROM chat_members m WHERE m.chat_id=i.chat_id AND m.user_id=$2 AND m.role='admin' AND m.left_at IS NULL))`, id, userID, isAdmin)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+// JoinResult is returned by JoinInvite.
+type JoinResult struct {
+	Chat      ChatState
+	CreatedBy string
+}
+
+// JoinInvite atomically consumes an invite use and adds the caller as a member (joined_seq = chat last_seq).
+// A user who already redeemed the invite at registration does not consume a second use.
+func (s *Store) JoinInvite(ctx context.Context, id []byte, userID string, proof []byte) (JoinResult, error) {
+	var res JoinResult
+	err := s.tx(ctx, func(t pgx.Tx) error {
+		var chatID string
+		var kind string
+		err := t.QueryRow(ctx, `SELECT i.chat_id, c.kind, i.created_by FROM invites i JOIN chats c ON c.id=i.chat_id WHERE i.id=$1 AND i.kind='chat'`, id).Scan(&chatID, &kind, &res.CreatedBy)
+		if isNoRows(err) {
+			return ErrInviteInvalid
+		}
+		if err != nil {
+			return err
+		}
+		// Lock the chat row: serialises joins and gives a stable last_seq (sends bump the same row).
+		var last int64
+		if err := t.QueryRow(ctx, `SELECT last_seq FROM chats WHERE id=$1 FOR UPDATE`, chatID).Scan(&last); err != nil {
+			return err
+		}
+		var creatorActive bool
+		if err := t.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM chat_members WHERE chat_id=$1 AND user_id=$2 AND left_at IS NULL)`, chatID, res.CreatedBy).Scan(&creatorActive); err != nil {
+			return err
+		}
+		if !creatorActive {
+			return ErrInviteInvalid // the inviter left or was removed
+		}
+		var active bool
+		if err := t.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM chat_members WHERE chat_id=$1 AND user_id=$2 AND left_at IS NULL)`, chatID, userID).Scan(&active); err != nil {
+			return err
+		}
+		if active {
+			return ErrConflict
+		}
+		var n int
+		if err := t.QueryRow(ctx, `SELECT count(*) FROM chat_members WHERE chat_id=$1 AND left_at IS NULL`, chatID).Scan(&n); err != nil {
+			return err
+		}
+		limit := MaxGroupMembers
+		if kind == "direct" {
+			limit = 2
+		}
+		if n >= limit {
+			return ErrChatFull
+		}
+		if err := consumeInvite(ctx, t, id, userID); err != nil {
+			return err
+		}
+		_, err = t.Exec(ctx, `INSERT INTO chat_members(chat_id,user_id,role,joined_seq,delivered_seq,read_seq,join_proof,invited_by)
+			VALUES($1,$2,'member',$3,$3,$3,$4,$5)
+			ON CONFLICT (chat_id,user_id) DO UPDATE SET left_at=NULL, role='member', joined_seq=EXCLUDED.joined_seq, delivered_seq=EXCLUDED.delivered_seq,
+			read_seq=EXCLUDED.read_seq, join_proof=EXCLUDED.join_proof, invited_by=EXCLUDED.invited_by, joined_at=now()`,
+			chatID, userID, last, proof, res.CreatedBy)
+		if err != nil {
+			return err
+		}
+		cs, err := s.chatStates(ctx, t, `c.id=$1`, chatID, userID)
+		if err != nil {
+			return err
+		}
+		if len(cs) != 1 {
+			return ErrNotFound
+		}
+		res.Chat = cs[0]
+		return nil
+	})
+	return res, err
+}

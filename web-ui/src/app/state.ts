@@ -1,0 +1,230 @@
+import { signal } from '@preact/signals';
+import { Engine, EngineError, openIdbStore, type ChatSummary, type ConnectionState } from '../engine';
+import { t } from '../i18n';
+import { navigate, parse, path } from './router';
+import { toast } from './toast';
+
+export type Boot = 'loading' | 'busy' | 'onboarding' | 'locked' | 'ready' | 'failed';
+
+export const boot = signal<Boot>('loading');
+export const chats = signal<ChatSummary[]>([]);
+/** 'passive': another tab owns this account; this one is read-only (engine-level lock). */
+export const tabState = signal<'active' | 'passive' | 'unsupported'>('active');
+export const connection = signal<ConnectionState>('stopped');
+export const appLock = signal<{ enabled: boolean }>({ enabled: false });
+/** Set once, after the engine is created. */
+export let engine!: Engine;
+export function setEngineForTests(e: Engine): void {
+  engine = e;
+}
+
+/** What the URL asked for on first load (hash is read once and removed from the address bar after use). */
+export interface Entry {
+  kind: 'setup' | 'invite' | 'none' | 'invalid';
+  value: string;
+}
+export function readEntry(loc: Pick<Location, 'pathname' | 'hash'> = location): Entry {
+  const raw = (loc.hash ?? '').replace(/^#/, '');
+  const link = loc.pathname === '/setup' || loc.pathname === '/j';
+  if (!link || !raw) return { kind: 'none', value: '' };
+  let hash: string;
+  try {
+    hash = decodeURIComponent(raw).trim();
+  } catch {
+    return { kind: 'invalid', value: '' }; // malformed percent-encoding: calm "not an invite link" screen
+  }
+  if (!hash) return { kind: 'invalid', value: '' };
+  return { kind: loc.pathname === '/setup' ? 'setup' : 'invite', value: hash };
+}
+export const entry = signal<Entry>({ kind: 'none', value: '' });
+export function clearEntry(to?: string): void {
+  entry.value = { kind: 'none', value: '' };
+  const p = to ?? (location.pathname === '/setup' || location.pathname === '/j' ? '/' : location.pathname);
+  history.replaceState({ depth: 0 }, '', p);
+  path.value = p;
+}
+
+// ---- change coalescing: engine events -> at most one render per frame --------------------------------------
+type MsgListener = (change: 'added' | 'updated' | 'status') => void;
+const msgListeners = new Map<string, Set<MsgListener>>();
+const dirtyMsgs = new Map<string, Set<'added' | 'updated' | 'status'>>();
+let chatsDirty = false;
+let raf = 0;
+
+export function onChatMessages(chatId: string, fn: MsgListener): () => void {
+  let set = msgListeners.get(chatId);
+  if (!set) msgListeners.set(chatId, (set = new Set()));
+  set.add(fn);
+  return () => {
+    set!.delete(fn);
+  };
+}
+
+function schedule(): void {
+  if (raf) return;
+  raf = requestAnimationFrame(flush);
+}
+
+/** Keeps the previous object when nothing visible changed, so memoized rows skip rendering. */
+function chatSig(c: ChatSummary): string {
+  const lm = c.lastMessage;
+  return [
+    c.state, c.title, c.name, c.unread, c.lastActivityTs, c.waitingForJoin, c.blockedBy.join(','), c.draft, c.syncStalled, c.role,
+    lm ? `${lm.kind}|${lm.preview}|${lm.ts}|${lm.outgoing}|${lm.status ?? ''}` : '',
+    c.members.map((m) => `${m.userId}:${m.name ?? ''}:${m.trust}:${m.left}:${m.keyChanged}:${m.newMemberPending}:${m.role}`).join(';'),
+  ].join('~');
+}
+const sigs = new Map<string, string>();
+const joinedAt = new Map<string, number>();
+let waitingBefore = new Set<string>();
+let initialFlushDone = false;
+
+export function mergeChats(prev: ChatSummary[], next: ChatSummary[]): ChatSummary[] {
+  const byId = new Map(prev.map((c) => [c.chatId, c] as const));
+  return next.map((c) => {
+    const s = chatSig(c);
+    const old = byId.get(c.chatId);
+    if (old && sigs.get(c.chatId) === s) return old;
+    sigs.set(c.chatId, s);
+    return c;
+  });
+}
+
+function flush(): void {
+  raf = 0;
+  if (chatsDirty) {
+    chatsDirty = false;
+    const next = mergeChats(chats.value, engine.listChats());
+    // "someone joined" toast: waiting -> not waiting while I stay in the chat
+    const nowWaiting = new Set(next.filter((c) => c.waitingForJoin).map((c) => c.chatId));
+    if (initialFlushDone) {
+      for (const c of next) {
+        if (waitingBefore.has(c.chatId) && !c.waitingForJoin && c.state === 'active') joinedAt.set(c.chatId, Date.now());
+      }
+      // wait (up to 3 s) for the newcomer's name, which arrives in an encrypted profile message
+      for (const [id, at] of joinedAt) {
+        const c = next.find((x) => x.chatId === id);
+        const name = c?.members.find((m) => !m.self && !m.left)?.name;
+        if (name || Date.now() - at > 3000) {
+          joinedAt.delete(id);
+          toast(name ? t('invite.joined', { name }) : t('invite.joinedAnon'));
+        }
+      }
+      if (joinedAt.size) setTimeout(() => { chatsDirty = true; schedule(); }, 500);
+    }
+    waitingBefore = nowWaiting;
+    initialFlushDone = true;
+    chats.value = next;
+  }
+  if (dirtyMsgs.size) {
+    const d = [...dirtyMsgs];
+    dirtyMsgs.clear();
+    for (const [chatId, changes] of d) {
+      const ls = msgListeners.get(chatId);
+      if (!ls) continue;
+      const change = changes.has('added') ? 'added' : changes.has('updated') ? 'updated' : 'status';
+      for (const l of ls) l(change);
+    }
+  }
+}
+
+function wire(e: Engine): void {
+  e.subscribe((type, p) => {
+    switch (type) {
+      case 'chats':
+      case 'keyChange':
+      case 'newMemberPending':
+        chatsDirty = true;
+        schedule();
+        break;
+      case 'messages': {
+        const m = p as { chatId: string; change: 'added' | 'updated' | 'status' };
+        let s = dirtyMsgs.get(m.chatId);
+        if (!s) dirtyMsgs.set(m.chatId, (s = new Set()));
+        s.add(m.change);
+        chatsDirty = true; // previews / unread / ticks of the last message
+        schedule();
+        break;
+      }
+      case 'connection':
+        connection.value = (p as { state: ConnectionState }).state;
+        break;
+      case 'tabState':
+        tabState.value = (p as { state: 'active' | 'passive' | 'unsupported' }).state;
+        chatsDirty = true; // promoted: state was reloaded from the store
+        schedule();
+        break;
+      case 'session':
+        if ((p as { state: string }).state === 'locked') boot.value = 'locked';
+        break;
+      case 'removed': {
+        chatsDirty = true;
+        schedule();
+        toast(t('chat.removedToast'));
+        const r = parse(path.value);
+        if ('chatId' in r && r.chatId === (p as { chatId: string }).chatId) navigate('/', { replace: true });
+        break;
+      }
+    }
+  });
+}
+
+export async function startEngine(): Promise<void> {
+  if (engine.sessionState === 'ready') {
+    tabState.value = engine.tabState;
+    boot.value = 'ready';
+    appLock.value = { enabled: engine.appLockEnabled };
+    await engine.start();
+    tabState.value = engine.tabState;
+    chatsDirty = true;
+    schedule();
+  }
+}
+
+export async function bootstrap(): Promise<void> {
+  entry.value = readEntry();
+  // the secret fragment must not linger in the address bar / history
+  if (location.hash) history.replaceState({ depth: 0 }, '', location.pathname);
+  const store = await openIdbStore('chat');
+  engine = await Engine.create({ store });
+  wire(engine);
+  tabState.value = engine.tabState;
+  appLock.value = { enabled: engine.appLockEnabled };
+  const s = engine.sessionState;
+  if (s === 'unregistered') boot.value = 'onboarding';
+  else if (s === 'locked') boot.value = 'locked';
+  else {
+    chats.value = mergeChats([], engine.listChats());
+    await startEngine();
+    chats.value = mergeChats(chats.value, engine.listChats());
+  }
+}
+
+export async function unlock(pass: string): Promise<boolean> {
+  try {
+    await engine.unlock(pass);
+  } catch (e) {
+    if (e instanceof EngineError && e.code === 'WRONG_PASSPHRASE') return false;
+    throw e;
+  }
+  chats.value = mergeChats(chats.value, engine.listChats());
+  await startEngine();
+  return true;
+}
+
+/** After onboarding succeeds. */
+export async function onboarded(): Promise<void> {
+  appLock.value = { enabled: engine.appLockEnabled };
+  chats.value = mergeChats([], engine.listChats());
+  await startEngine();
+}
+
+
+/** Engine mutators may throw synchronously (PASSIVE_TAB, bad arguments): always get a promise. */
+export const attempt = <T>(fn: () => Promise<T> | T): Promise<T> => new Promise<T>((resolve, reject) => {
+  try {
+    resolve(fn());
+  } catch (e) {
+    reject(e);
+  }
+});

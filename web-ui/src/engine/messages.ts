@@ -1,0 +1,1065 @@
+/** Messaging: outbox (encrypt once, persist before send), ingest/decrypt batches, acks, read cursors, pagination. */
+import { type Bytes, CryptoError, parseEnvelopeHeader, sealMessage } from '../crypto';
+import type { ServerFrame, WireMsgItem } from '../api/types';
+import { EngineError } from './errors';
+import { type ChatRecord, type MessageRecord, type OutboxRecord, type PendingRef, type StoreOp, del, put } from '../store/types';
+import type { DecryptGroup } from '../sync/decrypt';
+import { outgoingStatus } from '../sync/status';
+import { MAX_BODY_BYTES, type MessageBody, PREVIEWABLE, decodeBody, encodeBody, previewOf } from './body';
+import type { Ctx } from './ctx';
+import { defaultHighWater } from './highwater';
+import type { HighWaterStore, MessagePage, MessageView, RotationReason } from './types';
+import { b64, newUuid, unb64, uuidToBytes } from './util';
+
+const BATCH = 100;
+const WINDOW = 64;
+const MAX_PENDING = 2000;
+const STALE_INFLIGHT_MS = 15_000;
+const SYNC_TTL_MS = 10_000;
+const FLUSH_RETRY_MS = 3000; // default for opts.sendRetryMs
+
+type Effect = () => Promise<void> | void;
+
+interface Cand {
+  seq: number;
+  from: string;
+  clientMsgId: string;
+  envelope: Uint8Array;
+  ts: number;
+}
+type Resolved =
+  | { c: Cand; state: 'ok'; body: MessageBody; senderUserId: string }
+  | { c: Cand; state: 'pending'; reason: string; senderUserId: string }
+  | { c: Cand; state: 'failed'; reason: string; senderUserId: string };
+
+const weight = (r: Pick<MessageRecord, 'state' | 'kind'>): number => (r.state === 'pending-decrypt' ? 1 : r.state === 'ok' && PREVIEWABLE.has(r.kind) ? 1 : 0);
+
+export class MessageService {
+  private readonly inflight = new Map<string, number>();
+  private readonly retryAt = new Map<string, number>();
+  private flushing = false;
+  private rekick = false;
+  private ordinal = 0;
+  private flushTimer: unknown;
+
+  private readonly syncing = new Map<string, number>();
+  private readonly ackDirty = new Set<string>();
+  private ackTimer: unknown;
+  private readonly acked = new Map<string, number>();
+  private readonly viewed = new Map<string, number>();
+  private readonly readTimers = new Map<string, unknown>();
+  private readonly readSent = new Map<string, number>();
+  private openChat: string | null = null;
+  private readonly stateSeen = new Set<string>();
+  private probePending = false;
+  private readonly syncAfter = new Map<string, number>();
+  private readonly watch = new Map<string, { timer: unknown; tries: number }>();
+  private readonly stalled = new Set<string>();
+  private readonly overflow = new Set<string>();
+  private readonly retrying = new Map<string, { again: boolean; p: Promise<void> }>();
+  private readonly hw: HighWaterStore;
+  /** False from `welcome` until the hello burst (dms, chat_states, first pages) has been processed: nothing is sent before trust/membership is known. */
+  private helloDone = false;
+
+  constructor(private readonly c: Ctx) {
+    this.hw = c.o.highWater ?? defaultHighWater();
+  }
+
+  init(): void {
+    let m = 0;
+    for (const o of this.c.outbox.values()) if (o.ordinal > m) m = o.ordinal;
+    this.ordinal = m;
+  }
+
+  /** Forget all in-memory state (lock()). */
+  reset(): void {
+    this.stop();
+    for (const id of [...this.watch.keys()]) this.disarmWatchdog(id);
+    this.inflight.clear();
+    this.retryAt.clear();
+    this.syncing.clear();
+    this.syncAfter.clear();
+    this.stalled.clear();
+    this.overflow.clear();
+    this.ackDirty.clear();
+    this.acked.clear();
+    this.viewed.clear();
+    this.readSent.clear();
+    this.stateSeen.clear();
+    this.openChat = null;
+    this.helloDone = false;
+  }
+
+  // ---- send -----------------------------------------------------------------------------------
+
+  /** Catch-up of the chat is complete: connected, hello burst processed, cursor at the server's last seq, no pull in flight. */
+  private caughtUp(chatId: string): boolean {
+    const c = this.c;
+    const chat = c.chats.get(chatId);
+    if (!chat) return false;
+    if (!c.online() || !this.helloDone) return false;
+    if (this.stalled.has(chatId)) return false; // a stalled catch-up is NOT caught up: the rollback gate stays closed
+    const at = this.syncing.get(chatId);
+    if (at !== undefined && c.now() - at < SYNC_TTL_MS) return false;
+    return chat.cursor >= chat.serverLastSeq;
+  }
+
+  private hasUnsealed(chatId: string): boolean {
+    for (const o of this.c.outbox.values()) if (o.chatId === chatId && o.unsealed) return true;
+    return false;
+  }
+
+  /**
+   * Rollback window: while connected but not caught up, a locally restored chain could collide with counters the server
+   * already saw. We then queue the message UNSEALED (body encrypted at rest) and seal it once catch-up completes.
+   * Offline we seal immediately; the separate high-water mark (see highwater.ts) protects that case.
+   */
+  private shouldDefer(chatId: string): boolean {
+    return this.hasUnsealed(chatId) || (this.c.online() && !this.caughtUp(chatId));
+  }
+
+  private readonly markMirror = new Map<string, number>();
+  private hwWarned = false;
+  private hwWarn(code: string, message: string): void {
+    if (this.hwWarned) return;
+    this.hwWarned = true;
+    this.c.events.emit('error', { code, message });
+  }
+  /** Highest known mark: this process's own writes, or the durable store. A throwing/unavailable store counts as "unknown". */
+  private async readMark(key: string): Promise<number | undefined> {
+    let durable: number | undefined;
+    try {
+      durable = await this.hw.get(key);
+    } catch {
+      this.hwWarn('HIGHWATER_UNAVAILABLE', 'high-water store unreadable; sender chains with issued counters are rotated before sealing');
+    }
+    const mem = this.markMirror.get(key);
+    return durable === undefined ? mem : mem === undefined ? durable : Math.max(durable, mem);
+  }
+  private async writeMark(key: string, n: number): Promise<void> {
+    if (n > (this.markMirror.get(key) ?? -1)) this.markMirror.set(key, n);
+    try {
+      await this.hw.set(key, n);
+    } catch {
+      // Sending must keep working; the next engine start finds no verifiable mark and rotates.
+      this.hwWarn('HIGHWATER_WRITE_FAILED', 'could not persist the sender counter high-water mark; the sender key will be rotated after a restart');
+    }
+  }
+
+  /** Seal `ob` with the (possibly rotated) sender chain. Returns the sealed outbox record and the ops to persist atomically. */
+  private async sealInto(chatId: string, ob: OutboxRecord): Promise<{ sealed: OutboxRecord; ops: StoreOp[]; rotated: RotationReason | null }> {
+    const c = this.c;
+    if (!c.isActive()) throw new EngineError('PASSIVE_TAB');
+    // read sender state -> (rotate?) -> seal -> persist -> mark: all inside the caller's chat lock (plus the account lock across tabs)
+    let st = await c.keys.loadSender(chatId);
+    let rotated: RotationReason | null = null;
+    if (!st) st = c.keys.newSender(chatId);
+    else {
+      const mark = await this.readMark(`${chatId}:${st.chain.skId}`);
+      if (mark !== undefined && mark > st.chain.n) rotated = 'rollback'; // restored/rolled-back chain state
+      else if (mark === undefined && st.chain.n > 0) rotated = 'unverifiable'; // counters were issued but no verifiable mark: fail closed
+      else rotated = c.keys.rotationDue(st);
+      if (rotated) st = c.keys.newSender(chatId, st);
+    }
+    if (rotated) c.events.emit('rotation', { chatId, reason: rotated, skId: st.chain.skId });
+    const envelope = await sealMessage({
+      identityKey: c.session.identity.privateKey,
+      context: { chatId: uuidToBytes(chatId), senderDev: c.session.deviceIdBytes, clientMsgId: uuidToBytes(ob.clientMsgId) },
+      chain: st.chain,
+      plaintext: encodeBody(ob.body),
+    });
+    st.count++;
+    await this.writeMark(`${chatId}:${st.chain.skId}`, st.chain.n);
+    const sealed: OutboxRecord = { ...ob, envelope, unsealed: undefined };
+    // Chain state + sealed envelope in ONE atomic write, before anything is sent.
+    return { sealed, ops: [put('outbox', sealed), await c.keys.senderOp(chatId, st)], rotated };
+  }
+
+  /**
+   * Queue a message. Normally seals once and persists (outbox row + advanced chain state, one atomic write) before the flush
+   * loop may send. Throws KEY_CHANGE_BLOCKED while a member's key change is unaccepted.
+   */
+  async enqueue(chatId: string, body: MessageBody): Promise<string> {
+    const c = this.c;
+    if (c.session.state === 'unregistered') throw new EngineError('NOT_REGISTERED');
+    if (!c.isActive()) throw new EngineError('PASSIVE_TAB');
+    if (!c.chats.get(chatId)) throw new EngineError('NOT_FOUND', 'unknown chat');
+    if (encodeBody(body).length > MAX_BODY_BYTES) throw new EngineError('MESSAGE_TOO_LARGE');
+    let rotated: RotationReason | null = null;
+    const id = await c.locks.run(chatId, async () => {
+      const chat = c.chats.get(chatId)!;
+      if (chat.state !== 'active') throw new EngineError('CHAT_CLOSED');
+      const blocked = c.chatsvc.blockedBy(chatId);
+      if (blocked.length) throw new EngineError('KEY_CHANGE_BLOCKED', 'a member key changed', { userIds: blocked });
+      const clientMsgId = newUuid();
+      let ob: OutboxRecord = { clientMsgId, chatId, ordinal: ++this.ordinal, envelope: new Uint8Array(0), body, createdAt: c.now(), state: 'pending', attempts: 0, unsealed: true };
+      let ops: StoreOp[] = [put('outbox', ob)];
+      if (!this.shouldDefer(chatId)) {
+        const r = await this.sealInto(chatId, ob);
+        ob = r.sealed;
+        ops = r.ops;
+        rotated = r.rotated;
+      }
+      c.outbox.set(clientMsgId, ob); // visible to the preview refresh below; rolled back on failure
+      try {
+        const next = await this.refreshPreview(chat);
+        await c.applyActive([...ops, put('chats', next)]);
+        c.chats.set(chatId, next);
+      } catch (e) {
+        c.outbox.delete(clientMsgId);
+        throw e;
+      }
+      return clientMsgId;
+    });
+    c.events.emit('messages', { chatId, change: 'added', seqs: [], clientMsgIds: [id] });
+    c.emitChats(chatId);
+    if (rotated) await c.keys.distribute(chatId);
+    if (this.hasUnsealed(chatId)) this.scheduleSeal(chatId);
+    this.kick();
+    return id;
+  }
+
+  private sealTimers = new Set<string>();
+  private scheduleSeal(chatId: string): void {
+    if (this.sealTimers.has(chatId)) return;
+    this.sealTimers.add(chatId);
+    this.c.timers.setTimeout(() => {
+      this.sealTimers.delete(chatId);
+      void this.trySeal(chatId).catch(() => undefined);
+    }, 300);
+  }
+
+  /** Seal queued (unsealed) messages of a chat once its catch-up is complete. */
+  async trySeal(chatId: string): Promise<void> {
+    const c = this.c;
+    if (!this.hasUnsealed(chatId)) return;
+    if (!this.caughtUp(chatId)) {
+      if (c.online()) this.scheduleSeal(chatId);
+      return;
+    }
+    let rotated: RotationReason | null = null;
+    await c.locks.run(chatId, async () => {
+      if (!this.caughtUp(chatId)) return;
+      const items = [...c.outbox.values()].filter((o) => o.chatId === chatId && o.unsealed).sort((a, b) => a.ordinal - b.ordinal);
+      for (const it of items) {
+        const r = await this.sealInto(chatId, it);
+        await c.applyActive(r.ops);
+        c.outbox.set(it.clientMsgId, r.sealed);
+        rotated = r.rotated ?? rotated;
+      }
+    });
+    c.events.emit('messages', { chatId, change: 'updated', seqs: [], clientMsgIds: [] });
+    if (rotated) await c.keys.distribute(chatId);
+    this.kick();
+  }
+
+  /** Protocol messages (member_add, meta, profile): failures are reported, never thrown into the caller's flow. */
+  async enqueueInternal(chatId: string, body: MessageBody): Promise<void> {
+    try {
+      await this.enqueue(chatId, body);
+    } catch (e) {
+      this.c.events.emit('error', { code: e instanceof EngineError ? e.code : 'INTERNAL', message: `could not queue ${body.t} message`, chatId });
+    }
+  }
+
+  async sendProfile(chatId: string): Promise<void> {
+    const p = await this.c.store.getSetting<{ name: string; avatar?: string }>('profile');
+    if (p?.name) await this.enqueueInternal(chatId, { v: 1, t: 'profile', name: p.name, avatar: p.avatar });
+  }
+
+  /** Re-queue a failed outbox item (same envelope, same clientMsgId). */
+  async retry(clientMsgId: string): Promise<void> {
+    const ob = this.c.outbox.get(clientMsgId);
+    if (!ob || ob.state !== 'failed') return;
+    const n = { ...ob, state: 'pending' as const, failure: undefined };
+    await this.c.apply([put('outbox', n)]);
+    this.c.outbox.set(clientMsgId, n);
+    this.c.events.emit('messages', { chatId: ob.chatId, change: 'updated', seqs: [], clientMsgIds: [clientMsgId] });
+    this.kick();
+  }
+
+  /** Drop a failed item (its chain counter stays consumed; receivers simply skip it). */
+  async discard(clientMsgId: string): Promise<void> {
+    const ob = this.c.outbox.get(clientMsgId);
+    if (!ob || ob.state !== 'failed') return;
+    await this.c.locks.run(ob.chatId, async () => {
+      const chat = this.c.chats.get(ob.chatId);
+      this.c.outbox.delete(clientMsgId);
+      const ops: StoreOp[] = [del('outbox', clientMsgId)];
+      if (chat) {
+        const next = await this.refreshPreview(chat);
+        ops.push(put('chats', next));
+        this.c.chats.set(ob.chatId, next);
+      }
+      await this.c.apply(ops);
+    });
+    this.c.events.emit('messages', { chatId: ob.chatId, change: 'updated', seqs: [], clientMsgIds: [clientMsgId] });
+    this.c.emitChats(ob.chatId);
+  }
+
+  kick(): void {
+    if (this.flushing) {
+      this.rekick = true;
+      return;
+    }
+    this.flushing = true;
+    void this.flushLoop()
+      .catch((e: unknown) => this.c.events.emit('error', { code: 'INTERNAL', message: `outbox flush failed: ${e instanceof Error ? e.name : 'error'}` }))
+      .finally(() => {
+        this.flushing = false;
+        if (this.rekick) {
+          this.rekick = false;
+          this.kick();
+        }
+      });
+  }
+
+  private async flushLoop(): Promise<void> {
+    const c = this.c;
+    if (!c.online() || !this.helloDone) return;
+    const now = c.now();
+    for (const [id, at] of this.inflight) if (now - at > STALE_INFLIGHT_MS) this.inflight.delete(id);
+    // One sort per pass. Per chat, nothing newer is sent past an item that is backed off (retryAt in the future).
+    const list = [...c.outbox.values()].filter((o) => o.state === 'pending' && !o.unsealed).sort((a, b) => a.ordinal - b.ordinal);
+    const blocked = new Set<string>();
+    const open = new Map<string, boolean>();
+    for (const o of list) {
+      if (this.inflight.size >= WINDOW) return; // woken again by onSent
+      if (blocked.has(o.chatId)) continue;
+      const due = this.retryAt.get(o.clientMsgId) ?? 0;
+      if (due > now) {
+        // timers can fire a hair early: always re-arm for the remaining time, or the item would wait forever
+        if (!blocked.has(o.chatId)) this.scheduleFlush(due - now + 2);
+        blocked.add(o.chatId);
+        continue;
+      }
+      let ok = open.get(o.chatId);
+      if (ok === undefined) {
+        ok = c.chats.get(o.chatId)?.state === 'active' && c.chatsvc.blockedBy(o.chatId).length === 0;
+        open.set(o.chatId, ok);
+      }
+      if (!ok) {
+        blocked.add(o.chatId);
+        continue;
+      }
+      if (this.inflight.has(o.clientMsgId) || !c.outbox.has(o.clientMsgId)) continue;
+      await c.pacer.take();
+      if (!c.online() || !this.helloDone) return;
+      if (!c.send({ t: 'send', chatId: o.chatId, clientMsgId: o.clientMsgId, envelope: b64(o.envelope) })) return;
+      this.inflight.set(o.clientMsgId, c.now());
+    }
+  }
+
+  private scheduleFlush(ms: number): void {
+    this.c.timers.clearTimeout(this.flushTimer);
+    this.flushTimer = this.c.timers.setTimeout(() => this.kick(), ms);
+  }
+
+  async onSent(f: Extract<ServerFrame, { t: 'sent' }>): Promise<void> {
+    const c = this.c;
+    this.inflight.delete(f.clientMsgId);
+    this.retryAt.delete(f.clientMsgId);
+    if (!c.outbox.has(f.clientMsgId)) {
+      this.kick();
+      return;
+    }
+    let rec: MessageRecord | undefined;
+    await c.locks.run(f.chatId, async () => {
+      const chat = c.chats.get(f.chatId);
+      const ob = c.outbox.get(f.clientMsgId);
+      if (!chat || !ob) return;
+      const exists = await c.store.hasMessage(f.chatId, f.seq);
+      rec = { chatId: f.chatId, seq: f.seq, clientMsgId: f.clientMsgId, senderDevice: c.session.deviceId, senderUserId: c.session.userId, ts: f.ts, outgoing: true, state: 'ok', kind: ob.body.t, body: ob.body };
+      const ops: StoreOp[] = [del('outbox', f.clientMsgId)];
+      if (!exists) ops.push(put('messages', rec));
+      let next: ChatRecord = { ...chat, serverLastSeq: Math.max(chat.serverLastSeq, f.seq) };
+      next.cursor = await this.advance(f.chatId, chat.cursor, new Set([f.seq]));
+      next = await this.refreshPreview(next, [rec], [f.clientMsgId]);
+      ops.push(put('chats', next));
+      await c.apply(ops);
+      // the message moves from outbox to store in one step: never absent from both
+      c.chats.set(f.chatId, next);
+      c.outbox.delete(f.clientMsgId);
+    });
+    if (!rec) return;
+    c.events.emit('messages', { chatId: f.chatId, change: 'updated', seqs: [f.seq], clientMsgIds: [f.clientMsgId] });
+    this.emitStored(f.chatId, [rec]);
+    c.emitChats(f.chatId);
+    this.scheduleGap(f.chatId);
+    void this.trySeal(f.chatId);
+    this.kick();
+  }
+
+  /** `error` frame attributed to one of our frames via `ref`. */
+  async onError(f: Extract<ServerFrame, { t: 'error' }>): Promise<void> {
+    const c = this.c;
+    const ref = f.ref ?? '';
+    const ob = c.outbox.get(ref);
+    if (ob) {
+      this.inflight.delete(ref);
+      if (f.code === 'not_member') {
+        await c.chatsvc.markClosed(ob.chatId, 'removed');
+      } else if (['rate_limited', 'internal', 'queue_full', 'not_ready'].includes(f.code)) {
+        const delay = c.o.sendRetryMs ?? FLUSH_RETRY_MS;
+        this.retryAt.set(ref, c.now() + delay);
+        this.scheduleFlush(delay);
+      } else {
+        const n = { ...ob, state: 'failed' as const, failure: f.code };
+        await c.apply([put('outbox', n)]);
+        c.outbox.set(ref, n);
+        c.events.emit('messages', { chatId: ob.chatId, change: 'updated', seqs: [], clientMsgIds: [ref] });
+        c.emitChats(ob.chatId);
+        this.kick();
+      }
+      return;
+    }
+    const [kind, a, b] = ref.split(':');
+    if (kind === 'skd' && a && b) {
+      if (f.code !== 'not_member' && f.code !== 'forbidden') await c.keys.undistribute(a, b);
+      return;
+    }
+    if ((kind === 'sync' || kind === 'ack' || kind === 'read' || kind === 'probe') && a && f.code === 'not_member') {
+      await c.chatsvc.markClosed(a, 'removed');
+      return;
+    }
+    if (f.code === 'invalid_cursor' && a) this.acked.delete(a);
+    c.events.emit('error', { code: f.code, message: `server rejected a frame (${kind ?? 'unknown'})`, ref });
+  }
+
+  // ---- connection life cycle ----------------------------------------------------------------------
+
+  onConnected(): void {
+    for (const id of [...this.watch.keys()]) this.disarmWatchdog(id);
+    this.inflight.clear();
+    this.acked.clear();
+    this.syncing.clear();
+    this.syncAfter.clear();
+    this.stalled.clear();
+    this.stateSeen.clear();
+    this.readSent.clear();
+    this.probePending = true;
+    this.helloDone = false;
+    this.c.send({ t: 'ping' }); // sentinel: its pong marks the end of the hello burst
+  }
+
+  onDisconnected(): void {
+    for (const id of [...this.watch.keys()]) this.disarmWatchdog(id);
+    this.helloDone = false;
+    this.inflight.clear();
+    this.syncing.clear();
+  }
+
+  noteChatState(chatId: string): void {
+    this.stateSeen.add(chatId);
+  }
+
+  /** After a chat_state: baseline our delivered/read cursors from the server and (re)send what is ahead. */
+  afterChatState(chatId: string): void {
+    const c = this.c;
+    const chat = c.chats.get(chatId);
+    const me = c.members.get(chatId)?.get(c.session.userId);
+    if (!chat || !me) return;
+    this.acked.set(chatId, Math.max(this.acked.get(chatId) ?? 0, me.deliveredSeq));
+    this.readSent.set(chatId, Math.max(this.readSent.get(chatId) ?? 0, me.readSeq));
+    if (chat.cursor < chat.serverLastSeq && !this.watch.has(chatId)) this.armWatchdog(chatId, 0); // the hello page must arrive
+    if (chat.cursor > (this.acked.get(chatId) ?? 0)) this.scheduleAck(chatId);
+    if (chat.readSeq > (this.readSent.get(chatId) ?? 0)) this.sendRead(chatId, chat.readSeq);
+    this.kick();
+  }
+
+  onPong(): void {
+    this.helloDone = true;
+    if (!this.probePending) return;
+    this.probePending = false;
+    for (const chat of this.c.chats.values()) {
+      if (chat.state === 'active' && !this.stateSeen.has(chat.chatId)) this.c.send({ t: 'sync_more', chatId: chat.chatId, afterSeq: chat.cursor, ref: `probe:${chat.chatId}` });
+    }
+  }
+
+  // ---- receive ------------------------------------------------------------------------------------
+
+  async onMsgs(f: Extract<ServerFrame, { t: 'msgs' }>): Promise<void> {
+    const before = this.c.chats.get(f.chatId)?.cursor ?? 0;
+    this.disarmWatchdog(f.chatId); // a reply arrived (processing below is local work)
+    await this.ingest(f.chatId, f.items);
+    let last = 0;
+    for (const i of f.items) if (i.seq > last) last = i.seq;
+    const asked = this.syncAfter.get(f.chatId) ?? before;
+    if (f.hasMore) {
+      if (last > asked) this.requestSync(f.chatId, last);
+      else {
+        // The server claims more but returned nothing new: stop pulling (a hostile or broken server must not loop us).
+        this.syncing.delete(f.chatId);
+        this.syncAfter.delete(f.chatId);
+        this.stalled.add(f.chatId);
+        this.c.events.emit('error', { code: 'SYNC_STALLED', message: 'server did not make progress during catch-up', chatId: f.chatId });
+        this.c.emitChats(f.chatId);
+      }
+    } else {
+      this.syncing.delete(f.chatId);
+      this.syncAfter.delete(f.chatId);
+    }
+    await this.trySeal(f.chatId);
+  }
+
+  async onMsg(f: Extract<ServerFrame, { t: 'msg' }>): Promise<void> {
+    await this.ingest(f.chatId, [{ seq: f.seq, from: f.from, clientMsgId: f.clientMsgId, envelope: f.envelope, ts: f.ts }]);
+    this.scheduleGap(f.chatId, 0);
+    await this.trySeal(f.chatId);
+  }
+
+  private requestSync(chatId: string, afterSeq: number): void {
+    this.syncing.set(chatId, this.c.now());
+    this.syncAfter.set(chatId, afterSeq);
+    this.c.send({ t: 'sync_more', chatId, afterSeq, ref: `sync:${chatId}` });
+    this.armWatchdog(chatId, 0);
+  }
+
+  /**
+   * Catch-up watchdog: every outstanding pull (the hello page or a sync_more) must be answered. No reply within syncWatchdogMs ->
+   * ask again once; still nothing -> reconnect (cursors are persisted, hello resumes). Any msgs frame resets it.
+   */
+  private armWatchdog(chatId: string, tries: number): void {
+    this.disarmWatchdog(chatId);
+    const ms = this.c.o.syncWatchdogMs ?? 8000;
+    const timer = this.c.timers.setTimeout(() => {
+      this.watch.delete(chatId);
+      const chat = this.c.chats.get(chatId);
+      if (!chat || chat.state !== 'active' || !this.c.online() || chat.cursor >= chat.serverLastSeq) return;
+      if (tries < 1) {
+        this.c.events.emit('error', { code: 'SYNC_RETRY', message: 'catch-up pull got no reply; asking again', chatId });
+        this.requestSync(chatId, chat.cursor);
+        this.armWatchdog(chatId, tries + 1);
+      } else {
+        this.c.events.emit('error', { code: 'SYNC_RECONNECT', message: 'catch-up made no progress; reconnecting', chatId });
+        this.c.reconnect();
+      }
+    }, ms);
+    this.watch.set(chatId, { timer, tries });
+  }
+
+  private disarmWatchdog(chatId: string): void {
+    const w = this.watch.get(chatId);
+    if (w) this.c.timers.clearTimeout(w.timer);
+    this.watch.delete(chatId);
+  }
+
+  /** Gap detection: stored cursor behind the highest seq the server told us about -> pull. */
+  private scheduleGap(chatId: string, delayMs = 1000): void {
+    this.c.timers.setTimeout(() => {
+      const chat = this.c.chats.get(chatId);
+      if (!chat || chat.state !== 'active' || !this.c.online() || this.stalled.has(chatId)) return;
+      const at = this.syncing.get(chatId);
+      if (at !== undefined && this.c.now() - at < SYNC_TTL_MS) return;
+      if (chat.cursor < chat.serverLastSeq) this.requestSync(chatId, chat.cursor);
+    }, delayMs);
+  }
+
+  private async advance(chatId: string, start: number, extra: Set<number>): Promise<number> {
+    let cur = start;
+    for (;;) {
+      const n = cur + 1;
+      if (extra.has(n) || (await this.c.store.hasMessage(chatId, n))) cur = n;
+      else return cur;
+    }
+  }
+
+  async ingest(chatId: string, items: WireMsgItem[]): Promise<void> {
+    const effects: Effect[] = [];
+    await this.c.locks.run(chatId, async () => {
+      let chat = this.c.chats.get(chatId);
+      if (!chat || chat.state !== 'active') return;
+      const sorted = items.filter((i) => i.seq > chat!.joinedSeq).sort((a, b) => a.seq - b.seq);
+      const cand = sorted.filter((i) => i.seq > chat!.cursor); // the contiguous prefix is stored by definition
+      const have = await this.c.store.existingSeqs(chatId, cand.map((i) => i.seq));
+      const fresh: WireMsgItem[] = [];
+      for (const it of cand) {
+        if (have.has(it.seq) || (fresh.length && fresh[fresh.length - 1]!.seq === it.seq)) continue;
+        fresh.push(it);
+      }
+      if (sorted.length) {
+        const top = sorted[sorted.length - 1]!.seq;
+        if (top > chat.serverLastSeq) {
+          chat = { ...chat, serverLastSeq: top };
+          this.c.chats.set(chatId, chat);
+        }
+      }
+      for (let i = 0; i < fresh.length; i += BATCH) chat = await this.processBatch(chat, fresh.slice(i, i + BATCH), effects);
+      if (!fresh.length && sorted.length) await this.c.apply([put('chats', this.c.chats.get(chatId)!)]);
+    });
+    for (const e of effects) {
+      try {
+        await e();
+      } catch (err) {
+        this.c.events.emit('error', { code: 'INTERNAL', message: `post-commit step failed: ${err instanceof Error ? err.name : 'error'}`, chatId });
+      }
+    }
+  }
+
+  private async processBatch(chat: ChatRecord, batch: WireMsgItem[], effects: Effect[]): Promise<ChatRecord> {
+    const c = this.c;
+    const me = c.session.deviceId;
+    const recs: MessageRecord[] = [];
+    const ops: StoreOp[] = [];
+    const cands: Cand[] = [];
+    const doneOutbox: string[] = [];
+    let rollback = false;
+    for (const it of batch) {
+      if (it.from === me) {
+        const ob = c.outbox.get(it.clientMsgId);
+        if (ob) {
+          recs.push({ chatId: chat.chatId, seq: it.seq, clientMsgId: it.clientMsgId, senderDevice: me, senderUserId: c.session.userId, ts: it.ts, outgoing: true, state: 'ok', kind: ob.body.t, body: ob.body });
+          ops.push(del('outbox', it.clientMsgId));
+          doneOutbox.push(it.clientMsgId);
+          this.inflight.delete(it.clientMsgId);
+        } else {
+          // Our own message that we have no record of: local state was lost or rolled back.
+          if (await this.isRollback(chat.chatId, it.envelope)) rollback = true;
+          recs.push({ chatId: chat.chatId, seq: it.seq, clientMsgId: it.clientMsgId, senderDevice: me, senderUserId: c.session.userId, ts: it.ts, outgoing: true, state: 'failed', kind: 'unknown', body: null, reason: 'OWN_UNKNOWN' });
+        }
+        continue;
+      }
+      let env: Bytes;
+      try {
+        env = unb64(it.envelope);
+      } catch {
+        recs.push(this.failedRec(chat.chatId, it, 'MALFORMED', ''));
+        continue;
+      }
+      cands.push({ seq: it.seq, from: it.from, clientMsgId: it.clientMsgId, envelope: env, ts: it.ts });
+    }
+    const { results, chainOps } = await this.resolve(chat, cands);
+    ops.push(...chainOps);
+    const refs: PendingRef[] = [];
+    let pendingCount: number | undefined;
+    for (const r of results) {
+      if (r.state === 'ok') recs.push({ chatId: chat.chatId, seq: r.c.seq, clientMsgId: r.c.clientMsgId, senderDevice: r.c.from, senderUserId: r.senderUserId, ts: r.c.ts, outgoing: false, state: 'ok', kind: r.body.t, body: r.body });
+      else if (r.state === 'pending') {
+        pendingCount ??= (await c.store.listPending(chat.chatId)).length;
+        if (pendingCount + refs.length >= (c.o.maxPending ?? MAX_PENDING)) {
+          // Back-pressure, not loss: do not store it, so the contiguous cursor (and the delivered ack) stops before it.
+          // It is pulled again with sync_more once the pending backlog drains.
+          if (!this.overflow.has(chat.chatId)) c.events.emit('error', { code: 'PENDING_BACKLOG', message: 'too many messages waiting for a sender key; pausing acks', chatId: chat.chatId });
+          this.overflow.add(chat.chatId);
+        } else {
+          recs.push({ chatId: chat.chatId, seq: r.c.seq, clientMsgId: r.c.clientMsgId, senderDevice: r.c.from, senderUserId: r.senderUserId, ts: r.c.ts, outgoing: false, state: 'pending-decrypt', kind: 'unknown', body: null, reason: r.reason, envelope: r.c.envelope });
+          refs.push({ chatId: chat.chatId, seq: r.c.seq, senderDevice: r.c.from });
+        }
+      } else recs.push(this.failedRec(chat.chatId, { seq: r.c.seq, from: r.c.from, clientMsgId: r.c.clientMsgId, ts: r.c.ts }, r.reason, r.senderUserId));
+    }
+    recs.sort((a, b) => a.seq - b.seq);
+    let next: ChatRecord = { ...chat };
+    next.cursor = await this.advance(chat.chatId, chat.cursor, new Set(recs.map((r) => r.seq)));
+    for (const r of recs) if (!r.outgoing && r.seq > chat.readSeq) next.unread += weight(r);
+    next = await this.refreshPreview(next, recs, doneOutbox);
+    for (const r of recs) ops.push(put('messages', r));
+    for (const p of refs) ops.push(put('pending', p));
+    ops.push(put('chats', next));
+    await c.apply(ops); // store-then-ack: nothing is acked before this commit
+    c.chats.set(chat.chatId, next);
+    for (const id of doneOutbox) c.outbox.delete(id);
+
+    const okRecs = recs.filter((r) => r.state === 'ok');
+    effects.push(() => {
+      c.events.emit('messages', { chatId: chat.chatId, change: 'added', seqs: recs.map((r) => r.seq), clientMsgIds: recs.map((r) => r.clientMsgId) });
+      this.emitStored(chat.chatId, okRecs);
+      c.emitChats(chat.chatId);
+      this.scheduleAck(chat.chatId);
+    });
+    if (rollback) effects.push(() => c.keys.rotateNow(chat.chatId, 'rollback'));
+    this.bodyEffects(okRecs, effects);
+    return next;
+  }
+
+  private failedRec(chatId: string, it: { seq: number; from: string; clientMsgId: string; ts: number }, reason: string, senderUserId: string): MessageRecord {
+    return { chatId, seq: it.seq, clientMsgId: it.clientMsgId, senderDevice: it.from, senderUserId, ts: it.ts, outgoing: false, state: 'failed', kind: 'unknown', body: null, reason };
+  }
+
+  private bodyEffects(recs: MessageRecord[], effects: Effect[]): void {
+    for (const r of recs) {
+      const b = r.body;
+      if (!b || r.outgoing) continue;
+      if (b.t === 'member_add') effects.push(() => this.c.chatsvc.handleVouch(r.chatId, r.senderUserId, b));
+      else if (b.t === 'meta') effects.push(() => this.c.chatsvc.applyMeta(r.chatId, r.senderUserId, b.name));
+      else if (b.t === 'profile') effects.push(() => this.c.chatsvc.applyProfile(r.senderUserId, b.name));
+    }
+  }
+
+  private async isRollback(chatId: string, envelopeB64: string): Promise<boolean> {
+    try {
+      const { skId, n } = parseEnvelopeHeader(unb64(envelopeB64));
+      const st = await this.c.keys.loadSender(chatId);
+      return !!st && st.chain.skId === skId && n >= st.chain.n;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Decide, per message, whether it can be decrypted now (trusted sender + installed chain) and run the batch backend. */
+  private async resolve(chat: ChatRecord, cands: Cand[]): Promise<{ results: Resolved[]; chainOps: StoreOp[] }> {
+    const c = this.c;
+    const results = new Map<number, Resolved>();
+    const groups = new Map<string, { g: DecryptGroup; dev: string; skId: number; installedAt: number; cands: Cand[]; userId: string }>();
+    const members = [...(c.members.get(chat.chatId)?.values() ?? [])];
+    for (const cand of cands) {
+      const mem = members.find((m) => m.deviceId === cand.from);
+      const ct = mem ? c.contacts.get(mem.userId) : undefined;
+      const userId = mem?.userId ?? '';
+      if (!mem || !ct) {
+        results.set(cand.seq, { c: cand, state: 'pending', reason: mem ? 'untrusted' : 'no-sender', senderUserId: userId });
+        continue;
+      }
+      if (ct.trust === 'rejected') {
+        results.set(cand.seq, { c: cand, state: 'failed', reason: 'UNTRUSTED', senderUserId: userId });
+        continue;
+      }
+      if (ct.pendingChange || ct.trust === 'awaiting' || ct.deviceId !== cand.from || !c.chatsvc.isChatTrusted(chat.chatId, mem.userId)) {
+        results.set(cand.seq, { c: cand, state: 'pending', reason: 'untrusted', senderUserId: userId });
+        continue;
+      }
+      let skId: number;
+      try {
+        skId = parseEnvelopeHeader(cand.envelope).skId;
+      } catch (e) {
+        results.set(cand.seq, { c: cand, state: 'failed', reason: e instanceof CryptoError ? e.code : 'MALFORMED', senderUserId: userId });
+        continue;
+      }
+      const gk = `${cand.from}:${skId}`;
+      let grp = groups.get(gk);
+      if (!grp) {
+        const cur = await c.keys.loadRecv(chat.chatId, cand.from, skId);
+        if (!cur) {
+          results.set(cand.seq, { c: cand, state: 'pending', reason: 'no-key', senderUserId: userId });
+          continue;
+        }
+        grp = { g: { senderDev: uuidToBytes(cand.from), senderIk: ct.identityPub, chainState: cur.state, items: [] }, dev: cand.from, skId, installedAt: cur.installedAt, cands: [], userId };
+        groups.set(gk, grp);
+      }
+      grp.g.items.push({ seq: cand.seq, clientMsgId: uuidToBytes(cand.clientMsgId), envelope: cand.envelope });
+      grp.cands.push(cand);
+    }
+    const chainOps: StoreOp[] = [];
+    if (groups.size) {
+      const list = [...groups.values()];
+      const out = await c.decrypt.decryptBatch({ chatId: uuidToBytes(chat.chatId), groups: list.map((x) => x.g), nowMs: c.now() });
+      for (let i = 0; i < list.length; i++) {
+        const grp = list[i]!;
+        const gr = out.groups[i]!;
+        let anyOk = false;
+        for (const o of gr.outcomes) {
+          const cand = grp.cands.find((x) => x.seq === o.seq)!;
+          if (o.ok) {
+            anyOk = true;
+            const body = decodeBody(o.plaintext);
+            results.set(o.seq, body ? { c: cand, state: 'ok', body, senderUserId: grp.userId } : { c: cand, state: 'failed', reason: 'BAD_BODY', senderUserId: grp.userId });
+          } else results.set(o.seq, { c: cand, state: 'failed', reason: o.code, senderUserId: grp.userId });
+        }
+        if (anyOk) chainOps.push(await c.keys.recvOp(chat.chatId, grp.dev, grp.skId, gr.chainState, grp.installedAt));
+      }
+    }
+    return { results: cands.map((x) => results.get(x.seq)!), chainOps };
+  }
+
+  /** Messages stored as 'pending-decrypt' are retried when a sender key / trust / member arrives. */
+  retryPending(chatId: string): Promise<void> {
+    const cur = this.retrying.get(chatId);
+    if (cur) {
+      // Coalesce: the running pass repeats once more. Do NOT await it: this may be called from that very pass (effects -> vouch -> retry).
+      cur.again = true;
+      return Promise.resolve();
+    }
+    const st: { again: boolean; p: Promise<void> } = { again: false, p: Promise.resolve() };
+    st.p = (async () => {
+      try {
+        do {
+          st.again = false;
+          await this.retryOnce(chatId);
+        } while (st.again);
+      } finally {
+        this.retrying.delete(chatId);
+      }
+    })();
+    this.retrying.set(chatId, st);
+    return st.p;
+  }
+
+  private async retryOnce(chatId: string): Promise<void> {
+    const c = this.c;
+    const effects: Effect[] = [];
+    await c.locks.run(chatId, async () => {
+      const chat = c.chats.get(chatId);
+      if (!chat || chat.state !== 'active') return;
+      const refs = await c.store.listPending(chatId);
+      if (!refs.length) return;
+      const ops: StoreOp[] = [];
+      const cands: Cand[] = [];
+      const old = new Map<number, MessageRecord>();
+      for (const ref of refs) {
+        const rec = await c.store.getMessage(chatId, ref.seq);
+        if (!rec || rec.state !== 'pending-decrypt' || !rec.envelope) {
+          ops.push(del('pending', chatId, ref.seq));
+          continue;
+        }
+        old.set(rec.seq, rec);
+        cands.push({ seq: rec.seq, from: rec.senderDevice, clientMsgId: rec.clientMsgId, envelope: rec.envelope, ts: rec.ts });
+      }
+      const { results, chainOps } = await this.resolve(chat, cands);
+      const resolved: MessageRecord[] = [];
+      let delta = 0;
+      for (const r of results) {
+        if (r.state === 'pending') continue;
+        const o = old.get(r.c.seq)!;
+        const rec: MessageRecord =
+          r.state === 'ok'
+            ? { ...o, senderUserId: r.senderUserId, state: 'ok', kind: r.body.t, body: r.body, reason: undefined, envelope: undefined }
+            : { ...o, senderUserId: r.senderUserId, state: 'failed', kind: 'unknown', body: null, reason: r.reason, envelope: undefined };
+        if (o.seq > chat.readSeq) delta += weight(rec) - 1;
+        resolved.push(rec);
+        ops.push(put('messages', rec), del('pending', chatId, rec.seq));
+      }
+      if (!resolved.length && !ops.length) return;
+      ops.push(...chainOps);
+      let next: ChatRecord = { ...chat, unread: Math.max(0, chat.unread + delta) };
+      if (resolved.length) next = await this.refreshPreview(next, resolved);
+      ops.push(put('chats', next));
+      await c.apply(ops);
+      c.chats.set(chatId, next);
+      if (!resolved.length) return;
+      const ok = resolved.filter((r) => r.state === 'ok');
+      effects.push(() => {
+        c.events.emit('messages', { chatId, change: 'updated', seqs: resolved.map((r) => r.seq), clientMsgIds: resolved.map((r) => r.clientMsgId) });
+        this.emitStored(chatId, ok);
+        c.emitChats(chatId);
+      });
+      this.bodyEffects(ok, effects);
+    });
+    for (const e of effects) await e();
+    if (this.overflow.delete(chatId)) this.scheduleGap(chatId, 0); // backlog drained: pull what was held back
+  }
+
+  private emitStored(chatId: string, messages: MessageRecord[]): void {
+    const ok = messages.filter((m) => m.state === 'ok');
+    if (!ok.length) return;
+    const batch = { chatId, messages: ok.sort((a, b) => a.seq - b.seq) };
+    this.c.events.emit('stored', batch);
+    try {
+      this.c.o.onMessagesStored?.(batch);
+    } catch {
+      /* hook errors are the hook's problem */
+    }
+  }
+
+  /** Newest previewable message (outbox first, then stored); also drives list ordering. */
+  private async refreshPreview(chat: ChatRecord, extra: MessageRecord[] = [], exclude: string[] = []): Promise<ChatRecord> {
+    const c = this.c;
+    let best: ChatRecord['lastPreview'];
+    let newest: OutboxRecord | undefined;
+    for (const o of c.outbox.values()) if (o.chatId === chat.chatId && !exclude.includes(o.clientMsgId) && PREVIEWABLE.has(o.body.t) && (!newest || o.ordinal > newest.ordinal)) newest = o;
+    if (newest) best = { kind: newest.body.t, text: previewOf(newest.body), ts: newest.createdAt, outgoing: true, seq: null };
+    else {
+      const recent = await c.store.queryMessages(chat.chatId, { limit: 20, order: 'desc' });
+      const all = [...extra, ...recent].filter((m) => m.state === 'ok' && PREVIEWABLE.has(m.kind)).sort((a, b) => b.seq - a.seq);
+      const m = all[0];
+      if (m) best = { kind: m.kind, text: previewOf(m.body), ts: m.ts, outgoing: m.outgoing, seq: m.seq };
+    }
+    if (!best) return chat;
+    return { ...chat, lastPreview: best, lastActivityTs: Math.max(chat.createdAt, best.ts) };
+  }
+
+  // ---- receipts, acks, reads ------------------------------------------------------------------------
+
+  async onReceipt(f: Extract<ServerFrame, { t: 'receipt' }>): Promise<void> {
+    const c = this.c;
+    await c.locks.run(f.chatId, async () => {
+      const m = c.members.get(f.chatId)?.get(f.userId);
+      const chat = c.chats.get(f.chatId);
+      if (!m || !chat) return;
+      const sane = (n: unknown): n is number => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0;
+      if (!sane(f.deliveredSeq) || !sane(f.readSeq)) return;
+      const dSeq = Math.min(f.deliveredSeq, chat.serverLastSeq); // a receipt cannot cover seqs beyond what exists
+      const rSeq = Math.min(f.readSeq, chat.serverLastSeq);
+      const nm = { ...m, deliveredSeq: Math.max(m.deliveredSeq, dSeq), readSeq: Math.max(m.readSeq, rSeq) };
+      const ops: StoreOp[] = [put('members', nm)];
+      let nc = chat;
+      if (f.userId === c.session.userId && rSeq > chat.readSeq) {
+        // read on another session of mine: clear unread locally
+        nc = await this.withReadAdvanced(chat, Math.min(rSeq, chat.cursor));
+        ops.push(put('chats', nc));
+      }
+      await c.apply(ops);
+      c.members.get(f.chatId)!.set(f.userId, nm);
+      c.chats.set(f.chatId, nc);
+    });
+    c.events.emit('messages', { chatId: f.chatId, change: 'status', seqs: [], clientMsgIds: [] });
+    c.emitChats(f.chatId);
+  }
+
+  scheduleAck(chatId: string): void {
+    this.ackDirty.add(chatId);
+    if (this.ackTimer) return;
+    this.ackTimer = this.c.timers.setTimeout(() => {
+      this.ackTimer = undefined;
+      this.flushAcks();
+    }, this.c.o.ackDebounceMs ?? 100);
+  }
+
+  /** Ack the max contiguous stored seq per chat (coalesced). Only called after the commit of the messages it covers. */
+  flushAcks(): void {
+    const c = this.c;
+    for (const chatId of [...this.ackDirty]) {
+      const chat = c.chats.get(chatId);
+      if (!chat || chat.state !== 'active') {
+        this.ackDirty.delete(chatId);
+        continue;
+      }
+      const base = this.acked.get(chatId) ?? 0;
+      if (chat.cursor > base) {
+        if (!c.send({ t: 'ack', chatId, deliveredSeq: chat.cursor, ref: `ack:${chatId}` })) continue; // keep dirty until online
+        this.acked.set(chatId, chat.cursor);
+      }
+      this.ackDirty.delete(chatId);
+    }
+    c.keys.flushDmAcks();
+  }
+
+  isStalled(chatId: string): boolean {
+    return this.stalled.has(chatId);
+  }
+
+  /** UI: which chat is on screen (read receipts are only sent for it). */
+  setOpenChat(chatId: string | null): void {
+    this.openChat = chatId;
+    if (chatId && this.viewed.has(chatId)) this.armRead(chatId);
+  }
+
+  onVisibility(): void {
+    if (this.openChat && this.viewed.has(this.openChat)) this.armRead(this.openChat);
+  }
+
+  /**
+   * UI signal "message `seq` is visible in the viewport". The engine additionally requires the app to be visible and
+   * the chat to be the open chat; the read cursor is sent 300 ms after the last report (trailing debounce).
+   */
+  reportViewed(chatId: string, seq: number): void {
+    const prev = this.viewed.get(chatId) ?? 0;
+    if (seq > prev) this.viewed.set(chatId, seq);
+    this.armRead(chatId);
+  }
+
+  private armRead(chatId: string): void {
+    this.c.timers.clearTimeout(this.readTimers.get(chatId));
+    this.readTimers.set(
+      chatId,
+      this.c.timers.setTimeout(() => {
+        this.readTimers.delete(chatId);
+        void this.commitRead(chatId);
+      }, this.c.o.readDebounceMs ?? 300),
+    );
+  }
+
+  private async commitRead(chatId: string): Promise<void> {
+    const c = this.c;
+    if (this.openChat !== chatId || !(c.o.env?.isVisible() ?? true)) return;
+    const seq = this.viewed.get(chatId) ?? 0;
+    await c.locks.run(chatId, async () => {
+      const chat = c.chats.get(chatId);
+      if (!chat || chat.state !== 'active') return;
+      const upto = Math.min(seq, chat.cursor);
+      if (upto > chat.readSeq) {
+        const next = await this.withReadAdvanced(chat, upto);
+        await c.apply([put('chats', next)]);
+        c.chats.set(chatId, next);
+        c.emitChats(chatId);
+      }
+    });
+    const chat = c.chats.get(chatId);
+    if (chat && chat.readSeq > (this.readSent.get(chatId) ?? 0)) this.sendRead(chatId, chat.readSeq);
+  }
+
+  private sendRead(chatId: string, readSeq: number): void {
+    if (this.c.send({ t: 'read', chatId, readSeq, ref: `read:${chatId}` })) this.readSent.set(chatId, readSeq);
+  }
+
+  /** Raise the own read cursor and subtract the newly read messages from `unread` (bounded by what was newly read). */
+  private async withReadAdvanced(chat: ChatRecord, upto: number): Promise<ChatRecord> {
+    let dec = 0;
+    let from = chat.readSeq;
+    for (;;) {
+      const page = await this.c.store.queryMessages(chat.chatId, { afterSeq: from, beforeSeq: upto + 1, limit: 500, order: 'asc' });
+      for (const m of page) if (!m.outgoing) dec += weight(m);
+      if (page.length < 500) break;
+      from = page[page.length - 1]!.seq;
+    }
+    return { ...chat, readSeq: upto, unread: Math.max(0, chat.unread - dec) };
+  }
+
+  // ---- views ------------------------------------------------------------------------------------------
+
+  private view(rec: MessageRecord): MessageView {
+    const members = [...(this.c.members.get(rec.chatId)?.values() ?? [])];
+    return {
+      key: `${rec.chatId}:${rec.seq}`,
+      chatId: rec.chatId,
+      seq: rec.seq,
+      clientMsgId: rec.clientMsgId,
+      senderUserId: rec.senderUserId,
+      outgoing: rec.outgoing,
+      ts: rec.ts,
+      kind: rec.kind,
+      body: rec.body,
+      state: rec.state,
+      reason: rec.reason,
+      status: rec.outgoing ? outgoingStatus(rec.seq, members, this.c.session.userId) : undefined,
+    };
+  }
+
+  private outboxView(o: OutboxRecord): MessageView {
+    return { key: `pending:${o.clientMsgId}`, chatId: o.chatId, seq: null, clientMsgId: o.clientMsgId, senderUserId: this.c.session.userId, outgoing: true, ts: o.createdAt, kind: o.body.t, body: o.body, state: 'ok', status: o.state === 'failed' ? 'failed' : 'pending', failure: o.failure };
+  }
+
+  private outboxViews(chatId: string): MessageView[] {
+    return [...this.c.outbox.values()].filter((o) => o.chatId === chatId).sort((a, b) => a.ordinal - b.ordinal).map((o) => this.outboxView(o));
+  }
+
+  async loadLatest(chatId: string, n: number): Promise<MessagePage> {
+    if (!this.c.chats.has(chatId)) throw new EngineError('NOT_FOUND');
+    // Snapshot the outbox BEFORE reading the store: a message moving outbox -> store in between then shows up in both and is
+    // de-duplicated below, instead of vanishing from this page.
+    const pending = this.outboxViews(chatId);
+    const rows = await this.c.store.queryMessages(chatId, { limit: n + 1, order: 'desc' });
+    const hasMore = rows.length > n;
+    const kept = rows.slice(0, n);
+    const ids = new Set(kept.map((r) => r.clientMsgId));
+    const stored = kept.reverse().map((r) => this.view(r));
+    return { messages: [...stored, ...pending.filter((p) => !ids.has(p.clientMsgId))], hasMore };
+  }
+
+  async loadBefore(chatId: string, beforeSeq: number, n: number): Promise<MessagePage> {
+    if (!this.c.chats.has(chatId)) throw new EngineError('NOT_FOUND');
+    const rows = await this.c.store.queryMessages(chatId, { beforeSeq, limit: n + 1, order: 'desc' });
+    return { messages: rows.slice(0, n).reverse().map((r) => this.view(r)), hasMore: rows.length > n };
+  }
+
+  async setDraft(chatId: string, text: string): Promise<void> {
+    const c = this.c;
+    if (!c.chats.has(chatId)) throw new EngineError('NOT_FOUND');
+    if ((c.drafts.get(chatId) ?? '') === text) return;
+    if (text) {
+      c.drafts.set(chatId, text);
+      await c.apply([put('drafts', { chatId, text, updatedAt: c.now() })]);
+    } else {
+      c.drafts.delete(chatId);
+      await c.apply([del('drafts', chatId)]);
+    }
+    c.emitChats(chatId);
+  }
+
+  stop(): void {
+    for (const id of [...this.watch.keys()]) this.disarmWatchdog(id);
+    for (const t of this.readTimers.values()) this.c.timers.clearTimeout(t);
+    this.readTimers.clear();
+    this.c.timers.clearTimeout(this.ackTimer);
+    this.c.timers.clearTimeout(this.flushTimer);
+    this.ackTimer = undefined;
+  }
+}

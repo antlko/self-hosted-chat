@@ -1,0 +1,631 @@
+/**
+ * Call state machine (1:1). Pure logic: every side effect goes through `ManagerDeps` (engine, WebRTC, media, timers), so it runs
+ * against a fake peer connection in tests.
+ *
+ *   caller: startCall -> call message (rings) -> [accept] -> offer -> [answer] -> ICE -> active
+ *   callee: call message -> incoming -> accept() -> [offer] -> answer -> ICE -> active
+ *
+ * Only the caller creates offers (also ICE restarts; the callee asks with `restart`), so there is no offer glare inside a call.
+ * Call glare (both sides ring each other): the call with the smaller callId wins; the other side drops its own call and answers.
+ */
+import { CallChannel, newCallIds } from '../crypto/calls';
+import { fromBase64Url, toBase64Url } from '../crypto/bytes';
+import { type Signal, decodeSignal, encodeSignal, sdpFingerprints } from './signals';
+import { type GetMedia, type IceMode, type PeerLike, capVideo, isPermissionError, rtcConfig, stopStream } from './rtc';
+import { CONNECT_TIMEOUT_MS, type CallState, type EndReason, FRESH_MS, IDLE, RECONNECT_BUDGET_MS, RING_TIMEOUT_MS, type TurnCreds } from './types';
+
+export interface CallMessage {
+  chatId: string;
+  fromUserId: string;
+  callId: string;
+  callKey: string;
+  video: boolean;
+  /** Server timestamp of the stored message (ms). */
+  ts: number;
+  /** Sent by this account (own echo): never rings. */
+  outgoing: boolean;
+  /** The chat is a direct chat. Calls are 1:1: anything else is dropped. */
+  direct: boolean;
+}
+
+export interface ManagerDeps {
+  now(): number;
+  setTimer(fn: () => void, ms: number): unknown;
+  clearTimer(h: unknown): void;
+  sendCallMessage(chatId: string, body: { callId: string; callKey: string; video: boolean }): Promise<unknown>;
+  sendRelay(toUser: string, callId: string, blob: Uint8Array): boolean;
+  /** null when the peer's identity key is unknown or blocked (key change). */
+  makeChannel(a: { callId: string; callKey: Uint8Array; role: 'caller' | 'callee'; peerUserId: string }): CallChannel | null;
+  getMedia: GetMedia;
+  createPeer(cfg: RTCConfiguration): PeerLike;
+  turn: { get(force?: boolean): Promise<TurnCreds>; nextRefreshIn(): number };
+  iceMode(): IceMode;
+  /** History hook: the outcome of a call (shown in the chat bubble). */
+  record(callId: string, o: { reason: EndReason; outgoing: boolean; durationMs: number }): void;
+}
+
+interface Sess {
+  callId: string;
+  chatId: string;
+  peer: string;
+  video: boolean;
+  outgoing: boolean;
+  channel: CallChannel | null;
+  pc: PeerLike | null;
+  local: MediaStream | null;
+  remote: MediaStream | null;
+  accepted: boolean;
+  pinned: string | null;
+  remoteSet: boolean;
+  pendingIce: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }[];
+  iceBatch: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }[];
+  timers: Record<'ring' | 'connect' | 'iceFlush' | 'grace' | 'budget' | 'attempt' | 'refresh', unknown>;
+  negotiating: boolean;
+  done: boolean;
+}
+
+const MAX_EARLY_CALLS = 4;
+const MAX_EARLY_PER_PEER = 2;
+/** Ring spam: at most this many incoming call messages per peer per minute are looked at; the rest are ignored silently. */
+const MAX_RINGS_PER_MIN = 3;
+const MAX_EARLY_FRAMES = 24;
+
+export class CallManager {
+  state: CallState = IDLE;
+  private sess: Sess | null = null;
+  private listeners = new Set<(s: CallState) => void>();
+  private queue: Promise<void> = Promise.resolve();
+  private early = new Map<string, { at: number; from: string; frames: Uint8Array[] }>();
+  private seen: string[] = [];
+  private rings = new Map<string, number[]>();
+
+  constructor(private readonly d: ManagerDeps) {}
+
+  subscribe(fn: (s: CallState) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  /** True while a call is ringing, connecting or running. */
+  get busy(): boolean {
+    return !!this.sess && !this.sess.done;
+  }
+
+  private set(p: Partial<CallState>): void {
+    this.state = { ...this.state, ...p };
+    for (const l of [...this.listeners]) l(this.state);
+  }
+
+  private timer(s: Sess, k: keyof Sess['timers'], ms: number, fn: () => void): void {
+    this.d.clearTimer(s.timers[k]);
+    s.timers[k] = this.d.setTimer(() => {
+      s.timers[k] = null;
+      if (!s.done) fn();
+    }, ms);
+  }
+  private clearTimers(s: Sess): void {
+    for (const k of Object.keys(s.timers) as (keyof Sess['timers'])[]) {
+      this.d.clearTimer(s.timers[k]);
+      s.timers[k] = null;
+    }
+  }
+
+  private mk(p: { callId: string; chatId: string; peer: string; video: boolean; outgoing: boolean }): Sess {
+    return {
+      ...p,
+      channel: null,
+      pc: null,
+      local: null,
+      remote: null,
+      accepted: false,
+      pinned: null,
+      remoteSet: false,
+      pendingIce: [],
+      iceBatch: [],
+      timers: { ring: null, connect: null, iceFlush: null, grace: null, budget: null, attempt: null, refresh: null },
+      negotiating: false,
+      done: false,
+    };
+  }
+
+  // ---- outgoing -------------------------------------------------------------------------------------------------
+
+  /** Call from a tap handler: the first thing it does is ask for the microphone (user gesture). */
+  async startCall(chatId: string, peerUserId: string, video: boolean): Promise<void> {
+    if (this.busy) return;
+    const { callId, callKey } = newCallIds();
+    const s = this.mk({ callId, chatId, peer: peerUserId, video, outgoing: true });
+    this.sess = s;
+    this.state = { ...IDLE };
+    this.set({ phase: 'outgoing', callId, chatId, peerUserId, video, outgoing: true });
+    let stream: MediaStream;
+    try {
+      stream = await this.d.getMedia(video, 'user');
+    } catch (e) {
+      return this.finish(s, isPermissionError(e) ? 'denied' : 'unavailable');
+    }
+    if (s.done) return stopStream(stream);
+    s.local = stream;
+    this.set({ localStream: stream });
+    const ch = this.d.makeChannel({ callId, callKey, role: 'caller', peerUserId });
+    if (!ch) return this.finish(s, 'unavailable');
+    s.channel = ch;
+    try {
+      await this.d.turn.get();
+    } catch {
+      return this.finish(s, 'unavailable');
+    }
+    if (s.done) return;
+    // the relay `ring` goes out BEFORE the stored message: the server sees an offline callee's relay frame as "incoming call" and
+    // coalesces the generic "new message" push of the call message into it
+    await this.sealAndSend(ch, peerUserId, callId, { t: 'ring' });
+    if (s.done) return;
+    try {
+      await this.d.sendCallMessage(chatId, { callId, callKey: toBase64Url(callKey), video });
+    } catch {
+      return this.finish(s, 'failed');
+    }
+    if (s.done) return;
+    this.timer(s, 'ring', RING_TIMEOUT_MS, () => {
+      this.send(s, { t: 'hangup' });
+      this.finish(s, 'noanswer');
+    });
+  }
+
+  // ---- incoming -------------------------------------------------------------------------------------------------
+
+  /** A stored `call` chat message arrived (live or catch-up). Messages older than a minute are history and never ring. */
+  onCallMessage(m: CallMessage): void {
+    if (m.outgoing || !m.direct) return;
+    const age = this.d.now() - m.ts;
+    if (age > FRESH_MS || age < -FRESH_MS) return;
+    if (this.seen.includes(m.callId)) return;
+    const now = this.d.now();
+    const recent = (this.rings.get(m.fromUserId) ?? []).filter((t) => now - t < 60_000);
+    if (recent.length >= MAX_RINGS_PER_MIN) {
+      this.rings.set(m.fromUserId, recent);
+      return; // flood: no ring, no busy reply, no history entry
+    }
+    recent.push(now);
+    this.rings.set(m.fromUserId, recent);
+    this.seen.push(m.callId);
+    if (this.seen.length > 64) this.seen.shift();
+    let key: Uint8Array;
+    try {
+      key = fromBase64Url(m.callKey);
+    } catch {
+      return;
+    }
+    if (key.length !== 32 || m.callId.length === 0 || m.callId.length > 64) return;
+
+    const cur = this.busy ? this.sess : null;
+    if (cur) {
+      if (cur.peer === m.fromUserId && cur.outgoing && !cur.accepted && cur.callId !== m.callId) {
+        // glare: both rang each other. The smaller callId wins; the loser drops its call and answers the winner.
+        if (m.callId < cur.callId) this.takeOver(cur, m, key);
+        return;
+      }
+      const ch = this.d.makeChannel({ callId: m.callId, callKey: key, role: 'callee', peerUserId: m.fromUserId });
+      if (ch) void this.sealAndSend(ch, m.fromUserId, m.callId, { t: 'busy' });
+      this.d.record(m.callId, { reason: 'missed', outgoing: false, durationMs: 0 });
+      return;
+    }
+    const ch = this.d.makeChannel({ callId: m.callId, callKey: key, role: 'callee', peerUserId: m.fromUserId });
+    if (!ch) return;
+    const s = this.mk({ callId: m.callId, chatId: m.chatId, peer: m.fromUserId, video: m.video, outgoing: false });
+    s.channel = ch;
+    this.sess = s;
+    this.state = { ...IDLE };
+    this.set({ phase: 'incoming', callId: m.callId, chatId: m.chatId, peerUserId: m.fromUserId, video: m.video, outgoing: false });
+    // a call that was rung while we were away (opened from a push) only has the rest of its 45 s
+    this.timer(s, 'ring', Math.max(1000, RING_TIMEOUT_MS - Math.max(0, age)), () => this.finish(s, 'missed'));
+    this.drainEarly(s);
+  }
+
+  private takeOver(mine: Sess, m: CallMessage, key: Uint8Array): void {
+    const ch = this.d.makeChannel({ callId: m.callId, callKey: key, role: 'callee', peerUserId: m.fromUserId });
+    if (!ch) return;
+    this.send(mine, { t: 'hangup' });
+    this.clearTimers(mine);
+    mine.done = true;
+    const stream = mine.local;
+    const s = this.mk({ callId: m.callId, chatId: m.chatId, peer: m.fromUserId, video: mine.video || m.video, outgoing: false });
+    s.channel = ch;
+    s.local = stream;
+    this.sess = s;
+    this.state = { ...IDLE };
+    this.set({ phase: 'incoming', callId: m.callId, chatId: m.chatId, peerUserId: m.fromUserId, video: m.video, outgoing: false, localStream: stream });
+    this.drainEarly(s);
+    // we already hold the microphone (our own tap): answer without a second prompt
+    if (stream) void this.accept();
+    else this.timer(s, 'ring', RING_TIMEOUT_MS, () => this.finish(s, 'missed'));
+  }
+
+  /** Tap on Accept. */
+  async accept(): Promise<void> {
+    const s = this.sess;
+    if (!s || s.done || s.outgoing || s.accepted) return;
+    s.accepted = true;
+    this.d.clearTimer(s.timers.ring);
+    this.set({ phase: 'connecting' });
+    if (!s.local) {
+      try {
+        s.local = await this.d.getMedia(s.video, 'user');
+      } catch (e) {
+        if (!s.done) {
+          this.send(s, { t: 'decline' });
+          this.finish(s, isPermissionError(e) ? 'denied' : 'unavailable');
+        }
+        return;
+      }
+      if (s.done) return stopStream(s.local);
+      this.set({ localStream: s.local });
+    }
+    try {
+      await this.attachPeer(s);
+    } catch {
+      return this.fail(s);
+    }
+    if (s.done) return;
+    this.send(s, { t: 'accept' });
+    this.timer(s, 'connect', CONNECT_TIMEOUT_MS, () => this.fail(s));
+    this.drainEarly(s);
+  }
+
+  decline(): void {
+    const s = this.sess;
+    if (!s || s.done || s.outgoing) return;
+    this.send(s, { t: 'decline' });
+    this.finish(s, 'declined');
+  }
+
+  hangup(): void {
+    const s = this.sess;
+    if (!s || s.done) return;
+    this.send(s, { t: 'hangup' });
+    this.finish(s, 'hangup');
+  }
+
+  /** Clears the end screen (state -> idle). */
+  dismiss(): void {
+    if (this.state.phase === 'ended') {
+      this.sess = null;
+      this.state = { ...IDLE };
+      this.set({});
+    }
+  }
+
+  /** Stops everything without signalling (engine stopped / app locked). */
+  shutdown(): void {
+    const s = this.sess;
+    if (s && !s.done) this.finish(s, 'failed');
+    this.dismiss();
+  }
+
+  // ---- relay frames ---------------------------------------------------------------------------------------------
+
+  /** An ephemeral `call` relay frame from the server. Processed strictly in arrival order. */
+  onRelay(f: { fromUser: string; callId: string; blob: Uint8Array }): void {
+    this.queue = this.queue.then(() => this.handleRelay(f)).catch(() => undefined);
+  }
+
+  private async handleRelay(f: { fromUser: string; callId: string; blob: Uint8Array }): Promise<void> {
+    const s = this.sess;
+    if (s && !s.done && s.callId === f.callId) {
+      if (f.fromUser !== s.peer) return;
+      return this.handleBlob(s, f.blob);
+    }
+    if (s && s.callId === f.callId) return; // ended call: late frames are ignored
+    // the stored call message that carries the key may still be on its way (decrypt pipeline): hold a few frames
+    const now = this.d.now();
+    for (const [id, e] of this.early) if (now - e.at > FRESH_MS) this.early.delete(id);
+    let e = this.early.get(f.callId);
+    if (!e) {
+      if (this.early.size >= MAX_EARLY_CALLS) return;
+      let mine = 0;
+      for (const x of this.early.values()) if (x.from === f.fromUser) mine++;
+      if (mine >= MAX_EARLY_PER_PEER) return;
+      e = { at: now, from: f.fromUser, frames: [] };
+      this.early.set(f.callId, e);
+    }
+    if (e.from === f.fromUser && e.frames.length < MAX_EARLY_FRAMES) e.frames.push(f.blob);
+  }
+
+  private drainEarly(s: Sess): void {
+    const e = this.early.get(s.callId);
+    if (!e) return;
+    this.early.delete(s.callId);
+    if (e.from !== s.peer) return;
+    for (const b of e.frames) this.queue = this.queue.then(() => (s.done ? undefined : this.handleBlob(s, b))).catch(() => undefined);
+  }
+
+  private async handleBlob(s: Sess, blob: Uint8Array): Promise<void> {
+    if (!s.channel) return;
+    let sig: Signal | null;
+    try {
+      sig = decodeSignal(await s.channel.open(blob));
+    } catch {
+      return; // forged, replayed, reordered or foreign: dropped silently (never reveals anything to the sender)
+    }
+    if (!sig || s.done) return;
+    try {
+      await this.apply(s, sig);
+    } catch {
+      this.fail(s);
+    }
+  }
+
+  private async apply(s: Sess, sig: Signal): Promise<void> {
+    switch (sig.t) {
+      case 'accept':
+        if (!s.outgoing || s.accepted || !s.local) return;
+        s.accepted = true;
+        this.d.clearTimer(s.timers.ring);
+        this.set({ phase: 'connecting' });
+        await this.attachPeer(s);
+        this.timer(s, 'connect', CONNECT_TIMEOUT_MS, () => this.fail(s));
+        await this.negotiate(s, false);
+        return;
+      case 'decline':
+        if (s.outgoing && !s.accepted) this.finish(s, 'declined');
+        return;
+      case 'busy':
+        if (s.outgoing && !s.accepted) this.finish(s, 'busy');
+        return;
+      case 'hangup':
+        if (!s.outgoing && !s.accepted) this.finish(s, 'missed');
+        else this.finish(s, s.accepted ? 'hangup' : 'declined');
+        return;
+      case 'ring':
+        return;
+      case 'restart':
+        if (s.outgoing && s.pc && s.accepted) await this.negotiate(s, true);
+        return;
+      case 'offer':
+        if (s.outgoing || !s.pc || !s.accepted) return;
+        if (!this.pin(s, sig.sdp)) return this.fail(s);
+        await s.pc.setRemoteDescription({ type: 'offer', sdp: sig.sdp });
+        s.remoteSet = true;
+        await this.flushIce(s);
+        {
+          const ans = await s.pc.createAnswer();
+          await s.pc.setLocalDescription(ans);
+          this.send(s, { t: 'answer', sdp: ans.sdp ?? '' });
+        }
+        return;
+      case 'answer':
+        if (!s.outgoing || !s.pc || !s.accepted) return;
+        if (!this.pin(s, sig.sdp)) return this.fail(s);
+        await s.pc.setRemoteDescription({ type: 'answer', sdp: sig.sdp });
+        s.remoteSet = true;
+        void capVideo(s.pc);
+        await this.flushIce(s);
+        return;
+      case 'ice':
+        if (!s.pc || !s.accepted) return;
+        s.pendingIce.push(...sig.c);
+        if (s.remoteSet) await this.flushIce(s);
+        return;
+    }
+  }
+
+  /** The DTLS fingerprint of the peer is pinned by the first signed SDP; a later SDP (ICE restart) may not change it. */
+  private pin(s: Sess, sdp: string): boolean {
+    const fp = sdpFingerprints(sdp).join('|');
+    if (!fp) return false;
+    if (s.pinned === null) s.pinned = fp;
+    return s.pinned === fp;
+  }
+
+  private async flushIce(s: Sess): Promise<void> {
+    const list = s.pendingIce.splice(0);
+    for (const c of list) {
+      try {
+        await s.pc?.addIceCandidate(c);
+      } catch {
+        /* a bad candidate must not break the call */
+      }
+    }
+  }
+
+  // ---- peer connection --------------------------------------------------------------------------------------------
+
+  private async attachPeer(s: Sess): Promise<void> {
+    const creds = await this.d.turn.get();
+    if (s.done) return;
+    const pc = this.d.createPeer(rtcConfig(creds, this.d.iceMode()));
+    s.pc = pc;
+    for (const t of s.local?.getTracks() ?? []) pc.addTrack(t, s.local!);
+    pc.onicecandidate = (e) => {
+      if (s.done) return;
+      if (e.candidate) {
+        s.iceBatch.push({ candidate: e.candidate.candidate, sdpMid: e.candidate.sdpMid, sdpMLineIndex: e.candidate.sdpMLineIndex });
+        if (s.iceBatch.length >= 8) this.flushBatch(s);
+        else this.timer(s, 'iceFlush', 40, () => this.flushBatch(s));
+      } else this.flushBatch(s);
+    };
+    pc.ontrack = (e) => {
+      if (s.done) return;
+      let r = s.remote;
+      if (!r) r = e.streams[0] ?? (typeof MediaStream !== 'undefined' ? new MediaStream() : null);
+      if (!r) return;
+      if (!r.getTracks().includes(e.track)) r.addTrack?.(e.track);
+      s.remote = r;
+      this.set({ remoteStream: r });
+    };
+    pc.oniceconnectionstatechange = () => this.onIce(s, pc.iceConnectionState);
+    this.scheduleRefresh(s);
+  }
+
+  private flushBatch(s: Sess): void {
+    this.d.clearTimer(s.timers.iceFlush);
+    s.timers.iceFlush = null;
+    if (!s.iceBatch.length) return;
+    this.send(s, { t: 'ice', c: s.iceBatch.splice(0) });
+  }
+
+  private async negotiate(s: Sess, restart: boolean): Promise<void> {
+    if (!s.pc || s.negotiating) return;
+    s.negotiating = true;
+    try {
+      const offer = await s.pc.createOffer(restart ? { iceRestart: true } : undefined);
+      await s.pc.setLocalDescription(offer);
+      if (!this.send(s, { t: 'offer', sdp: offer.sdp ?? '' }) && !restart) this.fail(s);
+    } finally {
+      s.negotiating = false;
+    }
+  }
+
+  private onIce(s: Sess, st: string): void {
+    if (s.done) return;
+    if (st === 'connected' || st === 'completed') {
+      this.d.clearTimer(s.timers.connect);
+      this.d.clearTimer(s.timers.grace);
+      this.d.clearTimer(s.timers.budget);
+      this.d.clearTimer(s.timers.attempt);
+      s.timers.connect = s.timers.grace = s.timers.budget = s.timers.attempt = null;
+      this.set({ phase: 'active', startedAt: this.state.startedAt ?? this.d.now() });
+    } else if (st === 'disconnected') {
+      if (this.state.startedAt !== null) this.timer(s, 'grace', 2500, () => this.startReconnect(s));
+    } else if (st === 'failed') {
+      if (this.state.startedAt !== null) this.startReconnect(s);
+      else this.fail(s);
+    }
+  }
+
+  /** Calm "Reconnecting": ICE restart now and every 8 s, give up after 30 s. */
+  private startReconnect(s: Sess): void {
+    if (s.done || s.timers.budget) return;
+    this.set({ phase: 'reconnecting' });
+    this.timer(s, 'budget', RECONNECT_BUDGET_MS, () => this.fail(s));
+    const attempt = (): void => {
+      if (s.done) return;
+      void this.restart(s);
+      this.timer(s, 'attempt', 8000, attempt);
+    };
+    attempt();
+  }
+
+  private async restart(s: Sess): Promise<void> {
+    try {
+      if (s.outgoing) await this.negotiate(s, true);
+      else this.send(s, { t: 'restart' });
+    } catch {
+      /* next attempt */
+    }
+  }
+
+  /** The network came back (online event, tab visible): try right away. */
+  networkChanged(): void {
+    const s = this.sess;
+    if (!s || s.done || !s.pc || this.state.startedAt === null) return;
+    if (s.pc.iceConnectionState !== 'connected' && s.pc.iceConnectionState !== 'completed') this.startReconnect(s);
+  }
+
+  /** TURN credentials expire (1 h): refresh at 75 % of the lifetime, push them to the connection and restart ICE. */
+  private scheduleRefresh(s: Sess): void {
+    const wait = this.d.turn.nextRefreshIn();
+    if (!wait) return;
+    this.timer(s, 'refresh', wait, () => {
+      void (async () => {
+        try {
+          const c = await this.d.turn.get(true);
+          if (s.done) return;
+          s.pc?.setConfiguration(rtcConfig(c, this.d.iceMode()));
+          await this.restart(s);
+        } catch {
+          this.timer(s, 'refresh', 30_000, () => this.scheduleRefresh(s));
+          return;
+        }
+        this.scheduleRefresh(s);
+      })();
+    });
+  }
+
+  // ---- controls ---------------------------------------------------------------------------------------------------
+
+  setMuted(m: boolean): void {
+    this.sess?.local?.getAudioTracks().forEach((t) => (t.enabled = !m));
+    this.set({ muted: m });
+  }
+  setCameraOff(off: boolean): void {
+    this.sess?.local?.getVideoTracks().forEach((t) => (t.enabled = !off));
+    this.set({ cameraOff: off });
+  }
+  async flipCamera(): Promise<void> {
+    const s = this.sess;
+    if (!s || s.done || !s.local || !s.video) return;
+    const next = this.state.facing === 'user' ? 'environment' : 'user';
+    let ns: MediaStream;
+    try {
+      ns = await this.d.getMedia(true, next);
+    } catch {
+      return;
+    }
+    const nv = ns.getVideoTracks()[0];
+    if (!nv || s.done) return stopStream(ns);
+    nv.enabled = !this.state.cameraOff;
+    const sender = s.pc?.getSenders().find((x) => x.track?.kind === 'video');
+    try {
+      await sender?.replaceTrack(nv);
+    } catch {
+      nv.stop();
+      return;
+    }
+    ns.getAudioTracks().forEach((t) => t.stop()); // keep the original microphone
+    for (const o of s.local.getVideoTracks()) {
+      o.stop();
+      s.local.removeTrack(o);
+    }
+    s.local.addTrack(nv);
+    this.set({ facing: next, localStream: s.local });
+  }
+
+  // ---- plumbing ---------------------------------------------------------------------------------------------------
+
+  private send(s: Sess, sig: Signal): boolean {
+    if (!s.channel) return false;
+    void this.sealAndSend(s.channel, s.peer, s.callId, sig);
+    return true;
+  }
+
+  private async sealAndSend(ch: CallChannel | null, to: string, callId: string, sig: Signal): Promise<void> {
+    if (!ch) return;
+    try {
+      // seq numbers are assigned in call order; the signing await may reorder sends, so serialise per channel
+      const prev = this.sendChain.get(ch) ?? Promise.resolve();
+      const next = prev.then(async () => {
+        this.d.sendRelay(to, callId, await ch.seal(encodeSignal(sig)));
+      });
+      this.sendChain.set(ch, next.catch(() => undefined));
+      await next;
+    } catch {
+      /* offline or sealing failed: the peer's timers decide */
+    }
+  }
+  private sendChain = new WeakMap<CallChannel, Promise<void>>();
+
+  private fail(s: Sess): void {
+    if (s.done) return;
+    this.send(s, { t: 'hangup' });
+    this.finish(s, 'failed');
+  }
+
+  private finish(s: Sess, reason: EndReason): void {
+    if (s.done) return;
+    s.done = true;
+    this.clearTimers(s);
+    if (s.pc) {
+      s.pc.onicecandidate = s.pc.oniceconnectionstatechange = s.pc.ontrack = null;
+      s.pc.close();
+    }
+    stopStream(s.local);
+    const startedAt = this.state.startedAt;
+    const durationMs = startedAt ? this.d.now() - startedAt : 0;
+    this.early.delete(s.callId);
+    if (this.sess === s) this.set({ phase: 'ended', endReason: reason, localStream: null, remoteStream: null });
+    this.d.record(s.callId, { reason, outgoing: s.outgoing, durationMs });
+  }
+}
+
+export { CallChannel };

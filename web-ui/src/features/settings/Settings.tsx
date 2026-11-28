@@ -1,0 +1,191 @@
+import { useEffect, useRef, useState } from 'preact/hooks';
+import { appLock, engine } from '../../app/state';
+import { chooseLang, chooseTheme, theme, type Theme } from '../../app/prefs';
+import { toast } from '../../app/toast';
+import { EngineError } from '../../engine';
+import { type Lang, lang, t } from '../../i18n';
+import { Lazy } from '../../ui/Lazy';
+import { Screen } from '../../ui/Screen';
+import { copyText } from '../chats/InviteActions';
+import { DirectToggle } from '../calls/DirectToggle';
+import { openOverlay } from '../../ui/overlays';
+import { eraseThisDevice } from '../../app/erase';
+import { settingsItems } from './slots';
+
+const LANG_NAMES: Record<Lang, string> = { en: 'English', ru: 'Русский', uk: 'Українська' };
+const THEMES: Theme[] = ['system', 'light', 'dark'];
+
+function Segmented<T extends string>({ value, options, label, onPick }: { value: T; options: { id: T; text: string }[]; label: string; onPick: (v: T) => void }) {
+  return (
+    <div class="segmented" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button key={o.id} type="button" role="radio" aria-checked={o.id === value} class={o.id === value ? 'on' : ''} onClick={() => onPick(o.id)}>
+          {o.text}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function NameField() {
+  const [name, setName] = useState('');
+  const [orig, setOrig] = useState('');
+  useEffect(() => {
+    void engine.getProfile().then((p) => {
+      setName(p?.name ?? '');
+      setOrig(p?.name ?? '');
+    });
+  }, []);
+  const dirty = name.trim() !== orig && name.trim().length > 0;
+  return (
+    <form
+      class="row-form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!dirty) return;
+        engine.setProfile({ name: name.trim() }).then(
+          () => {
+            setOrig(name.trim());
+            toast(t('settings.saved'));
+          },
+          () => toast(t('on.err.generic')),
+        );
+      }}
+    >
+      <input class="input" type="text" maxLength={60} aria-label={t('settings.name')} value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+      {dirty && (
+        <button type="submit" class="btn primary small">
+          {t('common.save')}
+        </button>
+      )}
+    </form>
+  );
+}
+
+function AppLock() {
+  const enabled = appLock.value.enabled;
+  const [mode, setMode] = useState<'idle' | 'set' | 'change' | 'off'>('idle');
+  const [oldP, setOldP] = useState('');
+  const [newP, setNewP] = useState('');
+  const [err, setErr] = useState('');
+  const reset = () => {
+    setMode('idle');
+    setOldP('');
+    setNewP('');
+    setErr('');
+  };
+  const run = async (e: Event) => {
+    e.preventDefault();
+    try {
+      if (mode === 'set') await engine.enableAppLock(newP);
+      else if (mode === 'off') await engine.disableAppLock(oldP);
+      else if (mode === 'change') {
+        await engine.disableAppLock(oldP);
+        await engine.enableAppLock(newP);
+      }
+      appLock.value = { enabled: mode !== 'off' };
+      reset();
+    } catch (x) {
+      setErr(x instanceof EngineError && x.code === 'WRONG_PASSPHRASE' ? t('lock.wrong') : t('on.err.generic'));
+    }
+  };
+  if (mode !== 'idle') {
+    return (
+      <form class="stack" onSubmit={run}>
+        {mode !== 'set' && <input class="input" type="password" autocomplete="current-password" aria-label={t('lock.pass')} placeholder={t('lock.pass')} autofocus value={oldP} onInput={(e) => setOldP((e.target as HTMLInputElement).value)} />}
+        {mode !== 'off' && <input class="input" type="password" autocomplete="new-password" aria-label={t('lock.new')} placeholder={t('lock.new')} autofocus={mode === 'set'} value={newP} onInput={(e) => setNewP((e.target as HTMLInputElement).value)} />}
+        {err && <p class="error" role="alert">{err}</p>}
+        <span class="confirm">
+          <button type="submit" class="btn primary" disabled={(mode !== 'set' && !oldP) || (mode !== 'off' && !newP)}>
+            {t('common.save')}
+          </button>
+          <button type="button" class="btn text" onClick={reset}>
+            {t('common.cancel')}
+          </button>
+        </span>
+      </form>
+    );
+  }
+  return enabled ? (
+    <div class="stack">
+      <button type="button" class="btn secondary" onClick={() => setMode('change')}>{t('lock.change')}</button>
+      <button type="button" class="btn secondary" onClick={() => setMode('off')}>{t('lock.off')}</button>
+      <button type="button" class="btn secondary" onClick={() => void engine.lock()}>{t('lock.now')}</button>
+    </div>
+  ) : (
+    <button type="button" class="btn secondary" onClick={() => setMode('set')}>{t('lock.set')}</button>
+  );
+}
+
+function EraseDialog({ close }: { close: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const cancel = useRef<HTMLButtonElement>(null);
+  // the overlay host focuses the dialog itself after mount: take the focus afterwards so Cancel is the default
+  useEffect(() => {
+    const id = setTimeout(() => cancel.current?.focus(), 0);
+    return () => clearTimeout(id);
+  }, []);
+  return (
+    <div class="erase-dialog">
+      <div class="card">
+        <h3>{t('erase.title')}</h3>
+        <p>{t('erase.body')}</p>
+        <div class="stack">
+          <button type="button" class="btn danger" disabled={busy} onClick={() => { setBusy(true); void eraseThisDevice(); }}>
+            {t(busy ? 'erase.working' : 'erase.confirm')}
+          </button>
+          <button ref={cancel} type="button" class="btn secondary" disabled={busy} onClick={close}>
+            {t('common.cancel')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function EraseRow() {
+  return (
+    <section>
+      <button type="button" class="btn text danger-text" onClick={() => openOverlay({ id: 'erase-device', label: t('erase.title'), render: (close) => <EraseDialog close={close} /> })}>
+        {t('erase.title')}
+      </button>
+    </section>
+  );
+}
+
+export function Settings() {
+  const fp = engine.me.fingerprint.match(/.{1,4}/g)?.join(' ') ?? '';
+  const l = lang.value;
+  return (
+    <Screen title={t('settings.title')} back="/">
+      <div class="settings">
+        <section>
+          <h4 class="section">{t('settings.name')}</h4>
+          <NameField />
+        </section>
+        <section>
+          <h4 class="section">{t('settings.language')}</h4>
+          <Segmented value={l} label={t('settings.language')} options={(Object.keys(LANG_NAMES) as Lang[]).map((id) => ({ id, text: LANG_NAMES[id] }))} onPick={(v) => void chooseLang(v)} />
+        </section>
+        <section>
+          <h4 class="section">{t('settings.theme')}</h4>
+          <Segmented value={theme.value} label={t('settings.theme')} options={THEMES.map((id) => ({ id, text: t(`settings.theme.${id}`) }))} onPick={chooseTheme} />
+        </section>
+        <section>
+          <h4 class="section">{t('lock.title')}</h4>
+          <AppLock />
+        </section>
+        <section>
+          <h4 class="section">{t('settings.fingerprint')}</h4>
+          <button type="button" class="fingerprint" onClick={() => void copyText(engine.me.fingerprint).then((ok) => ok && toast(t('common.copied')))}>
+            {fp}
+          </button>
+        </section>
+        <DirectToggle />
+        {settingsItems.list().map((e) => <e.component key={e.id} />)}
+        {engine.me.role === 'admin' && <Lazy load={() => import('../admin/Admin')} pick={(m) => m.Admin} />}
+        <EraseRow />
+      </div>
+    </Screen>
+  );
+}

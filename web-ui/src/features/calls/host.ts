@@ -1,0 +1,34 @@
+import { signal } from '@preact/signals';
+import { engine } from '../../app/state';
+import { CallChannel } from '../../crypto/calls';
+import type { ManagerDeps } from '../../calls/manager';
+import { TurnProvider } from '../../calls/turn';
+import { rtcSupported } from '../../calls/rtc';
+
+/** TURN credentials for the whole session (the server refuses with 404 when TURN is not configured: then calls are hidden). */
+export const turnProvider = new TurnProvider(() => engine.turnCredentials());
+/** False when this browser or this server cannot do calls: the buttons are not rendered at all. */
+export const callsAvailable = signal<boolean>(typeof window === 'undefined' || rtcSupported());
+/** True while a call is ringing / running (disables the call buttons everywhere). */
+export const inCall = signal(false);
+
+export function probeTurn(): void {
+  turnProvider.get().catch(() => {
+    if (turnProvider.unavailable) callsAvailable.value = false;
+  });
+}
+
+/** Engine side of the manager's dependencies, through the public Engine facade only. */
+export function engineDeps(): Pick<ManagerDeps, 'sendCallMessage' | 'sendRelay' | 'makeChannel' | 'turn'> {
+  const e = engine;
+  return {
+    sendCallMessage: (chatId, b) => e.sendCallMessage(chatId, { callId: b.callId, callKey: b.callKey, video: b.video }),
+    sendRelay: (to, callId, blob) => e.sendCallSignal(to, callId, blob),
+    makeChannel: ({ callId, callKey, role, peerUserId }) => {
+      const peer = e.peerIdentityPub(peerUserId);
+      if (!peer) return null; // unknown or changed identity key: no signed signalling
+      return new CallChannel({ callId, callKey, role, sign: (d) => e.signWithIdentity(d), peerIdentityPub: peer.identityPub, selfDeviceId: e.me.deviceId, peerDeviceId: peer.deviceId });
+    },
+    turn: turnProvider,
+  };
+}

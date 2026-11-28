@@ -1,0 +1,170 @@
+import { useEffect, useState } from 'preact/hooks';
+import { boot, clearEntry, engine, entry, onboarded, type Entry } from '../../app/state';
+import { navigate, chatPath } from '../../app/router';
+import { EngineError } from '../../engine';
+import { t } from '../../i18n';
+
+/** Accepts a full invite/setup link or a bare invite code. */
+export function parseLinkInput(raw: string): Entry | null {
+  const s = raw.trim();
+  if (!s) return null;
+  const hashAt = s.indexOf('#');
+  if (hashAt >= 0) {
+    const frag = decodeURIComponent(s.slice(hashAt + 1)).trim();
+    if (!frag) return null;
+    const before = s.slice(0, hashAt);
+    if (/\/setup\/?$/.test(before)) return { kind: 'setup', value: frag };
+    return { kind: 'invite', value: frag };
+  }
+  if (/^[A-Za-z0-9_-]{64}$/.test(s)) return { kind: 'invite', value: s };
+  return null;
+}
+
+type Err = { msg: string; action: 'another' | 'reset' | 'retry' } | null;
+
+export function errorFor(e: unknown): NonNullable<Err> {
+  if (e instanceof EngineError) {
+    switch (e.code) {
+      case 'INVITE_FP_MISMATCH':
+        return { msg: t('on.err.fp'), action: 'reset' };
+      case 'INVITE_INVALID':
+      case 'BAD_INVITE':
+      case 'ALREADY_MEMBER':
+        return { msg: t('on.err.invite'), action: 'another' };
+      case 'REGISTRATION_REJECTED':
+        if (e.data?.code === 'users_limit') return { msg: t('on.err.full'), action: 'retry' };
+        return { msg: t('on.err.closed'), action: 'another' };
+      case 'OFFLINE':
+        return { msg: t('on.err.network'), action: 'retry' };
+    }
+  }
+  return { msg: t('on.err.generic'), action: 'retry' };
+}
+
+export function Onboarding() {
+  const e = entry.value;
+  const [name, setName] = useState('');
+  const [link, setLink] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<Err>(null);
+  const [linkErr, setLinkErr] = useState(false);
+
+  // Early check of an invite link: bad / expired / forged links fail before asking for a name.
+  useEffect(() => {
+    setErr(null);
+    if (e.kind !== 'invite') return;
+    let live = true;
+    engine.previewInvite(e.value).catch((x: unknown) => live && setErr(errorFor(x)));
+    return () => {
+      live = false;
+    };
+  }, [e.kind, e.value]);
+
+  const start = async (ev: Event) => {
+    ev.preventDefault();
+    if (busy) return;
+    const displayName = name.trim();
+    if (!displayName) return;
+    setBusy(true);
+    setErr(null);
+    try {
+      const r = await engine.onboard(e.kind === 'setup' ? { setupToken: e.value, displayName } : { inviteCode: e.value, displayName });
+      clearEntry(r.chatId ? chatPath(r.chatId) : '/');
+      await onboarded();
+      boot.value = 'ready';
+    } catch (x) {
+      setErr(errorFor(x));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const submitLink = (ev: Event) => {
+    ev.preventDefault();
+    const p = parseLinkInput(link);
+    if (!p) {
+      setLinkErr(true);
+      return;
+    }
+    setLinkErr(false);
+    entry.value = p;
+  };
+
+  const resetEntry = () => {
+    setErr(null);
+    setLink('');
+    entry.value = { kind: 'none', value: '' };
+    history.replaceState({ depth: 0 }, '', '/');
+    navigate('/', { replace: true });
+  };
+
+  if (e.kind === 'invalid') {
+    return (
+      <main class="onboard">
+        <div class="card">
+          <p class="error big-msg" role="alert">
+            {t('on.err.link')}
+          </p>
+          <button type="button" class="btn primary" onClick={resetEntry}>
+            {t('on.another')}
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  if (err && (err.action === 'another' || err.action === 'reset')) {
+    return (
+      <main class="onboard">
+        <div class="card">
+          <p class="error big-msg" role="alert">
+            {err.msg}
+          </p>
+          <button type="button" class="btn primary" onClick={resetEntry}>
+            {err.action === 'reset' ? t('on.reset') : t('on.another')}
+          </button>
+        </div>
+      </main>
+    );
+  }
+
+  if (e.kind === 'none') {
+    return (
+      <main class="onboard">
+        <form class="card" onSubmit={submitLink}>
+          <label class="field-label" for="link">
+            {t('on.link')}
+          </label>
+          <input id="link" class="input" type="text" inputMode="url" autocomplete="off" autocapitalize="off" spellcheck={false} autofocus value={link} onInput={(ev) => setLink((ev.target as HTMLInputElement).value)} />
+          {linkErr && (
+            <p class="error" role="alert">
+              {t('on.err.link')}
+            </p>
+          )}
+          <button type="submit" class="btn primary" disabled={!link.trim()}>
+            {t('common.continue')}
+          </button>
+        </form>
+      </main>
+    );
+  }
+
+  return (
+    <main class="onboard">
+      <form class="card" onSubmit={start}>
+        <label class="field-label" for="name">
+          {t('on.name')}
+        </label>
+        <input id="name" class="input" type="text" autocomplete="given-name" maxLength={60} autofocus value={name} onInput={(ev) => setName((ev.target as HTMLInputElement).value)} />
+        {err && (
+          <p class="error" role="alert">
+            {err.msg}
+          </p>
+        )}
+        <button type="submit" class="btn primary" disabled={busy || !name.trim()}>
+          {err ? t('common.retry') : t('common.start')}
+        </button>
+      </form>
+    </main>
+  );
+}

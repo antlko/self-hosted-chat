@@ -1,0 +1,143 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { attempt, engine } from '../../app/state';
+import { toast } from '../../app/toast';
+import { t } from '../../i18n';
+import { composerLeft, composerRight } from '../../ui/extensions';
+import { IconSend } from '../../ui/Icons';
+import { autogrow, hasFinePointer, isEnterSend, maxHeightPx, supportsFieldSizing } from './autogrow';
+
+/** Message input pill. Per-chat drafts live in the engine. Slots: `composerLeft` (attach) and `composerRight` (mic, shown only while empty); an empty slot renders nothing. */
+export function Composer({ chatId, initialDraft, onSent }: { chatId: string; initialDraft: string; onSent: () => void }) {
+  const ta = useRef<HTMLTextAreaElement>(null);
+  const composing = useRef(false);
+  const draftTimer = useRef(0);
+  const [hasText, setHasText] = useState(initialDraft.trim().length > 0);
+  const [btn, setBtn] = useState<'hidden' | 'in' | 'out'>(hasText ? 'in' : 'hidden');
+  const fieldSizing = useRef(supportsFieldSizing());
+
+  useLayoutEffect(() => {
+    const el = ta.current!;
+    el.value = initialDraft;
+    if (!fieldSizing.current) autogrow(el, maxHeightPx());
+    return () => {
+      // flush the draft when leaving the chat
+      clearTimeout(draftTimer.current);
+      void attempt(() => engine.setDraft(chatId, el.value)).catch(() => undefined);
+    };
+  }, [chatId]);
+
+  useEffect(() => {
+    if (hasText) setBtn('in');
+    else if (btn === 'in') {
+      setBtn('out');
+      const id = setTimeout(() => setBtn('hidden'), 160);
+      return () => clearTimeout(id);
+    }
+  }, [hasText]);
+
+  // the page may be killed without an unmount: flush the draft when it is hidden
+  useEffect(() => {
+    const el = ta.current!;
+    const flush = () => {
+      clearTimeout(draftTimer.current);
+      void attempt(() => engine.setDraft(chatId, el.value)).catch(() => undefined);
+    };
+    const onVis = () => document.visibilityState === 'hidden' && flush();
+    addEventListener('pagehide', flush);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      removeEventListener('pagehide', flush);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [chatId]);
+
+  // re-measure when the viewport (keyboard, rotation) changes the cap
+  useEffect(() => {
+    if (fieldSizing.current) return;
+    const el = ta.current!;
+    const on = () => autogrow(el, maxHeightPx());
+    const vv = window.visualViewport;
+    vv?.addEventListener('resize', on);
+    return () => vv?.removeEventListener('resize', on);
+  }, []);
+
+  const onInput = () => {
+    const el = ta.current!;
+    const has = el.value.trim().length > 0;
+    if (has !== hasText) setHasText(has);
+    if (!fieldSizing.current) autogrow(el, maxHeightPx());
+    clearTimeout(draftTimer.current);
+    draftTimer.current = window.setTimeout(() => void attempt(() => engine.setDraft(chatId, el.value)).catch(() => undefined), 500);
+  };
+
+  const send = () => {
+    const el = ta.current!;
+    const text = el.value.trim();
+    if (!text) return;
+    el.value = '';
+    setHasText(false);
+    if (!fieldSizing.current) autogrow(el, maxHeightPx());
+    el.focus(); // inside the user gesture: the on-screen keyboard stays open
+    clearTimeout(draftTimer.current);
+    void attempt(() => engine.setDraft(chatId, '')).catch(() => undefined);
+    onSent();
+    attempt(() => engine.sendText(chatId, text)).catch(() => {
+      if (!el.value) {
+        el.value = text;
+        setHasText(true);
+        if (!fieldSizing.current) autogrow(el, maxHeightPx());
+      }
+      toast(t('on.err.generic'));
+    });
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (isEnterSend(e, hasFinePointer(), composing.current)) {
+      e.preventDefault();
+      send();
+    }
+  };
+
+  return (
+    <form
+      class="composer"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <div class="field">
+        {composerLeft.list().map((e) => (
+          <e.component key={e.id} chatId={chatId} hasText={hasText} />
+        ))}
+        <textarea
+          ref={ta}
+          rows={1}
+          enterkeyhint="enter"
+          placeholder={t('chat.message')}
+          aria-label={t('chat.message')}
+          autocomplete="off"
+          autocapitalize="sentences"
+          onInput={onInput}
+          onKeyDown={onKeyDown}
+          onCompositionStart={() => (composing.current = true)}
+          onCompositionEnd={() => setTimeout(() => (composing.current = false), 0)}
+        />
+        {btn === 'hidden' && !hasText && composerRight.list().map((e) => <e.component key={e.id} chatId={chatId} />)}
+        {btn !== 'hidden' && (
+          <button
+            type="submit"
+            class={`send ${btn}`}
+            aria-label={t('chat.send')}
+            aria-hidden={btn === 'out'}
+            tabIndex={btn === 'out' ? -1 : 0}
+            onMouseDown={(e) => e.preventDefault()}
+            onPointerDown={(e) => e.preventDefault()}
+          >
+            <IconSend />
+          </button>
+        )}
+      </div>
+    </form>
+  );
+}

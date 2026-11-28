@@ -1,0 +1,71 @@
+import { chatPath, navigate } from '../../app/router';
+import { listTime } from '../../app/format';
+import type { ChatSummary } from '../../engine';
+import { t } from '../../i18n';
+import { Avatar } from '../../ui/Avatar';
+import { memo } from '../../ui/memo';
+import { Ticks } from '../messages/Ticks';
+
+export interface RowProps {
+  chat: ChatSummary;
+  selected: boolean;
+  locale: string;
+}
+
+export function previewOf(c: ChatSummary): string {
+  if (c.waitingForJoin) return t('chats.waiting');
+  const lm = c.lastMessage;
+  if (!lm) return '';
+  if (lm.kind === 'call') return t('msg.call');
+  if (lm.kind === 'photo') return lm.preview || t('msg.photo');
+  if (lm.kind === 'voice') return `\u{1F3A4} ${t('msg.voice')}${lm.preview ? ` ${lm.preview}` : ''}`;
+  return lm.preview;
+}
+
+function RowView({ chat, selected }: RowProps) {
+  const title = chat.title ?? t('chats.untitled');
+  const lm = chat.lastMessage;
+  const preview = previewOf(chat);
+  const showDraft = !!chat.draft && !selected && !chat.waitingForJoin;
+  return (
+    <a class={`row${selected ? ' selected' : ''}`} href={chatPath(chat.chatId)} aria-current={selected ? 'page' : undefined} data-chat={chat.chatId}>
+      <Avatar id={chat.chatId} name={title} />
+      <span class="row-main">
+        <span class="row-top">
+          <span class="row-title"><bdi>{title}</bdi></span>
+          <span class="row-meta">
+            {lm?.outgoing && lm.status && !chat.waitingForJoin && <Ticks status={lm.status} />}
+            <time>{listTime(chat.lastActivityTs)}</time>
+          </span>
+        </span>
+        <span class="row-bottom">
+          <span class="row-preview">
+            {showDraft ? (
+              <>
+                <span class="draft">{t('chats.draft')}: </span>
+                {chat.draft.slice(0, 80)}
+              </>
+            ) : (
+              <bdi>{preview}</bdi>
+            )}
+          </span>
+          {chat.unread > 0 && (
+            <span class="badge" aria-label={String(chat.unread)}>
+              {chat.unread > 99 ? '99+' : chat.unread}
+            </span>
+          )}
+        </span>
+      </span>
+    </a>
+  );
+}
+
+export const ChatRow = memo(RowView, (a, b) => a.chat === b.chat && a.selected === b.selected && a.locale === b.locale);
+
+export function onRowClick(e: MouseEvent): void {
+  if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+  const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[data-chat]');
+  if (!a) return;
+  e.preventDefault();
+  navigate(chatPath(a.dataset.chat!));
+}

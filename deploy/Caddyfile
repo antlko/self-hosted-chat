@@ -1,0 +1,30 @@
+# Access logs are off everywhere, including requests that match no site (scanners, bare IP hits).
+{
+	log access {
+		include http.log.access
+		output discard
+	}
+}
+
+# DOMAIN comes from .env (see docker-compose.yml).
+# DOMAIN=chat.example.com   -> automatic Let's Encrypt
+# DOMAIN=localhost          -> Caddy's internal CA (local testing)
+# DOMAIN=http://localhost   -> plain HTTP (testing only; the app needs HTTPS in real use)
+{$DOMAIN} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	# The app sets CSP and the other security headers itself.
+	reverse_proxy app:8080 {
+		flush_interval -1
+	}
+
+	# No access logs: metadata minimisation (docs/ARCHITECTURE.md section 5).
+	log {
+		output discard
+	}
+}

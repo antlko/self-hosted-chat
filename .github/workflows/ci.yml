@@ -1,0 +1,264 @@
+name: CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+# Least privilege: jobs only read the repository. Publishing lives in docker-publish.yml (the only place with packages: write).
+permissions:
+  contents: read
+
+# A newer push to the same branch/PR cancels the older run.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '24'
+  # Pinned tool versions (bump deliberately).
+  STATICCHECK: honnef.co/go/tools/cmd/staticcheck@v0.8.2
+  GOVULNCHECK: golang.org/x/vuln/cmd/govulncheck@v1.1.4
+
+jobs:
+  go:
+    name: Go (fmt, vet, staticcheck, test -race)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: postgres
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgres://test:test@localhost:5432/postgres?sslmode=disable
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache-dependency-path: backend/go.sum
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+      - run: go vet ./...
+      # SA1019 (deprecated API) is excluded: the P-256 coordinate accessors are used on purpose for raw public-key encoding.
+      - name: staticcheck
+        run: go run "$STATICCHECK" -checks 'SA*,-SA1019,S1*,U1000' ./...
+      - run: go build ./...
+      # The tests create throwaway databases next to TEST_DATABASE_URL's database.
+      - run: go test -race -count=1 ./...
+
+  web:
+    name: Web (tsc, eslint, vitest, build, bundle budget)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: web-ui
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run lint
+      - run: npx vitest run
+      - run: npm run build
+      - name: Initial JS budget (gzip)
+        run: npm run check:bundle
+
+  engine-integration:
+    name: Engine integration (real Go server + Postgres)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: web-ui
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+      - run: npm ci
+      # The suite starts its own throwaway postgres:17-alpine container (docker is preinstalled on ubuntu runners).
+      - run: npm run test:integration
+
+  e2e:
+    name: Playwright (${{ matrix.project }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        project: [chromium, webkit, mobile, mobile-webkit]
+    defaults:
+      run:
+        working-directory: web-ui
+    env:
+      CI: 'true'
+      E2E_NO_PERF: '1' # the CPU-throttled perf budget is timing-sensitive; run it on an idle machine (docs/TESTING.md)
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+      - run: npm ci
+      - name: Playwright version
+        id: pw
+        run: echo "version=$(npx playwright --version | awk '{print $2}')" >> "$GITHUB_OUTPUT"
+      - name: Cache browsers
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.pw.outputs.version }}-${{ matrix.project }}
+      - name: Install browsers and system dependencies
+        run: npx playwright install --with-deps ${{ (matrix.project == 'chromium' || matrix.project == 'mobile') && 'chromium' || 'webkit' }}
+      # The global setup builds the SPA + server and starts one throwaway postgres container.
+      - run: npx playwright test --project=${{ matrix.project }}
+      - name: Upload traces of failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-${{ matrix.project }}
+          path: web-ui/test-results
+          retention-days: 7
+
+  calls:
+    name: Calls (real coturn) + coturn script
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: web-ui
+    env:
+      CI: 'true'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+      - run: npm ci
+      - name: coturn config and denylist checks
+        working-directory: .
+        run: sh deploy/test-coturn.sh
+      - name: Install browsers and system dependencies
+        run: npx playwright install --with-deps chromium webkit
+      - run: npx playwright test -c playwright.calls.config.ts --project=chromium --project=webkit
+      - name: Upload traces of failures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-calls
+          path: web-ui/test-results-calls
+          retention-days: 7
+
+  compose:
+    name: Compose file checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+      - name: docker compose config (default, calls profile)
+        run: |
+          cp .env.example .env
+          sed -i 's/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=ci-password/; s/^TURN_SECRET=.*/TURN_SECRET=ci-turn-secret-0123456789abcdef/' .env
+          docker compose config -q
+          docker compose --profile calls config -q
+          COMPOSE_PROFILES=cloudflare docker compose config -q
+          COMPOSE_PROFILES=cloudflare,calls PUBLIC_URL=https://chat.example.com docker compose config -q
+      - name: Invariants (separate Postgres, named volumes, nothing exposed but Caddy)
+        run: |
+          docker compose --profile '*' config --format json > /tmp/compose.json
+          node scripts/check-compose.mjs /tmp/compose.json
+
+  verify-compose:
+    name: Release check (redeploy keeps data, backup/restore)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: web-ui/package-lock.json
+      - run: npm ci
+        working-directory: web-ui
+      # Builds the image locally, uses throwaway names and test-prefixed volumes only (see the header of the script).
+      - run: scripts/verify-compose.sh
+
+  docker:
+    name: Docker image builds
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    needs: [go, web]
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          load: true
+          tags: self-hosted-chat:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+      - name: Image is non-root and carries the entrypoint
+        run: |
+          docker image inspect self-hosted-chat:ci --format '{{.Config.User}} {{json .Config.Entrypoint}}'
+          test "$(docker image inspect self-hosted-chat:ci --format '{{.Config.User}}')" = "nonroot:nonroot"
+
+  audit:
+    name: Dependency audit (informational)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # New advisories appear without any change here, so this must not block merges; read the log.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.26'
+          cache-dependency-path: backend/go.sum
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: govulncheck
+        working-directory: backend
+        run: go run "$GOVULNCHECK" ./...
+      - name: npm audit (runtime dependencies)
+        working-directory: web-ui
+        run: npm audit --omit=dev --audit-level=high

@@ -1,0 +1,111 @@
+import { useEffect, useRef } from 'preact/hooks';
+import { chats, connection, engine } from '../../app/state';
+import { goBack, navigate } from '../../app/router';
+import { toast } from '../../app/toast';
+import type { ChatSummary } from '../../engine';
+import { plural, t } from '../../i18n';
+import { Avatar } from '../../ui/Avatar';
+import { IconBack, IconShare, IconShield } from '../../ui/Icons';
+import type { VListApi } from '../../ui/VirtualList';
+import { headerActions } from '../../ui/extensions';
+import { Composer } from '../composer/Composer';
+import { MessageList } from './MessageList';
+
+export function isVerified(chat: ChatSummary): boolean {
+  const others = chat.members.filter((m) => !m.self && !m.left);
+  return others.length > 0 && others.every((m) => (m.trust === 'verified' || m.trust === 'vouched') && !m.keyChanged);
+}
+
+function statusLine(chat: ChatSummary, conn: string): string {
+  if (chat.state === 'left') return t('chat.closedLeft');
+  if (chat.state === 'removed') return t('chat.closedRemoved');
+  if (chat.waitingForJoin) return t('chats.waiting');
+  if (conn === 'waiting') return t('chat.offline');
+  if (conn === 'connecting') return t('chat.connecting');
+  if (chat.kind === 'group') return plural('chat.members', chat.members.filter((m) => !m.left).length);
+  return '';
+}
+
+export function ChatView({ chatId, active }: { chatId: string; active: boolean }) {
+  const chat = chats.value.find((c) => c.chatId === chatId);
+  const conn = connection.value;
+  const api = useRef<VListApi | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+    engine.setOpenChat(chatId);
+    return () => engine.setOpenChat(null);
+  }, [chatId, active]);
+
+  if (!chat) return <div class="chatview" />;
+  const title = chat.title ?? t('chats.untitled');
+  const others = chat.members.filter((m) => !m.self && !m.left);
+  const verified = isVerified(chat);
+  const blocked = chat.blockedBy.length > 0;
+  const blockedName = chat.members.find((m) => m.userId === chat.blockedBy[0])?.name ?? t('common.unknown');
+  const closed = chat.state !== 'active';
+
+  const acceptAll = async () => {
+    try {
+      for (const u of chat.blockedBy) await engine.acceptKeyChange(u);
+    } catch {
+      toast(t('on.err.generic'));
+    }
+  };
+
+  return (
+    <section class="chatview" aria-label={title}>
+      <header class="bar chat-bar">
+        <button type="button" class="icon-btn back" aria-label={t('common.back')} onClick={() => goBack('/')}>
+          <IconBack />
+        </button>
+        <button type="button" class="who" onClick={() => navigate(`/c/${encodeURIComponent(chatId)}/info`)}>
+          <Avatar id={chatId} name={title} size={40} />
+          <span class="who-text">
+            <span class="who-title"><bdi>{title}</bdi></span>
+            <span class="who-status">{statusLine(chat, conn)}</span>
+          </span>
+        </button>
+        <div class="header-actions">
+          {headerActions.list().map((e) => (
+            <e.component key={e.id} chat={chat} />
+          ))}
+        </div>
+        {others.length > 0 && (
+          <button
+            type="button"
+            class={`shield${verified ? ' ok' : ''}`}
+            aria-label={verified ? t('chat.verified') : t('chat.unverified')}
+            onClick={() => navigate(chat.kind === 'direct' && others[0] ? `/c/${encodeURIComponent(chatId)}/safety/${encodeURIComponent(others[0].userId)}` : `/c/${encodeURIComponent(chatId)}/info`)}
+          >
+            <IconShield checked={verified} />
+            <span class="shield-text">{verified ? t('chat.verified') : t('chat.unverified')}</span>
+          </button>
+        )}
+      </header>
+      <div class="chat-body">
+        {chat.state === 'active' || chat.lastMessage ? <MessageList key={chatId} chat={chat} apiRef={api} /> : <div class="vl" />}
+        {chat.waitingForJoin && !closed && (
+          <div class="waiting-cta">
+            <button type="button" class="btn primary" onClick={() => navigate(`/c/${encodeURIComponent(chatId)}/invite`)}>
+              <IconShare />
+              {t('invite.title')}
+            </button>
+          </div>
+        )}
+      </div>
+      {blocked ? (
+        <div class="banner" role="alert">
+          <span class="banner-text">{t('chat.keyChanged', { name: blockedName })}</span>
+          <button type="button" class="btn primary" onClick={() => void acceptAll()}>
+            {t('chat.accept')}
+          </button>
+        </div>
+      ) : closed ? (
+        <div class="banner plain">{chat.state === 'left' ? t('chat.closedLeft') : t('chat.closedRemoved')}</div>
+      ) : (
+        <Composer key={chatId} chatId={chatId} initialDraft={chat.draft} onSent={() => api.current?.scrollToBottom(true)} />
+      )}
+    </section>
+  );
+}

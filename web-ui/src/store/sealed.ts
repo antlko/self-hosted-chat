@@ -1,0 +1,160 @@
+/**
+ * SealedStore: field-level encryption at the LocalStore boundary (ADR-001).
+ * Sensitive fields are replaced by one sealed blob `_s` per record (AES-256-GCM, HKDF(LDK, table) subkey, AAD = table + primary key):
+ *   messages.body, outbox.body, chats.name + chats.lastPreview.text, drafts.text, settings.value, contacts.name.
+ * Metadata (ids, seq, ts, kind, state, cursors, key material blobs that are already ciphertext) stays readable by the store.
+ */
+import { keyOf } from './keys';
+import type { ChatRecord, ContactRecord, DraftRecord, LocalStore, MessageQuery, MessageRecord, OutboxRecord, StoreOp, TableName } from './types';
+
+export interface FieldCipher {
+  seal(table: string, pk: string, plain: Uint8Array): Promise<Uint8Array>;
+  open(table: string, pk: string, blob: Uint8Array): Promise<Uint8Array>;
+}
+
+const te = new TextEncoder();
+const td = new TextDecoder();
+type Rec = Record<string, unknown> & { _s?: Uint8Array };
+
+export class SealedStore implements LocalStore {
+  constructor(
+    private readonly inner: LocalStore,
+    private readonly c: FieldCipher,
+  ) {}
+
+  private async sealJson(table: TableName, rec: object, payload: unknown): Promise<Uint8Array> {
+    return this.c.seal(table, keyOf(table, rec as never).join('/'), te.encode(JSON.stringify(payload)));
+  }
+  private async openJson<T>(table: TableName, rec: object, blob: Uint8Array): Promise<T> {
+    return JSON.parse(td.decode(await this.c.open(table, keyOf(table, rec as never).join('/'), blob))) as T;
+  }
+
+  private async sealOp(op: StoreOp): Promise<StoreOp> {
+    if (op.op === 'del') return op;
+    const v = op.value as unknown as Rec;
+    switch (op.table) {
+      case 'messages': {
+        const m = v as unknown as MessageRecord;
+        return m.body === null ? op : ({ ...op, value: { ...m, body: null, _s: await this.sealJson('messages', m, m.body) } } as unknown as StoreOp);
+      }
+      case 'outbox': {
+        const o = v as unknown as OutboxRecord;
+        return { ...op, value: { ...o, body: null, _s: await this.sealJson('outbox', o, o.body) } } as unknown as StoreOp;
+      }
+      case 'chats': {
+        const ch = v as unknown as ChatRecord;
+        const payload = { name: ch.name, text: ch.lastPreview?.text };
+        return { ...op, value: { ...ch, name: undefined, lastPreview: ch.lastPreview ? { ...ch.lastPreview, text: '' } : undefined, _s: await this.sealJson('chats', ch, payload) } } as unknown as StoreOp;
+      }
+      case 'drafts': {
+        const d = v as unknown as DraftRecord;
+        return { ...op, value: { ...d, text: '', _s: await this.sealJson('drafts', d, d.text) } } as unknown as StoreOp;
+      }
+      case 'settings': {
+        const s = v as unknown as { key: string; value: unknown };
+        return { ...op, value: { key: s.key, value: { _s: await this.sealJson('settings', s, s.value) } } } as unknown as StoreOp;
+      }
+      case 'contacts': {
+        const ct = v as unknown as ContactRecord;
+        return ct.name === undefined ? op : ({ ...op, value: { ...ct, name: undefined, _s: await this.sealJson('contacts', ct, ct.name) } } as unknown as StoreOp);
+      }
+      default:
+        return op;
+    }
+  }
+
+  async apply(ops: StoreOp[]): Promise<void> {
+    await this.inner.apply(await Promise.all(ops.map((o) => this.sealOp(o))));
+  }
+
+  private async openMsg(m: MessageRecord | undefined): Promise<MessageRecord | undefined> {
+    const r = m as Rec | undefined;
+    if (!r?._s) return m;
+    const { _s, ...rest } = r;
+    return { ...(rest as unknown as MessageRecord), body: await this.openJson('messages', m!, _s) };
+  }
+  private async openOutbox(o: OutboxRecord): Promise<OutboxRecord> {
+    const r = o as unknown as Rec;
+    if (!r._s) return o;
+    const { _s, ...rest } = r;
+    return { ...(rest as unknown as OutboxRecord), body: await this.openJson('outbox', o, _s) };
+  }
+  private async openChat(ch: ChatRecord): Promise<ChatRecord> {
+    const r = ch as unknown as Rec;
+    if (!r._s) return ch;
+    const { _s, ...rest } = r;
+    const p = await this.openJson<{ name?: string; text?: string }>('chats', ch, _s);
+    const out = rest as unknown as ChatRecord;
+    return { ...out, name: p.name, lastPreview: out.lastPreview ? { ...out.lastPreview, text: p.text ?? '' } : undefined };
+  }
+  private async openDraft(d: DraftRecord | undefined): Promise<DraftRecord | undefined> {
+    const r = d as Rec | undefined;
+    if (!r?._s) return d;
+    const { _s, ...rest } = r;
+    return { ...(rest as unknown as DraftRecord), text: await this.openJson('drafts', d!, _s) };
+  }
+  private async openContact(ct: ContactRecord): Promise<ContactRecord> {
+    const r = ct as unknown as Rec;
+    if (!r._s) return ct;
+    const { _s, ...rest } = r;
+    return { ...(rest as unknown as ContactRecord), name: await this.openJson('contacts', ct, _s) };
+  }
+
+  async getMeta<T>(key: string): Promise<T | undefined> {
+    return this.inner.getMeta<T>(key);
+  }
+  async getSetting<T>(key: string): Promise<T | undefined> {
+    const raw = await this.inner.getSetting<{ _s?: Uint8Array } | undefined>(key);
+    if (!raw?._s) return raw as T | undefined;
+    return JSON.parse(td.decode(await this.c.open('settings', key, raw._s))) as T;
+  }
+
+  async listChats(): Promise<ChatRecord[]> {
+    return Promise.all((await this.inner.listChats()).map((c) => this.openChat(c)));
+  }
+  listMembers(chatId: string) {
+    return this.inner.listMembers(chatId);
+  }
+  async listContacts(): Promise<ContactRecord[]> {
+    return Promise.all((await this.inner.listContacts()).map((c) => this.openContact(c)));
+  }
+  async getMessage(chatId: string, seq: number) {
+    return this.openMsg(await this.inner.getMessage(chatId, seq));
+  }
+  hasMessage(chatId: string, seq: number) {
+    return this.inner.hasMessage(chatId, seq);
+  }
+  existingSeqs(chatId: string, seqs: number[]) {
+    return this.inner.existingSeqs(chatId, seqs);
+  }
+  async findMessageByClientId(chatId: string, id: string) {
+    return this.openMsg(await this.inner.findMessageByClientId(chatId, id));
+  }
+  async queryMessages(chatId: string, q: MessageQuery): Promise<MessageRecord[]> {
+    return Promise.all((await this.inner.queryMessages(chatId, q)).map((m) => this.openMsg(m) as Promise<MessageRecord>));
+  }
+  listPending(chatId: string) {
+    return this.inner.listPending(chatId);
+  }
+  async listOutbox(): Promise<OutboxRecord[]> {
+    return Promise.all((await this.inner.listOutbox()).map((o) => this.openOutbox(o)));
+  }
+  getSecret(key: string) {
+    return this.inner.getSecret(key);
+  }
+  listSecretKeys(prefix: string) {
+    return this.inner.listSecretKeys(prefix);
+  }
+  async getDraft(chatId: string) {
+    return this.openDraft(await this.inner.getDraft(chatId));
+  }
+  async listDrafts(): Promise<DraftRecord[]> {
+    return Promise.all((await this.inner.listDrafts()).map((d) => this.openDraft(d) as Promise<DraftRecord>));
+  }
+  clear() {
+    return this.inner.clear();
+  }
+  close() {
+    return this.inner.close();
+  }
+}

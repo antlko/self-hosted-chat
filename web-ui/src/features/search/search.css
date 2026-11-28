@@ -1,0 +1,272 @@
+/* Search UI (S6). Tokens come from base.css; only transform/opacity animate. */
+.sr-field {
+  position: relative;
+  padding: 6px 12px 8px;
+  background: var(--bg);
+  flex: none;
+}
+.sr-ico {
+  position: absolute;
+  inset-inline-start: 24px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  color: var(--text-2);
+  inline-size: 20px;
+  block-size: 20px;
+  pointer-events: none;
+}
+.sr-input {
+  inline-size: 100%;
+  box-sizing: border-box;
+  min-block-size: 40px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--input-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  padding-inline: 42px 40px;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.sr-input::-webkit-search-cancel-button {
+  display: none;
+}
+.sr-input:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.sr-clear {
+  position: absolute;
+  inset-inline-end: 14px;
+  inset-block-start: 50%;
+  transform: translateY(-50%);
+  inline-size: 36px;
+  block-size: 36px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  border-radius: 50%;
+}
+.sr-clear .icon {
+  inline-size: 18px;
+  block-size: 18px;
+}
+.sr-root {
+  position: relative;
+}
+.sr-note {
+  padding: 8px 16px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.sr-calm {
+  margin: 0;
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--text-2);
+}
+.sr-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  position: relative;
+}
+.sr-list > li {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 0;
+  block-size: 68px;
+}
+.sr-row {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  block-size: 100%;
+  box-sizing: border-box;
+  padding: 8px 14px;
+  color: inherit;
+  text-decoration: none;
+}
+@media (hover: hover) {
+  .sr-row:hover {
+    background: var(--hover);
+  }
+}
+.sr-main {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sr-top {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.sr-title {
+  flex: 1;
+  min-inline-size: 0;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sr-time {
+  flex: none;
+  font-size: 12px;
+  color: var(--text-2);
+}
+.sr-snip {
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  min-block-size: 1.3em;
+}
+.sr-mark {
+  background: transparent;
+  color: var(--accent);
+  font-weight: 700;
+}
+.msg .sr-mark {
+  background: var(--accent-soft);
+  color: inherit;
+  border-radius: 3px;
+  padding-inline: 1px;
+}
+.sr-sr {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* in-chat search view: sits over the message area of the open chat */
+.chatview {
+  position: relative;
+}
+.cs-host {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: 5;
+}
+.cs-pane {
+  block-size: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--chat-bg);
+  animation: cs-in var(--dur) var(--ease) both;
+}
+@keyframes cs-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+.cs-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 6px 6px 6px 12px;
+  background: var(--bg);
+  border-block-end: 1px solid var(--line);
+  flex: none;
+}
+.cs-input {
+  flex: 1;
+  min-inline-size: 0;
+  box-sizing: border-box;
+  min-block-size: 40px;
+  border: 0;
+  border-radius: 20px;
+  background: var(--input-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px;
+  padding-inline: 14px;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.cs-input::-webkit-search-cancel-button {
+  display: none;
+}
+.cs-input:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+.cs-count {
+  flex: none;
+  min-inline-size: 3.2em;
+  text-align: center;
+  font-size: 13px;
+  color: var(--text-2);
+  white-space: nowrap;
+  padding-inline: 6px;
+}
+.cs-bar .icon-btn[disabled] {
+  opacity: 0.35;
+}
+.cs-note {
+  padding: 4px 16px;
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--bg);
+}
+.cs-body {
+  flex: 1;
+  min-block-size: 0;
+  position: relative;
+}
+.cs-body .vl {
+  position: absolute;
+  inset: 0;
+}
+.header-actions .icon-btn.on {
+  color: var(--accent);
+}
+/* brief highlight of the message a search jumped to: opacity-only overlay */
+.cs-flash {
+  position: relative;
+}
+.cs-flash::before {
+  content: '';
+  position: absolute;
+  inset: -2px 0;
+  background: var(--accent);
+  opacity: 0;
+  pointer-events: none;
+  animation: cs-flash-a 1400ms var(--ease) both;
+}
+.cs-flash.cs-f1::before {
+  animation-name: cs-flash-b;
+}
+@keyframes cs-flash-a {
+  0% {
+    opacity: 0.38;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes cs-flash-b {
+  0% {
+    opacity: 0.38;
+  }
+  100% {
+    opacity: 0;
+  }
+}
+.cs-target .bubble {
+  outline: 2px solid var(--accent-soft);
+}
