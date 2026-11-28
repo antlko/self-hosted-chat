@@ -58,7 +58,7 @@ export function watchPage(page: Page, name: string): void {
   });
   page.on('pageerror', (e) => {
     // WebKit reports a fetch that netSwitch/setOffline aborted on purpose as a page error even when the app handles it (the engine retries).
-    if (/Fetch API cannot load .* due to access control checks/.test(e.message)) return;
+    if (/due to access control checks/.test(e.message)) return; // the text varies by WebKit build ("Fetch API cannot load <url> due to ..." or just the tail)
     throw new Error(`[${name}] page error: ${e.message}\n${e.stack ?? ""}`);
   });
 }
