@@ -396,17 +396,23 @@ export class MessageService {
     const ref = f.ref ?? '';
     const ob = c.outbox.get(ref);
     if (ob) {
-      this.inflight.delete(ref);
       if (f.code === 'not_member') {
+        this.inflight.delete(ref);
         await c.chatsvc.markClosed(ob.chatId, 'removed');
       } else if (['rate_limited', 'internal', 'queue_full', 'not_ready'].includes(f.code)) {
+        this.inflight.delete(ref);
         const delay = c.o.sendRetryMs ?? FLUSH_RETRY_MS;
         this.retryAt.set(ref, c.now() + delay);
         this.scheduleFlush(delay);
       } else {
         const n = { ...ob, state: 'failed' as const, failure: f.code };
-        await c.apply([put('outbox', n)]);
-        c.outbox.set(ref, n);
+        // Stay "in flight" until the in-memory state says failed: a flush running during the write below must not send the refused frame again.
+        try {
+          await c.apply([put('outbox', n)]);
+          c.outbox.set(ref, n);
+        } finally {
+          this.inflight.delete(ref);
+        }
         c.events.emit('messages', { chatId: ob.chatId, change: 'updated', seqs: [], clientMsgIds: [ref] });
         c.emitChats(ob.chatId);
         this.kick();
