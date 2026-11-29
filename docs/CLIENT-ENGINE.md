@@ -133,6 +133,19 @@ verifies a joiner it vouches for the joiner AND lists the other trusted members 
 members without any manual step. Vouches that arrive before the member is announced are kept (persisted in settings `earlyVouches`).
 Anything else (e.g. a ghost member injected by the server) stays `awaiting` until `acceptMember(chatId, userId)`.
 
+**Vouches from ordinary members (members may invite).** The signer need not be the admin; the rule is the same plus these checks, all in
+`ChatService.handleVouch/vouchOne/earlyFor`: the chat is a group; the envelope signature is verified against the signer's pinned key (before this
+point); the signer is an ACTIVE member (a vouch from a member who left is ignored) and our contact at `verified`; the vouched member is active, its
+server-announced `invitedBy` EQUALS the signer (a member cannot vouch for someone invited through somebody else's invite), and its announced device and
+fingerprint match the vouch (else it is `rejected`, `VOUCH_MISMATCH`, only for the signer's own invitee); the signer cannot vouch for itself or for us.
+`others` count only when the signer is OUR OWN inviter (`invitedBy` of our member record). Early vouches (member not yet announced) are bound to
+`chatId:userId:voucher` and used only in that chat, only if the voucher is then the announced inviter, still an active member and still `verified`; at most 20
+per voucher (200 in all); entries of the older, unbound format are dropped on load. Roles always come from the server and a vouch never changes one.
+`applyMeta`: the group name is accepted from any verified member while we have none (our inviter hands it over) but an existing name changes only by the
+server-role admin. Residual risks: (1) a hostile SERVER together with a verified member can still announce a ghost with `invitedBy` = that member
+(the pre-existing admin-plus-server case, now for every verified member); (2) trust is only as transitive as `verified`: in a chain A -> B -> C -> D, A holds C as
+`vouched`, so D (invited by C) stays `awaiting` for A until `acceptMember` or A verifies C; (3) `invitedBy` is server data, we cannot prove an invite was live.
+
 If the server later announces another identity key for a member, `blockedBy` lists them, `keyChange` fires, `sendText` throws
 `KEY_CHANGE_BLOCKED` (`error.data.userIds`) and already queued messages are held. `acceptKeyChange(userId)` pins the new key at
 `unverified`, rotates our sender keys and resumes sending.

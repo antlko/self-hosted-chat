@@ -20,7 +20,7 @@ import type { Ctx } from './ctx';
 import type { MemberAddBody } from './body';
 import { dec, enc } from './text';
 import type { ChatSummary, InvitePreview, MemberView, SafetyInfo } from './types';
-import { b64, hex, randomBytes, unb64, unhex, uuidToBytes } from './util';
+import { b64, hex, isUuid, randomBytes, unb64, unhex, uuidToBytes } from './util';
 
 interface InviteSecret {
   chatId: string;
@@ -33,8 +33,12 @@ function parseTime(t: string | number): number {
   return typeof t === 'number' ? t : Date.parse(t);
 }
 
+/** Key of an early vouch, or null when any part is not a lower-case uuid (server-supplied ids must never be able to forge or collide keys). */
+const earlyKey = (chatId: string, userId: string, by: string): string | null => (isUuid(chatId) && isUuid(userId) && isUuid(by) ? `${chatId}:${userId}:${by}` : null);
+
 export class ChatService {
   /** Vouches that arrived before we saw the member (userId -> {fp, by}); bounded. */
+  /** Vouches that arrived before the server announced the member. Key: `chatId:userId:voucherUserId` (see earlyKey): a vouch is only ever used in the chat and by the inviter it was sent for. */
   private readonly earlyVouches = new Map<string, { fp: string; by: string }>();
 
   constructor(private readonly c: Ctx) {}
@@ -66,7 +70,7 @@ export class ChatService {
     for (const d of await c.store.listDrafts()) c.drafts.set(d.chatId, d.text);
     this.earlyVouches.clear();
     const ev = await c.store.getSetting<[string, { fp: string; by: string }][]>('earlyVouches');
-    for (const [k, v] of ev ?? []) this.earlyVouches.set(k, v);
+    for (const [k, v] of ev ?? []) { const [a, b, d, ...rest] = k.split(':'); if (rest.length === 0 && earlyKey(a!, b!, d!) === k && isUuid(v?.by) && v.by === d && typeof v.fp === 'string') this.earlyVouches.set(k, v); } // legacy keys (bare userId) are dropped: they were not bound to a chat or an inviter
   }
 
   // ---- queries -----------------------------------------------------------------------------------
@@ -163,7 +167,7 @@ export class ChatService {
     const chat = c.chats.get(chatId);
     if (!chat) throw new EngineError('NOT_FOUND', 'unknown chat');
     if (chat.state !== 'active') throw new EngineError('CHAT_CLOSED');
-    if (chat.role !== 'admin') throw new EngineError('NOT_ADMIN');
+    if (chat.kind !== 'group' && chat.role !== 'admin') throw new EngineError('NOT_ADMIN'); // direct: creator only; group: every active member (the server decides)
     const id = randomBytes(16);
     const secret = randomBytes(16);
     const resp = await this.rest(() => c.api.createInvite(b64(id), chatId, expiresInSec));
@@ -428,9 +432,18 @@ export class ChatService {
       changed = true;
     });
     if (!changed) return;
+    await this.pruneEarly(chatId);
     c.emitChats(chatId);
     c.events.emit('messages', { chatId, change: 'updated', seqs: [], clientMsgIds: [] });
     if (state === 'removed') c.events.emit('removed', { chatId });
+  }
+
+  /** Forget the early vouches of a chat we are no longer in (a verified member must not keep slots forever). */
+  private async pruneEarly(chatId: string): Promise<void> {
+    const stale = [...this.earlyVouches.keys()].filter((k) => k.startsWith(`${chatId}:`));
+    if (!stale.length) return;
+    for (const k of stale) this.earlyVouches.delete(k);
+    await this.saveEarly();
   }
 
   async leaveChat(chatId: string): Promise<void> {
@@ -523,7 +536,7 @@ export class ChatService {
     const proofClaimed = m.invitedBy === c.session.userId && !!m.joinProof;
     const proofOk = proofClaimed && (await this.proofMatches(chatId, m));
     if (!existing) {
-      const early = this.earlyVouches.get(m.userId);
+      const early = this.earlyFor(chatId, m);
       const earlyOk = !!early && early.fp === fpHex;
       let trust: TrustLevel = 'awaiting';
       if (proofOk) trust = 'verified';
@@ -550,10 +563,10 @@ export class ChatService {
     }
     // ---- chat-level membership ----
     if (this.isChatTrusted(chatId, m.userId)) return;
-    const early = this.earlyVouches.get(m.userId);
+    const early = this.earlyFor(chatId, m);
     const earlyOk = !!early && early.fp === fpHex && existing.trust !== 'rejected';
     if (earlyOk) {
-      this.earlyVouches.delete(m.userId);
+      this.earlyVouches.delete(earlyKey(chatId, m.userId, early!.by)!);
       await this.saveEarly();
     }
     if (proofOk || earlyOk) {
@@ -567,6 +580,19 @@ export class ChatService {
       c.events.emit('newMemberPending', { chatId, userId: m.userId });
     }
     c.emitChats(chatId);
+  }
+
+  /**
+   * The early vouch usable for this announced member: only one sent in THIS chat by the member the server says invited it (`invitedBy`),
+   * who must still be an active member and a verified contact of ours.
+   */
+  private earlyFor(chatId: string, m: MemberRecord): { fp: string; by: string } | undefined {
+    if (!m.invitedBy) return undefined;
+    const key = earlyKey(chatId, m.userId, m.invitedBy);
+    const early = key ? this.earlyVouches.get(key) : undefined;
+    const by = this.c.members.get(chatId)?.get(m.invitedBy);
+    if (!early || !by || by.left || this.c.contacts.get(m.invitedBy)?.trust !== 'verified') return undefined;
+    return early;
   }
 
   private async hasInvites(chatId: string): Promise<boolean> {
@@ -617,7 +643,7 @@ export class ChatService {
       }
       await c.msgs.enqueueInternal(chatId, { v: 1, t: 'member_add', userId, deviceId: m.deviceId, fp, ...(others.length ? { others } : {}) });
     }
-    if (chat.kind === 'group' && chat.role === 'admin' && chat.name && how === 'proof') await c.msgs.enqueueInternal(chatId, { v: 1, t: 'meta', op: 'name', name: chat.name });
+    if (chat.kind === 'group' && chat.name && how === 'proof') await c.msgs.enqueueInternal(chatId, { v: 1, t: 'meta', op: 'name', name: chat.name });
     await c.msgs.sendProfile(chatId);
   }
 
@@ -626,30 +652,40 @@ export class ChatService {
   }
 
   /**
-   * A decrypted `member_add`. Rule: the signer (envelope signature already verified against its pinned key) must be a contact at
-   * trust level 'verified' (fingerprint-prefix invite, join proof, or manual safety-number verification). Roles claimed by the
-   * server are never used. A vouch makes the announced key 'vouched' only if its fingerprint matches what the server announced.
+   * A decrypted `member_add`. The signer (envelope signature already verified against its pinned key) may be ANY member, not only the
+   * admin, but only if all of these hold: the chat is a group; the signer is an ACTIVE member of it and a contact at trust level
+   * 'verified' (fingerprint-prefix invite, join proof, or manual safety-number verification); roles claimed by the server are never used.
+   * For the vouched member (`userId`): the server must say THE SIGNER invited it (`invitedBy`, set from the invite's creator on join),
+   * it must be an active member, and its announced key must match the vouched fingerprint. `others` (existing members the joiner cannot
+   * authenticate itself) count only if the signer is OUR OWN inviter. A signer cannot vouch for itself or for us. A vouch never changes roles.
    */
   async handleVouch(chatId: string, senderUserId: string, body: MemberAddBody): Promise<void> {
     const c = this.c;
-    if (c.contacts.get(senderUserId)?.trust !== 'verified' || !c.members.get(chatId)?.get(senderUserId)) return;
-    for (const v of [{ userId: body.userId, deviceId: body.deviceId, fp: body.fp }, ...(body.others ?? [])]) {
+    const signer = c.members.get(chatId)?.get(senderUserId);
+    if (c.chats.get(chatId)?.kind !== 'group' || c.contacts.get(senderUserId)?.trust !== 'verified' || !signer || signer.left) return;
+    const ownInviter = c.members.get(chatId)?.get(c.session.userId)?.invitedBy === senderUserId;
+    const list: { userId: string; deviceId: string; fp: string; primary: boolean }[] = [{ userId: body.userId, deviceId: body.deviceId, fp: body.fp, primary: true }];
+    if (ownInviter) for (const o of body.others ?? []) list.push({ ...o, primary: false });
+    for (const v of list) {
       if (v.userId === c.session.userId || v.userId === senderUserId) continue;
-      await this.vouchOne(chatId, senderUserId, v);
+      await this.vouchOne(chatId, senderUserId, v, v.primary);
     }
     c.emitChats(chatId);
   }
 
-  private async vouchOne(chatId: string, by: string, v: { userId: string; deviceId: string; fp: string }): Promise<void> {
+  private async vouchOne(chatId: string, by: string, v: { userId: string; deviceId: string; fp: string }, primary: boolean): Promise<void> {
     const c = this.c;
     const target = c.members.get(chatId)?.get(v.userId);
     if (!target) {
-      if (this.earlyVouches.size < 200) {
-        this.earlyVouches.set(v.userId, { fp: v.fp, by });
+      // Only the primary (joined) member can be early: `others` already are members when we hold their vouch. Capped overall and per voucher.
+      const key = earlyKey(chatId, v.userId, by);
+      if (key && primary && this.earlyVouches.size < 200 && [...this.earlyVouches.values()].filter((e) => e.by === by).length < 20) {
+        this.earlyVouches.set(key, { fp: v.fp, by });
         await this.saveEarly();
       }
       return;
     }
+    if (target.left || (primary && target.invitedBy !== by)) return; // nobody invites through someone else's invite
     const fpHex = hex(await fingerprint(target.identityPub));
     const ct = c.contacts.get(v.userId);
     if (target.deviceId !== v.deviceId || fpHex !== v.fp) {
@@ -681,6 +717,8 @@ export class ChatService {
     return c.locks.run(chatId, async () => {
       const chat = c.chats.get(chatId);
       if (!chat || chat.kind !== 'group' || c.contacts.get(senderUserId)?.trust !== 'verified' || chat.name === name) return;
+      // The name is first set by a verified member (our inviter hands it to us); changing an existing name is the group admin's (server role) alone.
+      if (chat.name && c.members.get(chatId)?.get(senderUserId)?.role !== 'admin') return;
       const nc = { ...chat, name };
       await c.apply([put('chats', nc)]);
       c.chats.set(chatId, nc);

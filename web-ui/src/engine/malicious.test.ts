@@ -40,14 +40,14 @@ async function boot(opts: Partial<EngineOptions> = {}, store = new MemoryStore()
   return { e, be, chatId, store, mk, selfState };
 }
 
-async function ghost(be: FakeBackend) {
+async function ghost(be: FakeBackend, invitedBy?: string) {
   const id = await generateIdentity(false);
   const deviceId = newUuid();
   const userId = newUuid();
   const spk = await createSignedPrekey(id, uuidToBytes(deviceId), 1, false);
   const bundle = { deviceId, userId, identityPub: b64(id.publicRaw), spk: { keyId: 1, pub: b64(spk.publicRaw), sig: b64(spk.signature) } };
   be.bundles.set(deviceId, bundle);
-  return { userId, deviceId, bundle, fp: hex(await fingerprint(id.publicRaw)), id, member: { userId, deviceId, identityPub: b64(id.publicRaw), role: 'member', joinedSeq: 0, deliveredSeq: 0, readSeq: 0, left: false } };
+  return { userId, deviceId, bundle, fp: hex(await fingerprint(id.publicRaw)), id, member: { userId, deviceId, identityPub: b64(id.publicRaw), role: 'member', joinedSeq: 0, deliveredSeq: 0, readSeq: 0, left: false, ...(invitedBy ? { invitedBy } : {}) } };
 }
 
 describe('hostile server: sequence numbers', () => {
@@ -126,7 +126,7 @@ describe('hostile server: injected members', () => {
     expect(be.frames.filter((f) => f.t === 'send_dm')).toEqual([]);
 
     // a vouch from a member who is not verified (here: another pending ghost) is ignored
-    const g2 = await ghost(be);
+    const g2 = await ghost(be, g.userId); // the server says g invited g2 (a vouch needs the signer to be the inviter)
     be.inject(selfState([g.member, g2.member], 0, 0));
     await until('g2', () => e.getChat(chatId)!.members.length === 3);
     await e.internals.ctx.chatsvc.handleVouch(chatId, g2.userId, { v: 1, t: 'member_add', userId: g.userId, deviceId: g.deviceId, fp: g.fp });
@@ -158,10 +158,10 @@ describe('hostile server: injected members', () => {
     const store = new MemoryStore();
     const { e, be, chatId, selfState, mk } = await boot({}, store);
     const verifiedPeer = await addPeer(e, chatId, { trust: 'verified' });
-    const g = await ghost(be);
+    const g = await ghost(be, verifiedPeer.userId);
     // the vouch arrives before the server announced the member
     await e.internals.ctx.chatsvc.handleVouch(chatId, verifiedPeer.userId, { v: 1, t: 'member_add', userId: g.userId, deviceId: g.deviceId, fp: g.fp });
-    expect(await e.internals.ctx.store.getSetting('earlyVouches')).toEqual([[g.userId, { fp: g.fp, by: verifiedPeer.userId }]]);
+    expect(await e.internals.ctx.store.getSetting('earlyVouches')).toEqual([[`${chatId}:${g.userId}:${verifiedPeer.userId}`, { fp: g.fp, by: verifiedPeer.userId }]]);
     await e.stop();
     const e2 = await mk();
     await e2.start();

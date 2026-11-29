@@ -95,6 +95,13 @@ Client engine ([CLIENT-ENGINE.md](CLIENT-ENGINE.md), `engine/perf.test.ts`): ing
 
 Message list ([UX.md](UX.md), `e2e/perf.spec.ts`): 10,000 messages, 4x CPU throttle, 480 flings: frame p50 16.7 ms, p95 16.8 ms, p99 33.4 ms, 26 DOM rows. Initial JS budget: <= 110 KB gzip (`npm run check:bundle`, enforced in CI).
 
+## Members can invite, Join with a link (S20)
+
+* Go (`backend/internal/api/invites_member_test.go`, real Postgres): authorisation matrix of `POST /api/invites` (group: admin, member, rejoined member = 201; non-member, left, removed = 404; disabled = no session; direct: creator 201, other member 403, outsider 404, single use); a member's invite keeps 50 uses / 30 d cap and is listed for the member only; delete by creator and chat admin, not by another member (404); leave and removal kill the invites (join through them = 404); registration invites stay admin-only.
+* Engine unit (`engine/vouch.test.ts`, `malicious.test.ts`): vouch by a non-admin verified member accepted (role unchanged); refused for a user the server never joined (also after a later announcement), for a member invited by someone else, from an unverified signer, from or for a member who left, with a wrong fingerprint/device (rejected only for the signer's own invitee), across chats, `others` from a non-inviter, self-vouch; group-name hijack.
+* Engine integration (`engine/integration/s20-member-invite.itest.ts`): A admin, B joins via A, B invites C: A holds C `vouched`, C holds A `vouched`, B/C `verified`, messages in all directions, a forged `member_add` from B for a never-joined identity is ignored, a member cannot delete the admin's invite.
+* UI (`features/chats/newchat-join.test.tsx`): third choice, paste/bare code/setup link/junk, mocked scanner, no camera, busy state; GroupInfo for member/admin/left/direct. Browsers (`e2e/scenario7.spec.ts`): member B invites C through group info (also listed in B's Settings), C and A talk; a registered user joins by pasted link, bad links, already a member.
+
 ## What is not tested (honest list)
 
 - Real push delivery through FCM/APNs/Mozilla, real iOS Home Screen install and permission prompts.

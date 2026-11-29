@@ -112,6 +112,17 @@ Retention: ciphertext is deleted once every active member of the chat has acknow
 - The admin can disable accounts and change the registration mode, and sees user ids and the labels they set. The admin cannot read content.
 - Clock skew between a client and the server affects only displayed times and prekey rotation, not message order (server sequence numbers).
 
+### Members can invite (and bring new people onto the server)
+
+In a GROUP chat every active member may create invite links (the group admin alone removes members and renames). A member's invite is a group
+invite: multi-use (up to 50), valid at most 30 days, revoked when its creator leaves or is removed, deletable by its creator, the group admin or a
+server admin. Trust inside the group is unchanged in kind: the new person is verified by the member who invited them, and the others trust them
+through that member's signed vouch (details and limits: CLIENT-ENGINE.md section 7). Consequently trusting a member means trusting whom they invite.
+A chat invite redeemed by a person who has no account registers them while the registration mode is `invite` (a chat invite is accepted at
+registration; `MAX_USERS` still applies), so any member of any group can add NEW accounts to the server even though only server admins can create
+REGISTRATION invites. If that is not acceptable set the mode to `closed` once everyone has joined (the checklist below), keep `MAX_USERS` low and
+make groups only with people you trust to invite carefully; an admin can disable accounts and delete any invite.
+
 ## 7. Operator hardening checklist
 
 1. [ ] Domain you control; registrar and DNS accounts protected with 2FA. DNS A/AAAA points at this server only.

@@ -49,7 +49,8 @@ export function GroupInfo({ chatId }: { chatId: string }) {
         </h3>
         <p class="muted">{group ? plural('chat.members', active.length) : ''}</p>
       </div>
-      {((group && isAdmin) || chat.waitingForJoin) && chat.state === 'active' && (
+      {/* every ACTIVE member of a group may invite (the server enforces it); in a direct chat only the creator, while nobody has joined */}
+      {(group || (chat.waitingForJoin && isAdmin)) && chat.state === 'active' && (
         <button type="button" class="btn secondary wide" onClick={() => navigate(`${chatPath(chatId)}/invite`)}>
           <IconUsers />
           {t('info.add')}

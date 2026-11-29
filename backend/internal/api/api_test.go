@@ -500,8 +500,8 @@ func TestInviteLifecycleAndMembership(t *testing.T) {
 	if r := e.do("GET", "/api/devices/"+out.DeviceID+"/bundle", nil, out.token); r.Status != 200 {
 		t.Fatalf("own bundle: %v", r)
 	}
-	// Non-admin members cannot create group invites.
-	if r := e.do("POST", "/api/invites", map[string]any{"id": newInviteID(), "chatId": chatID}, b.token); r.Status != 403 {
+	// Every active member may create group invites (see invites_member_test.go for the full matrix).
+	if r := e.do("POST", "/api/invites", map[string]any{"id": newInviteID(), "chatId": chatID}, b.token); r.Status != 201 {
 		t.Fatalf("%v", r)
 	}
 	// Outsider cannot create invites for the chat.

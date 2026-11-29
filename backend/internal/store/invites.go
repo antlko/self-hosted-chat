@@ -19,9 +19,18 @@ type Invite struct {
 	RevokedAt *time.Time `json:"revokedAt,omitempty"`
 }
 
-// CreateInvite stores a chat invite. Direct chats: single use, creator only. Groups: admin only, multi-use (<= 50).
+// CreateInvite stores a chat invite. Direct chats: single use, creator only. Groups: any ACTIVE member, multi-use (<= 50).
 func (s *Store) CreateInvite(ctx context.Context, id []byte, chatID, creator string, ttl time.Duration) error {
 	return s.tx(ctx, func(t pgx.Tx) error {
+		// Same order as leaveTx (chat row first): a concurrent leave/removal either finishes before the membership read below (we see left_at)
+		// or waits for this transaction and then revokes the invite we insert. Without it a stale unrevoked invite could outlive the leave.
+		var lockedKind string
+		if err := t.QueryRow(ctx, `SELECT kind FROM chats WHERE id=$1 FOR SHARE`, chatID).Scan(&lockedKind); err != nil {
+			if isNoRows(err) {
+				return ErrNotMember
+			}
+			return err
+		}
 		var kind, role string
 		err := t.QueryRow(ctx, `SELECT c.kind, m.role FROM chats c JOIN chat_members m ON m.chat_id=c.id
 			WHERE c.id=$1 AND m.user_id=$2 AND m.left_at IS NULL`, chatID, creator).Scan(&kind, &role)
@@ -31,7 +40,7 @@ func (s *Store) CreateInvite(ctx context.Context, id []byte, chatID, creator str
 		if err != nil {
 			return err
 		}
-		if role != "admin" {
+		if kind != "group" && role != "admin" { // direct chats: only the creator; groups: every active member
 			return ErrForbidden
 		}
 		maxUses := 1

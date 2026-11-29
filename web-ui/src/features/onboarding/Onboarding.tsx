@@ -23,12 +23,12 @@ export function parseLinkInput(raw: string): Entry | null {
 }
 
 /** Camera + QR button icon (kept here: the button is in the first chunk, the scanner itself is lazy). */
-const IconScan = () => (
+export const IconScan = () => (
   <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" class="icon">
     <path d="M4 8V6a2 2 0 012-2h2M16 4h2a2 2 0 012 2v2M20 16v2a2 2 0 01-2 2h-2M8 20H6a2 2 0 01-2-2v-2M4 12h16" />
   </svg>
 );
-const cameraSupported = (): boolean => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+export const cameraSupported = (): boolean => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
 
 type Err = { msg: string; action: 'another' | 'reset' | 'retry' } | null;
 
