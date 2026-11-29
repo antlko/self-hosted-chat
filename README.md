@@ -257,6 +257,8 @@ docker compose -f docker-compose.turn.yml up -d
    `nc -vz turn.example.com 3478` (tcp), then a real call between two phones on different networks. The scripted relay checks are `sh deploy/test-coturn.sh`
    (needs a checkout) and are described in [docs/CALLS.md](docs/CALLS.md).
 
+Prefer one file? [`deploy/examples/docker-compose.tunnel-with-calls.yml`](deploy/examples/docker-compose.tunnel-with-calls.yml) is a complete compose (chat + postgres + coturn) behind a tunnel: change the two host names, add `POSTGRES_PASSWORD` and `TURN_SECRET` to `.env`, put the two `deploy/` files next to it.
+
 If coturn is unreachable, calls end with "Connection lost" after about 30 s and chat keeps working. Sizing, NAT notes, TURN on 443 and troubleshooting: [docs/CALLS.md](docs/CALLS.md).
 Stop it with `docker compose -f docker-compose.turn.yml down` (no volumes). The files come from `main`; replace `main` in `RAW` by a tag to pin them.
 

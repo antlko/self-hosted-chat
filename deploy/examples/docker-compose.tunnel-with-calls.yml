@@ -1,0 +1,66 @@
+# One-file setup: chat + postgres + coturn (voice/video calls), for a server behind a Cloudflare Tunnel (or any own proxy).
+# Needs next to this file: ./deploy/turnserver.conf.tmpl and ./deploy/coturn-entrypoint.sh (see README, "Calls with your own compose"),
+# and a .env with POSTGRES_PASSWORD and TURN_SECRET (openssl rand -hex 32). Change the two host names below to yours.
+#   chat.example.com  -> through the tunnel (to port 7772)
+#   turn.example.com  -> DNS only (grey cloud) A record to this server's public IP; Cloudflare cannot carry TURN.
+# Firewall / port forward to this server: 3478 tcp+udp, 49152-49551 udp (coturn uses the host network).
+services:
+  chat:
+    container_name: chat-app
+    image: ghcr.io/antlko/self-hosted-chat:latest
+    ports:
+      - '7772:7772'
+    environment:
+      DATABASE_URL: postgres://chat:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/chat?sslmode=disable
+      ADDR: ':7772'
+      DATA_DIR: /data
+      PUBLIC_URL: https://chat.example.com
+      TRUST_CF_CONNECTING_IP: 'true'
+      REGISTRATION_MODE: invite
+      MAX_USERS: '20'
+      TURN_SECRET: ${TURN_SECRET:?set TURN_SECRET (openssl rand -hex 32)}
+      TURN_URLS: turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp
+    volumes:
+      - chat_media:/data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    container_name: chat-postgres
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: chat
+    volumes:
+      - chat_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U chat -d chat']
+      interval: 5s
+      timeout: 5s
+      retries: 12
+    restart: unless-stopped
+
+  coturn:
+    container_name: chat-coturn
+    image: coturn/coturn:4.19.2-alpine
+    restart: unless-stopped
+    network_mode: host
+    user: root # turnserver drops to `nobody` right after start
+    entrypoint: ['/bin/sh', '/etc/turn/entrypoint.sh']
+    environment:
+      DOMAIN: turn.example.com # the TURN host name (same as in TURN_URLS above)
+      TURN_TLS: 'off' # no turns: listener, no certificate needed
+      TURN_SECRET: ${TURN_SECRET:?set TURN_SECRET (openssl rand -hex 32)}
+      # TURN_EXTERNAL_IP: 203.0.113.7 # behind NAT / cloud 1:1 NAT: <public> or <public>/<private>
+    volumes:
+      - ./deploy/turnserver.conf.tmpl:/etc/turn/turnserver.conf.tmpl:ro
+      - ./deploy/coturn-entrypoint.sh:/etc/turn/entrypoint.sh:ro
+
+volumes:
+  chat_media:
+    name: chat_media
+  chat_pgdata:
+    name: chat_pgdata

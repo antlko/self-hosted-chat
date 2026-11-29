@@ -32,7 +32,16 @@ export function errorFor(e: unknown): NonNullable<Err> {
       case 'ALREADY_MEMBER':
         return { msg: t('on.err.invite'), action: 'another' };
       case 'REGISTRATION_REJECTED':
-        if (e.data?.code === 'users_limit') return { msg: t('on.err.full'), action: 'retry' };
+        switch (e.data?.code) {
+          case 'users_limit':
+            return { msg: t('on.err.full'), action: 'retry' };
+          case 'invalid_setup_token': // a newer one was printed at the last server start, or an admin already exists
+            return { msg: t('on.err.setup'), action: 'another' };
+          case 'invite_invalid':
+            return { msg: t('on.err.invite'), action: 'another' };
+          case 'invite_required':
+            return { msg: t('on.err.needInvite'), action: 'another' };
+        }
         return { msg: t('on.err.closed'), action: 'another' };
       case 'OFFLINE':
         return { msg: t('on.err.network'), action: 'retry' };

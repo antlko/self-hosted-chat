@@ -70,7 +70,7 @@ export function watchPage(page: Page, name: string): void {
  */
 export const seededStorage = (url: string) => ({
   cookies: [],
-  origins: [{ origin: new URL(url).origin, localStorage: [{ name: 'lang', value: 'en' }, { name: 'notif-asked', value: '1' }] }],
+  origins: [{ origin: new URL(url).origin, localStorage: [{ name: 'lang', value: 'en' }, { name: 'notif-asked', value: '1' }, { name: 'install-asked', value: '1' }] }],
 });
 
 export async function newUser(browser: Browser, stack: Stack, name: string, opts: Parameters<Browser['newContext']>[0] = {}, firstRun = false): Promise<User> {

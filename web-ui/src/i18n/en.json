@@ -19,6 +19,8 @@
   "on.err.invite": "This invite is expired or already used",
   "on.err.fp": "Security check failed",
   "on.err.closed": "Registration is closed",
+  "on.err.setup": "This setup link is no longer valid. Use the newest one from the server log.",
+  "on.err.needInvite": "You need an invite link to join",
   "on.err.full": "This server is full",
   "on.err.network": "No connection",
   "on.err.generic": "Something went wrong",

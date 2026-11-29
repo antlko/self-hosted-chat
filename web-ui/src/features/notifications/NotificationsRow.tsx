@@ -11,8 +11,8 @@ function ShareIcon() {
   );
 }
 
-export function iosLine(): preact.ComponentChildren {
-  const [a, b] = nt('ios').split('{icon}');
+export function iosLine(key: 'ios' | 'instIos' = 'ios'): preact.ComponentChildren {
+  const [a, b] = nt(key).split('{icon}');
   return (
     <>
       {a}

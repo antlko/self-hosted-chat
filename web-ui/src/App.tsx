@@ -1,6 +1,7 @@
 import { OtherTab, Unlock } from './features/onboarding/Unlock';
 import { LangPicker, needsLangChoice } from './features/onboarding/LangPicker';
 import { Onboarding } from './features/onboarding/Onboarding';
+import { AskInstall } from './features/notifications/AskInstall';
 import { AskNotifications } from './features/notifications/AskNotifications';
 import { Shell } from './app/Shell';
 import { Toasts } from './ui/Toasts';
@@ -41,9 +42,11 @@ export function App() {
       return <Unlock />;
     case 'ready':
       return (
-        <AskNotifications>
-          <Shell />
-        </AskNotifications>
+        <AskInstall>
+          <AskNotifications>
+            <Shell />
+          </AskNotifications>
+        </AskInstall>
       );
     case 'failed':
       return <main class="onboard"><div class="card"><button type="button" class="btn primary" onClick={() => location.reload()}>↻</button></div></main>;

@@ -32,10 +32,24 @@ test('an invite link keeps working through the language step', async ({ browser,
 });
 
 /** Registers a fresh admin with only the language pre-seeded: the notification step is the one under test. */
-async function signUp(u: Awaited<ReturnType<typeof newUser>>, stackUrlToken: string): Promise<void> {
-  await u.ctx.addInitScript(() => localStorage.getItem('lang') === null && localStorage.setItem('lang', 'en'));
+async function signUp(u: Awaited<ReturnType<typeof newUser>>, stackUrlToken: string, install?: 'event'): Promise<void> {
+  await u.ctx.addInitScript((seedInstall) => {
+    if (localStorage.getItem('lang') === null) localStorage.setItem('lang', 'en');
+    if (seedInstall) localStorage.setItem('install-asked', '1'); // the install step has its own test
+  }, install !== 'event');
   await u.page.goto(`/setup#${stackUrlToken}`);
   await u.page.getByLabel('Your name').fill('Alice');
+  if (install === 'event') {
+    // a synthetic beforeinstallprompt (the app captures it like the real one)
+    await u.page.evaluate(() => {
+      const ev = new Event('beforeinstallprompt', { cancelable: true }) as Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> };
+      ev.prompt = async () => {
+        (window as unknown as { __prompted: number }).__prompted = ((window as unknown as { __prompted?: number }).__prompted ?? 0) + 1;
+      };
+      ev.userChoice = Promise.resolve({ outcome: 'accepted' });
+      window.dispatchEvent(ev);
+    });
+  }
   await u.page.getByRole('button', { name: 'Start' }).click();
 }
 
@@ -81,4 +95,19 @@ test('notifications blocked in the browser: no question, straight to the chat li
   await signUp(u, stack.setupToken);
   await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible();
   await expect(u.page.getByRole('button', { name: 'Turn on' })).toHaveCount(0);
+});
+
+test('after sign-in a one-time install step appears when the browser offers it, is dismissible and never returns', async ({ browser, stack, browserName }) => {
+  test.skip(browserName !== 'chromium', 'beforeinstallprompt is a Chromium event; WebKit just must not break (every other test)');
+  const u = await newUser(browser, stack, 'Alice', {}, true);
+  await signUp(u, stack.setupToken, 'event');
+  const title = u.page.getByRole('heading', { name: 'Install the app' });
+  await expect(title).toBeVisible();
+  await expect(u.page.getByRole('button', { name: 'New chat' })).toHaveCount(0);
+  await expect(u.page.getByRole('button', { name: 'Install', exact: true })).toBeVisible();
+  await u.page.getByRole('button', { name: 'Not now' }).click();
+  await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible();
+  await u.page.reload();
+  await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible();
+  await expect(title).toHaveCount(0);
 });
