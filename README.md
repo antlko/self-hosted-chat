@@ -123,7 +123,7 @@ One file, no Caddy: app and Postgres only, the app on host port `7771`. Set `POS
 services:
   chat:
     container_name: chat-app
-    image: ghcr.io/antlko/self-hosted-chat:v1.0.1
+    image: ghcr.io/antlko/self-hosted-chat:v1.1.3
     ports:
       - '7771:8080'
     environment:
@@ -134,6 +134,7 @@ services:
       TRUST_CF_CONNECTING_IP: 'true'
       REGISTRATION_MODE: invite
       MAX_USERS: '0'
+      STUN_URLS: stun:stun.cloudflare.com:3478 # voice/video calls with no open ports (see "No ports at all" below); remove to hide the call buttons
     volumes:
       - chat_media:/data
     depends_on:
