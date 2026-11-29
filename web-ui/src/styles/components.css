@@ -114,36 +114,12 @@
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
   animation: pop-in var(--dur) var(--ease) both;
 }
-.lockprompt {
-  position: absolute;
-  inset-inline: 10px;
-  inset-block-end: calc(76px + var(--safe-b));
-  background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  z-index: 3;
-  box-shadow: var(--shadow);
-  animation: msg-in var(--dur) var(--ease) both;
-}
-.lp-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-weight: 600;
-}
-.lp-actions {
-  display: flex;
-  gap: 8px;
-  justify-content: flex-end;
-}
-.lp-form {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+
+.set-hint {
+  margin: 0 0 12px;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--text-2);
 }
 
 /* ---- chat view ---- */
@@ -414,9 +390,13 @@
   gap: 6px;
   background: var(--panel);
   border-radius: 24px;
-  padding: 3px 4px 3px 16px;
+  /* one rhythm: the border and --fp surround every round button (mic, send, and the recording strip's send) with equal space */
+  --fb: 1px; /* whole pixel: the strip must cover the border box exactly at any pixel ratio */
+  --fp: 3px;
+  padding-block: var(--fp);
+  padding-inline: 16px var(--fp);
   min-block-size: 46px;
-  border: 1.5px solid transparent;
+  border: var(--fb) solid transparent;
   box-shadow: var(--shadow);
   transition: border-color var(--dur-fast);
 }
@@ -457,8 +437,8 @@
 }
 .send {
   flex: none;
-  inline-size: 40px;
-  block-size: 40px;
+  inline-size: 44px; /* same slot as the mic (.icon-btn): swapping them never moves anything */
+  block-size: 44px;
   border-radius: 50%;
   border: 0;
   background: var(--accent);
@@ -791,4 +771,17 @@
   display: grid;
   place-items: center;
   padding: 24px;
+}
+
+/* ---- first-open language choice ---- */
+.lang-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  inline-size: min(100%, 360px);
+}
+.lang-pick .btn {
+  inline-size: 100%;
+  min-block-size: 64px;
+  font-size: 20px;
 }

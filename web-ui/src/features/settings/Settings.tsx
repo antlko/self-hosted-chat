@@ -173,6 +173,7 @@ export function Settings() {
         </section>
         <section>
           <h4 class="section">{t('lock.title')}</h4>
+          <p class="set-hint">{t('lock.desc')}</p>
           <AppLock />
         </section>
         <section>

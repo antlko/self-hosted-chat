@@ -15,10 +15,12 @@ export interface LockProvider {
   tryAcquire(name: string): Promise<LockHandle | null>;
   /** Resolves when the lock is acquired (queued); resolves null if aborted. */
   waitAcquire(name: string, signal: AbortSignal): Promise<LockHandle | null>;
+  /** Takes the lock away from its current holder (whose `onLost` fires) and resolves with the thief's handle. Null if impossible (no locking at all). */
+  steal(name: string): Promise<LockHandle | null>;
 }
 
 export interface WebLocksLike {
-  request(name: string, opts: { ifAvailable?: boolean; signal?: AbortSignal }, cb: (lock: unknown) => Promise<unknown>): Promise<unknown>;
+  request(name: string, opts: { ifAvailable?: boolean; steal?: boolean; signal?: AbortSignal }, cb: (lock: unknown) => Promise<unknown>): Promise<unknown>;
 }
 
 export class WebLocksProvider implements LockProvider {
@@ -71,6 +73,22 @@ export class WebLocksProvider implements LockProvider {
         .catch(() => (got ? lost() : resolve(null)));
     });
   }
+  steal(name: string): Promise<LockHandle | null> {
+    return new Promise((resolve) => {
+      let lost = () => {};
+      let got = false;
+      void this.locks
+        .request(name, { steal: true }, async () => {
+          await new Promise<void>((release) => {
+            const x = this.handle(release);
+            lost = x.lost;
+            got = true;
+            resolve(x.h);
+          });
+        })
+        .catch(() => (got ? lost() : resolve(null))); // stolen from us in turn, or the browser refused
+    });
+  }
 }
 
 /** In-process lock registry: tests simulate two tabs by sharing one instance. */
@@ -97,6 +115,9 @@ export class MemoryLocks implements LockProvider {
     for (const cb of prev?.lost ?? []) cb();
     return thief;
   }
+  async steal(name: string): Promise<LockHandle | null> {
+    return this.revoke(name);
+  }
   async tryAcquire(name: string): Promise<LockHandle | null> {
     return this.held.has(name) ? null : this.take(name);
   }
@@ -121,6 +142,7 @@ export const noLocks: LockProvider = {
   mode: 'none',
   tryAcquire: async () => ({ release: () => undefined, onLost: () => undefined }),
   waitAcquire: async () => ({ release: () => undefined, onLost: () => undefined }),
+  steal: async () => ({ release: () => undefined, onLost: () => undefined }),
 };
 
 /** Web Locks if the browser has them, else null (engine becomes 'unsupported' unless allowUnlockedSingleTab). */

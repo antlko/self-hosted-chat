@@ -248,7 +248,7 @@ docker compose logs app | grep "ADMIN SETUP"
 # ... url=https://chat.example.com/setup#<token>
 ```
 
-Open it, choose a name, set a passphrase for the app lock (recommended) and you are the admin. The token lives in the URL
+Open it, choose a language and a name and you are the admin (the passphrase app lock is optional: Settings > App lock). The token lives in the URL
 fragment, which never reaches the server, and stops working with the first admin registration. A fresh link is printed at every
 start while no admin exists. Lost it? `docker compose restart app` prints a new one. (Alternatively set `ADMIN_SETUP_TOKEN` in the
 app's environment to a value of your own.)

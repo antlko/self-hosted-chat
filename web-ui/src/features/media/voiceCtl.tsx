@@ -4,7 +4,7 @@ import { t } from '../../i18n';
 import { formatDuration } from '../../media/filename';
 import { MIN_VOICE_SEC, type Gesture, type Phase, type Recording, VoiceRecorder, browserRecorderDeps, idle, step, type GEvent } from '../../media/voice';
 import { IconChevronLeft, IconTrash } from './icons';
-import { IconSend } from '../../ui/Icons';
+import { IconLock, IconSend } from '../../ui/Icons';
 import { sender } from './sender';
 
 export interface VoiceState {
@@ -152,7 +152,9 @@ export function RecorderOverlay({ ctl }: { ctl: VoiceController }) {
           <IconSend />
         </button>
       )}
-      {!locked && <span class="rec-lock" aria-hidden="true" style={{ opacity: s.lock }} />}
+      {!locked && <span class="rec-lock" aria-hidden="true" style={{ opacity: s.lock }}>
+          <IconLock />
+        </span>}
     </div>
   );
 }

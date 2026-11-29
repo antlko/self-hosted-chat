@@ -3,7 +3,6 @@ import { ChatList } from '../features/chats/ChatList';
 import { NewChat } from '../features/chats/NewChat';
 import { Resizer, applyWidth } from '../features/chats/Resizer';
 import { loadWidth } from '../features/chats/sidebarWidth';
-import { LockPrompt } from '../features/onboarding/LockPrompt';
 import { ChatView } from '../features/messages/ChatView';
 import { t } from '../i18n';
 import { Lazy } from '../ui/Lazy';
@@ -108,7 +107,6 @@ export function Shell() {
     <div class="app" ref={app} data-view={chatId ? 'chat' : 'list'}>
       <aside class="sidebar">
         <ChatList />
-        <LockPrompt />
       </aside>
       <Resizer target={app} />
       <main class="main" aria-hidden={!chatId ? undefined : undefined}>

@@ -106,3 +106,33 @@ test('passive tab: a second page of the same profile is read-only behind one cal
   await expect(second.getByRole('textbox', { name: 'Message' })).toBeVisible();
   await settled(second);
 });
+
+test('"Use here": the second page takes the account over, the first turns passive, and a message from the second reaches the peer', async ({ browser, stack }) => {
+  const { a, b } = await pair(browser, stack);
+  await send(a, 'from tab one');
+  await expect(bubbles(b).last()).toHaveText('from tab one');
+  const second = await a.ctx.newPage();
+  watchPage(second, 'Alice-2');
+  await second.goto('/');
+  await expect(second.getByText('Open in another window')).toBeVisible();
+  await second.getByRole('button', { name: 'Use here' }).click();
+  // tab 2 is the active one now (chat list), tab 1 shows the passive screen by itself
+  await expect(second.getByText('Open in another window')).toHaveCount(0);
+  await expect(second.locator('.row')).toBeVisible();
+  await expect(a.page.getByText('Open in another window')).toBeVisible();
+  await expect(a.page.getByRole('button', { name: 'Use here' })).toBeVisible();
+  await second.locator('.row').first().click();
+  const box = second.getByRole('textbox', { name: 'Message' });
+  await expect(box).toBeVisible();
+  await expect(second.locator('.msg .text').last()).toHaveText('from tab one'); // state written before the steal
+  await box.fill('from tab two');
+  await box.press('Enter');
+  await expect(bubbles(b).last()).toHaveText('from tab two');
+  await expect(second.locator('.msg.out .tick').last()).toHaveAttribute('data-status', /sent|delivered|read/);
+  // and back: tab 1 takes it again, no reload needed
+  await a.page.getByRole('button', { name: 'Use here' }).click();
+  await expect(a.page.locator('.row')).toBeVisible();
+  await expect(second.getByText('Open in another window')).toBeVisible();
+  await settled(a.page);
+  await settled(second);
+});

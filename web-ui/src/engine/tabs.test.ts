@@ -102,6 +102,306 @@ describe('multi-tab: exclusive per-account lock', () => {
   });
 });
 
+describe('takeOver ("Use here")', () => {
+  const texts = async (e: Engine, chatId: string) => (await e.loadLatest(chatId, 50)).messages.map((m) => (m.body as { text: string }).text);
+
+  it('steals the lock: old holder turns passive and cannot send, the thief is active, sees the old holder\'s writes and can send', { timeout: 60_000 }, async () => {
+    const { be, e1, e2, chatId } = await twoEngines(new MemoryLocks());
+    await e1.start();
+    await e2.start();
+    await until('e1 online', () => e1.connectionState === 'connected');
+    const stale = await e2.internals.ctx.keys.loadSender(chatId); // stale cache that must not survive the takeover
+    expect(stale!.chain.n).toBe(0);
+    for (let i = 0; i < 3; i++) await e1.sendText(chatId, `a${i}`);
+    await until('sent', () => be.distinctSent === 3);
+    const s1: string[] = [];
+    const s2: string[] = [];
+    e1.events.on('tabState', (p) => s1.push(p.state));
+    e2.events.on('tabState', (p) => s2.push(p.state));
+    await e2.takeOver();
+    expect([e1.tabState, e2.tabState]).toEqual(['passive', 'active']);
+    expect(s1).toEqual(['passive']);
+    expect(s2).toEqual(['active']);
+    await expect(Promise.resolve().then(() => e1.sendText(chatId, 'nope'))).rejects.toMatchObject({ code: 'PASSIVE_TAB' });
+    expect(await texts(e2, chatId)).toEqual(['a0', 'a1', 'a2']);
+    await until('e2 online', () => e2.connectionState === 'connected');
+    expect(e1.connectionState).toBe('stopped');
+    for (let i = 0; i < 3; i++) await e2.sendText(chatId, `b${i}`);
+    await until('e2 sent', () => be.distinctSent === 6);
+    const pairs = [...new Map(be.received.map((r) => [r.clientMsgId, pairOf(r.envelope)])).values()];
+    expect(new Set(pairs).size).toBe(6);
+    // the loser re-queued: it is promoted again when the thief goes away
+    await e2.stop();
+    await until('e1 promoted back', () => e1.tabState === 'active');
+    await e1.stop();
+  });
+
+  it('no double acquisition when the thief had its own queued waiter; no-op when already active; concurrent calls coalesce', { timeout: 60_000 }, async () => {
+    let steals = 0;
+    class Counting extends MemoryLocks {
+      override async steal(name: string) {
+        steals++;
+        return super.steal(name);
+      }
+    }
+    const ml = new Counting();
+    const { e1, e2 } = await twoEngines(ml);
+    await e1.start();
+    await e2.start(); // e2 now has a queued waiter
+    await e1.takeOver(); // active already: no-op
+    expect(steals).toBe(0);
+    await Promise.all([e2.takeOver(), e2.takeOver(), e2.takeOver()]);
+    expect(steals).toBe(1);
+    expect([e1.tabState, e2.tabState]).toEqual(['passive', 'active']);
+    await e2.takeOver(); // no-op
+    expect(steals).toBe(1);
+    // e2's old waiter was aborted: releasing e2's lock hands it to e1 (a leftover waiter would have grabbed it first and double-held)
+    await e2.stop();
+    await until('e1 promoted', () => e1.tabState === 'active');
+    expect(e2.tabState).toBe('passive');
+    await e1.stop();
+    const h = await ml.tryAcquire('engine:' + e1.me.userId);
+    expect(h).not.toBeNull(); // nobody still holds it
+    h!.release();
+  });
+
+  it('a steal during an in-flight seal: the old holder\'s seal is refused and nothing of it leaks; the thief continues the chain without reuse', { timeout: 60_000 }, async () => {
+    const g = (() => {
+      let release: () => void = () => undefined;
+      let armed = false;
+      let reached: () => void = () => undefined;
+      const reachedP = new Promise<void>((r) => (reached = r));
+      return {
+        hw: {
+          durable: true,
+          async get() {
+            if (armed) {
+              armed = false;
+              reached();
+              await new Promise<void>((r) => (release = r));
+            }
+            return undefined;
+          },
+          set: () => undefined,
+        },
+        arm: () => (armed = true),
+        reachedP,
+        open: () => release(),
+      };
+    })();
+    const ml = new MemoryLocks();
+    const be = new FakeBackend();
+    const store = new MemoryStore();
+    const mk = (extra: Partial<EngineOptions>) => Engine.create({ store, baseUrl: 'http://fake', origin: 'http://fake', fetch: be.fetch, webSocket: be.webSocket, env: new ManualEnv(), storage: null, ackDebounceMs: 5, locks: ml, ...extra });
+    const e1 = await mk({ highWater: g.hw });
+    await e1.onboard({ setupToken: 't' });
+    const chatId = await e1.createChat('group', 'G');
+    const e2 = await mk({});
+    await e1.start();
+    await e2.start();
+    await until('online', () => e1.connectionState === 'connected');
+    await e1.sendText(chatId, 'before');
+    await until('sent', () => be.distinctSent === 1);
+    g.arm();
+    const sending = e1.sendText(chatId, 'in flight').then(() => 'sent', (e: { code: string }) => e.code);
+    await g.reachedP; // e1's sealInto is mid-flight
+    await e2.takeOver();
+    expect(e1.tabState).toBe('passive');
+    g.open();
+    expect(await sending).toBe('PASSIVE_TAB');
+    expect(await texts(e2, chatId)).toEqual(['before']);
+    await until('e2 online', () => e2.connectionState === 'connected');
+    await e2.sendText(chatId, 'after');
+    await until('e2 sent', () => be.distinctSent === 2);
+    const pairs = [...new Map(be.received.map((r) => [r.clientMsgId, pairOf(r.envelope)])).values()];
+    expect(new Set(pairs).size).toBe(2);
+    expect(be.distinctSent).toBe(2); // the refused seal never reached the server
+    await e2.stop();
+    await e1.stop();
+  });
+
+  it('racing a normal promotion: only one lock is ever held; racing stop(): the stolen lock is released', { timeout: 60_000 }, async () => {
+    const ml = new MemoryLocks();
+    const { e1, e2 } = await twoEngines(ml);
+    await e1.start();
+    await e2.start();
+    const lockName = 'engine:' + e1.me.userId;
+    // e1 releases (promotion of e2 starts) while e2 also calls takeOver
+    const stopP = e1.stop();
+    await Promise.all([e2.takeOver(), stopP]);
+    expect(e2.tabState).toBe('active');
+    expect(await ml.tryAcquire(lockName)).toBeNull(); // held by e2, once
+    // stop() racing takeOver: e1 (passive again, queued) steals, then stops at once
+    await e1.start();
+    const take = e1.takeOver().then(() => 'ok', (e: { code: string }) => e.code);
+    await e1.stop();
+    await take;
+    expect(e1.tabState).toBe('passive');
+    await e2.stop();
+    const h = await ml.tryAcquire(lockName);
+    expect(h).not.toBeNull(); // nothing leaked
+    h!.release();
+  });
+
+  it('a failed takeover (load throws once) leaves the engine queued: the next takeOver() succeeds', { timeout: 60_000 }, async () => {
+    const { e1, e2 } = await twoEngines(new MemoryLocks());
+    await e1.start();
+    await e2.start();
+    const real = e2.internals.ctx.session.refresh.bind(e2.internals.ctx.session);
+    let fail = true;
+    e2.internals.ctx.session.refresh = async () => {
+      if (fail) {
+        fail = false;
+        throw new Error('boom');
+      }
+      return real();
+    };
+    await expect(e2.takeOver()).rejects.toThrow('boom');
+    expect(e2.tabState).toBe('passive');
+    await e2.takeOver();
+    expect([e1.tabState, e2.tabState]).toEqual(['passive', 'active']);
+    await e2.stop();
+    await e1.stop();
+  });
+
+  it('steal() returning null rejects, and a later takeOver() works', { timeout: 60_000 }, async () => {
+    let refuse = true;
+    class Refusing extends MemoryLocks {
+      override async steal(name: string) {
+        if (refuse) {
+          refuse = false;
+          return null;
+        }
+        return super.steal(name);
+      }
+    }
+    const { e1, e2 } = await twoEngines(new Refusing());
+    await e1.start();
+    await e2.start();
+    await expect(e2.takeOver()).rejects.toMatchObject({ code: 'PASSIVE_TAB' });
+    expect(e1.tabState).toBe('active');
+    await e2.takeOver();
+    expect(e2.tabState).toBe('active');
+    await e2.stop();
+    await e1.stop();
+  });
+
+  it('stop() landing while the steal is in flight: the stolen lock is released and the engine stays passive', { timeout: 60_000 }, async () => {
+    let openGate: () => void = () => undefined;
+    let inSteal: () => void = () => undefined;
+    const stealing = new Promise<void>((r) => (inSteal = r));
+    class Gated extends MemoryLocks {
+      override async steal(name: string) {
+        inSteal();
+        await new Promise<void>((r) => (openGate = r));
+        return super.steal(name);
+      }
+    }
+    const ml = new Gated();
+    const { e1, e2 } = await twoEngines(ml);
+    await e1.start();
+    await e2.start();
+    const take = e2.takeOver().then(() => 'ok', (e: { code: string }) => e.code);
+    await stealing;
+    const stopP = e2.stop();
+    openGate();
+    await stopP;
+    await take;
+    expect(e2.tabState).toBe('passive');
+    // the lock was released again (e1 was robbed, re-queued and now gets it back); e2 holds nothing and has no waiter
+    await until('e1 active again', () => e1.tabState === 'active');
+    await e1.stop();
+    const h = await ml.tryAcquire('engine:' + e1.me.userId);
+    expect(h).not.toBeNull();
+    h!.release();
+  });
+
+  it('lost during load (third party steals while we promote): stays passive, re-queued, takeOver resolves; promoted in queue order when the thief leaves', { timeout: 60_000 }, async () => {
+    const ml = new MemoryLocks();
+    const { e1, e2 } = await twoEngines(ml);
+    await e1.start();
+    await e2.start();
+    const lockName = 'engine:' + e1.me.userId;
+    let thief: { release(): void } | undefined;
+    const real = e2.internals.ctx.session.refresh.bind(e2.internals.ctx.session);
+    e2.internals.ctx.session.refresh = async () => {
+      e2.internals.ctx.session.refresh = real;
+      thief = ml.revoke(lockName); // a third party takes the lock while e2 is loading
+      return real();
+    };
+    await e2.takeOver();
+    expect(thief).toBeDefined();
+    expect(e2.tabState).toBe('passive');
+    thief!.release();
+    await until('e1 (queued first) is promoted', () => e1.tabState === 'active');
+    expect(e2.tabState).toBe('passive');
+    await e1.stop();
+    await until('e2 promoted from its re-queued waiter', () => e2.tabState === 'active');
+    await e2.stop();
+  });
+
+  it('victim sealed and marked a counter but its persist is refused after the steal: the thief rotates (no counter reuse)', { timeout: 60_000 }, async () => {
+    const marks = new Map<string, number>();
+    let gateOn = false;
+    let release: () => void = () => undefined;
+    let reached: () => void = () => undefined;
+    const reachedP = new Promise<void>((r) => (reached = r));
+    const hw = {
+      durable: true,
+      async get(k: string) {
+        return marks.get(k);
+      },
+      async set(k: string, n: number) {
+        marks.set(k, n);
+        if (gateOn) {
+          gateOn = false;
+          reached();
+          await new Promise<void>((r) => (release = r));
+        }
+      },
+    };
+    const { be, e1, e2, chatId } = await twoEngines(new MemoryLocks(), { highWater: hw });
+    await e1.start();
+    await e2.start();
+    await until('online', () => e1.connectionState === 'connected');
+    await e1.sendText(chatId, 'before');
+    await until('sent', () => be.distinctSent === 1);
+    gateOn = true;
+    const sending = e1.sendText(chatId, 'in flight').then(() => 'sent', (e: { code: string }) => e.code);
+    await reachedP; // counter issued and its high-water mark durable, chain row not persisted
+    const rotations: string[] = [];
+    e2.events.on('rotation', (p) => rotations.push(p.reason));
+    await e2.takeOver();
+    release();
+    expect(await sending).toBe('PASSIVE_TAB');
+    await until('e2 online', () => e2.connectionState === 'connected');
+    await e2.sendText(chatId, 'after');
+    await until('e2 sent', () => be.distinctSent === 2);
+    expect(rotations).toEqual(['rollback']); // the mark ran ahead of the stored chain
+    const pairs = [...new Map(be.received.map((r) => [r.clientMsgId, pairOf(r.envelope)])).values()];
+    expect(new Set(pairs).size).toBe(2);
+    await e2.stop();
+    await e1.stop();
+  });
+
+  it("'unsupported' (no Web Locks) rejects, and a stopped engine rejects instead of pretending", async () => {
+    const be = new FakeBackend();
+    const store = new MemoryStore();
+    const base = { store, baseUrl: 'http://fake', origin: 'http://fake', fetch: be.fetch, webSocket: be.webSocket, env: new ManualEnv(), storage: null } as const;
+    const a = await Engine.create({ ...base, allowUnlockedSingleTab: true });
+    await a.onboard({ setupToken: 't' });
+    await a.stop();
+    const u = await Engine.create(base);
+    expect(u.tabState).toBe('unsupported');
+    await expect(u.takeOver()).rejects.toMatchObject({ code: 'PASSIVE_TAB' });
+    await u.stop();
+    const { e1, e2 } = await twoEngines(new MemoryLocks());
+    await e2.stop();
+    await expect(e2.takeOver()).rejects.toMatchObject({ code: 'PASSIVE_TAB' });
+    await e1.stop();
+  });
+});
+
 describe('lock providers', () => {
   it('Web Locks provider: ifAvailable semantics and queued promotion', async () => {
     const held = new Set<string>();
@@ -134,6 +434,50 @@ describe('lock providers', () => {
     expect(b).not.toBeNull();
     expect(await p.tryAcquire('x')).toBeNull();
     b!.release();
+  });
+  it('Web Locks provider: steal jumps the queue, the previous holder gets onLost, queued waiters stay behind the thief', async () => {
+    type Req = { run: () => void };
+    let holder: { reject: (e: unknown) => void } | undefined;
+    const queue: Req[] = [];
+    const grant = (cb: (l: unknown) => Promise<unknown>, resolve: (v: unknown) => void, reject: (e: unknown) => void) => {
+      const me = { reject };
+      holder = me;
+      void cb({}).then(() => {
+        if (holder === me) holder = undefined;
+        queue.shift()?.run();
+        resolve(undefined);
+      });
+    };
+    const fake = {
+      request(_name: string, opts: { ifAvailable?: boolean; steal?: boolean; signal?: AbortSignal }, cb: (lock: unknown) => Promise<unknown>): Promise<unknown> {
+        return new Promise((resolve, reject) => {
+          if (opts.steal) {
+            const prev = holder;
+            holder = undefined;
+            prev?.reject(new DOMException('stolen', 'AbortError'));
+            return grant(cb, resolve, reject);
+          }
+          if (!holder) return grant(cb, resolve, reject);
+          if (opts.ifAvailable) return void cb(null).then(resolve);
+          queue.push({ run: () => grant(cb, resolve, reject) });
+        });
+      },
+    };
+    const p = new WebLocksProvider(fake);
+    const a = await p.tryAcquire('x');
+    let lostA = 0;
+    a!.onLost(() => lostA++);
+    const waiting = p.waitAcquire('x', new AbortController().signal);
+    const thief = await p.steal('x');
+    expect(thief).not.toBeNull();
+    await until('victim told', () => lostA === 1);
+    let waiterGot = false;
+    void waiting.then(() => (waiterGot = true));
+    await sleep(20); // negative check: the waiter must NOT be granted while the thief holds the lock
+    expect(waiterGot).toBe(false); // still queued behind the thief
+    a!.release(); // releasing a lost handle is harmless
+    thief!.release();
+    expect(await waiting).not.toBeNull();
   });
 });
 

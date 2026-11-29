@@ -34,6 +34,7 @@ export interface OnboardInput {
 
 /** Longest we wait for the server to revoke the session during logoutAndWipe (the local wipe happens regardless). */
 const LOGOUT_TIMEOUT_MS = 4000;
+const REQUEUE_MS = 500;
 const FEATURE_RE = /^[a-z][a-z0-9-]{1,23}$/;
 // store table names are reserved: a feature blob must never be openable as engine data
 const RESERVED = new Set(['settings', 'chats', 'members', 'contacts', 'messages', 'pending', 'outbox', 'secrets', 'drafts']);
@@ -57,6 +58,13 @@ export class Engine {
   private acquiring: Promise<void> | undefined;
   private holder: LockHandle | undefined;
   private waitCtl: AbortController | undefined;
+  /** A lock we already own (granted or stolen) that is being turned into the 'active' role: refresh + reload state, then activate. */
+  private promoting: { ctl: AbortController; done: Promise<void> } | undefined;
+  private takingOver: Promise<void> | undefined;
+  /** Bumped by stop(): an acquisition that started before it must not queue a waiter afterwards. */
+  private epoch = 0;
+  /** True from the first acquisition attempt until stop(): the engine wants the lock (queued, promoting or active). */
+  private wanted = false;
   private readonly wipeHooks = new Set<() => void | Promise<void>>();
 
   private constructor(opts: EngineOptions, session: Session, origin: string) {
@@ -307,22 +315,100 @@ export class Engine {
   }
 
   private async doAcquire(): Promise<void> {
-    if (!this.locks || this.holder || this.waitCtl || this.session.state !== 'ready') return;
+    if (!this.locks || this.holder || this.waitCtl || this.promoting || this.session.state !== 'ready') return;
     const name = 'engine:' + this.session.userId;
+    this.wanted = true;
+    const epoch = this.epoch;
     const h = await this.locks.tryAcquire(name);
     if (h) return this.activate(h);
+    if (epoch !== this.epoch) return; // stop() ran meanwhile: do not queue for a lock nobody will release
     this.setTab('passive');
     const ctl = (this.waitCtl = new AbortController());
-    void this.locks.waitAcquire(name, ctl.signal).then(async (got) => {
-      this.waitCtl = undefined;
-      if (!got) return;
-      if (ctl.signal.aborted) return got.release();
+    void this.locks
+      .waitAcquire(name, ctl.signal)
+      .then((got) => {
+        if (this.waitCtl === ctl) this.waitCtl = undefined;
+        if (!got) return;
+        if (ctl.signal.aborted) return got.release();
+        return this.startPromotion((pc) => this.promote(got, pc.signal));
+      })
+      .catch(() => undefined);
+  }
+
+  private startPromotion(run: (ctl: AbortController) => Promise<void>): Promise<void> {
+    const ctl = new AbortController();
+    const done: Promise<void> = run(ctl)
+      .catch((e: unknown) => {
+        // failed (steal refused, refresh/load threw; the lock is already released): do not stay without a waiter
+        if (!ctl.signal.aborted) this.requeueLater();
+        throw e;
+      })
+      .finally(() => {
+        if (this.promoting?.done === done) this.promoting = undefined;
+      });
+    this.promoting = { ctl, done };
+    return done;
+  }
+
+  private requeueLater(): void {
+    const epoch = this.epoch;
+    this.ctx.timers.setTimeout(() => {
+      if (epoch === this.epoch && this.wanted && !this.holder && !this.waitCtl && !this.promoting) void this.acquireRole();
+    }, REQUEUE_MS); // a delay: a persistent failure must not spin
+  }
+
+  /** We own `h` but are not active yet: read what the previous holder wrote BEFORE acting, then activate. */
+  private async promote(h: LockHandle, signal: AbortSignal): Promise<void> {
+    let lost = false;
+    h.onLost(() => void (lost = true)); // stolen again while we were loading
+    try {
       await this.session.refresh();
       this.ctx.keys.reset();
       this.ctx.msgs.reset();
       this.loaded = false;
       await this.load(); // state written by the previous holder
-      this.activate(got);
+    } catch (e) {
+      h.release();
+      throw e;
+    }
+    if (signal.aborted) return h.release(); // stop() ran meanwhile
+    if (lost) {
+      this.promoting = undefined;
+      return this.acquireRole();
+    }
+    this.activate(h);
+  }
+
+  /**
+   * Makes THIS engine the active one: takes the account lock away from the current holder (which turns passive at once, stops its socket and
+   * re-queues), then reloads state from the store (everything the old holder wrote before losing the lock) and activates. No-op when already
+   * active; concurrent calls share one run; a normal promotion already in flight is awaited instead of stealing. Rejects with PASSIVE_TAB when
+   * Web Locks are unavailable ('unsupported') or this engine is not queued for the lock (stopped / locked / not opened).
+   */
+  takeOver(): Promise<void> {
+    if (this.tab === 'active') return Promise.resolve();
+    if (!this.locks || this.tab === 'unsupported') return Promise.reject(new EngineError('PASSIVE_TAB', 'Web Locks unavailable: cannot take over', { tabState: this.tab }));
+    this.takingOver ??= this.doTakeOver().finally(() => {
+      this.takingOver = undefined;
+    });
+    return this.takingOver;
+  }
+
+  private async doTakeOver(): Promise<void> {
+    await this.acquiring;
+    if (this.promoting) await this.promoting.done.catch(() => undefined);
+    await this.acquiring; // a lock lost during that promotion re-queues
+    if (this.tab === 'active') return;
+    if (!this.locks || this.session.state !== 'ready' || !this.wanted) throw new EngineError('PASSIVE_TAB', 'engine is not waiting for the account lock', { tabState: this.tab });
+    const locks = this.locks;
+    const name = 'engine:' + this.session.userId;
+    this.waitCtl?.abort(); // our own queued waiter must never be granted on top of the stolen lock
+    this.waitCtl = undefined;
+    await this.startPromotion(async (pc) => {
+      const h = await locks.steal(name);
+      if (!h) throw new EngineError('PASSIVE_TAB', 'could not take the account lock', { tabState: this.tab });
+      if (pc.signal.aborted) return h.release();
+      await this.promote(h, pc.signal);
     });
   }
 
@@ -382,8 +468,12 @@ export class Engine {
   }
 
   async stop(): Promise<void> {
+    this.epoch++;
+    this.wanted = false;
     this.waitCtl?.abort();
     this.waitCtl = undefined;
+    this.promoting?.ctl.abort(); // a promotion / takeOver in flight releases its lock instead of activating
+    await this.promoting?.done.catch(() => undefined);
     await this.acquiring; // an acquisition in flight must settle first
     const wasActive = this.tab === 'active';
     if (wasActive) this.tab = 'passive'; // from now on in-flight seals/rotations refuse to apply or send

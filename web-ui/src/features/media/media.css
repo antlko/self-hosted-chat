@@ -156,27 +156,30 @@
   -webkit-touch-callout: none;
   transition: transform var(--dur-fast) var(--ease), background-color var(--dur-fast), color var(--dur-fast);
 }
-.mic.hold {
+.icon-btn.mic.hold {
   transform: scale(1.5);
-  background: var(--accent);
+  background: var(--accent); /* beats .icon-btn:hover while a mouse is over it */
   color: var(--accent-fg);
 }
+/* The strip is exactly the message field (same box, radius and surface, border covered) and lays out its round buttons with the field's own inset. */
 .rec {
   position: absolute;
-  inset: 0;
+  inset: calc(-1 * var(--fb));
   z-index: 1;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding-inline: 16px 56px;
-  border-radius: inherit;
+  /* end: border + padding + mic slot (44) + the 11px the held mic (scale 1.5) grows towards the strip + a gap */
+  padding-block: calc(var(--fb) + var(--fp));
+  padding-inline: calc(var(--fb) + 16px) calc(var(--fb) + var(--fp) + 44px + 11px + 8px);
+  border-radius: inherit; /* the field's own radius: the strip covers its whole border box */
   background: var(--panel);
   animation: media-fade var(--dur-fast) var(--ease) both;
   pointer-events: none;
 }
 .rec.locked {
   z-index: 3;
-  padding-inline: 4px 4px;
+  padding-inline: calc(var(--fb) + var(--fp));
   pointer-events: auto;
 }
 @keyframes media-fade {
@@ -204,6 +207,7 @@
 .rec-time {
   font-variant-numeric: tabular-nums;
   min-inline-size: 38px;
+  line-height: 1;
   color: var(--text);
 }
 .rec-wave {
@@ -239,23 +243,31 @@
 [dir='rtl'] .rec-hint .icon:first-child {
   transform: scaleX(-1);
 }
+/* appears above the held mic while sliding up; centred on the mic slot, never wider than the screen edge */
 .rec-lock {
   position: absolute;
-  inset-inline-end: 14px;
-  inset-block-end: calc(100% + 14px);
+  inset-inline-end: calc(var(--fb) + var(--fp) + 22px - 14px);
+  inset-block-end: calc(100% + 18px);
   inline-size: 28px;
   block-size: 56px;
   border-radius: 14px;
   background: var(--panel);
   box-shadow: var(--shadow);
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  padding-block-start: 8px;
+  color: var(--text-2);
+}
+.rec-lock .icon {
+  inline-size: 16px;
+  block-size: 16px;
 }
 .rec-trash {
   color: var(--danger);
 }
 .rec-send {
-  inline-size: 40px;
-  block-size: 40px;
-  margin-inline-start: auto;
+  margin-inline-start: auto; /* size, colour and inset come from .send, so it sits exactly where the normal send button sits */
 }
 
 /* preview (confirm) screen */

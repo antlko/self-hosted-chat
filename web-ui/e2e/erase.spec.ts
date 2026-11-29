@@ -26,6 +26,11 @@ const storage = (p: Page) =>
     title: document.title,
   }));
 
+/** The first-run language picker (erase wipes the saved language too): pick English and carry on. */
+async function firstRunLanguage(page: import('@playwright/test').Page): Promise<void> {
+  await page.getByRole('button', { name: 'English' }).click({ timeout: 30_000 });
+}
+
 test('Erase this device: nothing is left in the browser, the first-run screen shows, the old session is dead', async ({ browser, stack }) => {
   test.setTimeout(120_000);
   const { a } = await pair(browser, stack);
@@ -75,6 +80,7 @@ test('Erase this device: nothing is left in the browser, the first-run screen sh
   // the app restarts as a first run
   erasing = false;
   await held!.continue();
+  await firstRunLanguage(a.page); // a wiped device is a real first run: the language choice comes first
   await expect(a.page.getByRole('textbox', { name: 'Invite link' })).toBeVisible({ timeout: 30_000 });
   await expect(a.page.getByRole('button', { name: 'New chat' })).toHaveCount(0);
   expect(await me(old)).toBe(401);
@@ -85,6 +91,7 @@ test('an interrupted erase is finished before anything is shown on the next laun
   await send(a, 'left over');
   await a.page.evaluate(() => localStorage.setItem('wipe-pending', '1'));
   await a.page.reload();
+  await firstRunLanguage(a.page); // a wiped device is a real first run: the language choice comes first
   await expect(a.page.getByRole('textbox', { name: 'Invite link' })).toBeVisible({ timeout: 30_000 });
   await expect(a.page.getByText('left over')).toHaveCount(0);
   expect(await a.page.evaluate(() => localStorage.getItem('wipe-pending'))).toBeNull();

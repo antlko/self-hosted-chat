@@ -1,5 +1,5 @@
 import { useState } from 'preact/hooks';
-import { boot, unlock } from '../../app/state';
+import { boot, engine, unlock } from '../../app/state';
 import { t } from '../../i18n';
 
 export function Unlock() {
@@ -39,14 +39,26 @@ export function Unlock() {
   );
 }
 
-/** Another tab owns the account (one button to retry / take over) or the browser has no Web Locks (calm line, no action). */
+/** Another tab owns the account (one button takes it over: that tab turns passive by itself) or the browser has no Web Locks (calm line, no action). */
 export function OtherTab({ unsupported }: { unsupported?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const useHere = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await engine.takeOver(); // tabState -> 'active' re-renders App into the Shell
+    } catch {
+      // not queued / refused: the screen stays, the button comes back
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <main class="onboard">
       <div class="card">
         <p class="big-msg">{unsupported ? t('tab.unsupported') : t('tab.other')}</p>
         {!unsupported && (
-          <button type="button" class="btn primary" onClick={() => location.reload()}>
+          <button type="button" class="btn primary" disabled={busy} onClick={useHere}>
             {t('tab.use')}
           </button>
         )}

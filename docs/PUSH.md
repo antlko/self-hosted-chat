@@ -25,6 +25,7 @@
 - API (session cookie + Origin check, per own device only): `GET /api/push/key`, `GET /api/push` -> `{subscribed}`, `PUT /api/push {endpoint, keys:{p256dh,auth}}`, `DELETE /api/push`. The client also DELETEs on logout (`engine.onWipe` hook, 3 s bound).
 
 ## Client (`web-ui/src/pwa`, `features/notifications`)
+- One-time question right after the first sign-in (`features/notifications/AskNotifications.tsx`, flag `notif-asked`): full screen, "Turn on" calls `enablePush()` from the tap, "Not now" skips; both set the flag and continue (a `PushServerError` shows one toast and continues). Only for `readState() === 'off'`; never twice.
 - One switch in Settings: off / on / blocked by the browser / iOS needs install (one line with a share icon, no switch) / not available on this device. Permission is requested only inside the tap handler. `subscribe()` is bounded to 15 s: a hanging push service (blocked FCM/APNs/Mozilla) ends in "Not available on this device" without side effects.
 - Title counter `(3) Chat` and `setAppBadge(n)` only while the document is hidden; cleared when visible. `Install app` row appears only after `beforeinstallprompt`.
 - The existing "Waiting for network" line in the chat-list header is reused as the connection status.

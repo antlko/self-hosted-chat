@@ -63,8 +63,18 @@ export function watchPage(page: Page, name: string): void {
   });
 }
 
-export async function newUser(browser: Browser, stack: Stack, name: string, opts: Parameters<Browser['newContext']>[0] = {}): Promise<User> {
-  const ctx = await browser.newContext({ baseURL: stack.url, locale: 'en-US', ...opts });
+/**
+ * First-run screens (language choice, "turn on notifications") are skipped for ordinary tests by starting the context with those
+ * localStorage keys already set (a one-shot storageState, NOT an init script: tests that erase the device must see it really empty).
+ * The dedicated first-run specs pass `firstRun: true`.
+ */
+export const seededStorage = (url: string) => ({
+  cookies: [],
+  origins: [{ origin: new URL(url).origin, localStorage: [{ name: 'lang', value: 'en' }, { name: 'notif-asked', value: '1' }] }],
+});
+
+export async function newUser(browser: Browser, stack: Stack, name: string, opts: Parameters<Browser['newContext']>[0] = {}, firstRun = false): Promise<User> {
+  const ctx = await browser.newContext({ baseURL: stack.url, locale: 'en-US', ...(firstRun || opts.storageState ? {} : { storageState: seededStorage(stack.url) }), ...opts });
   openContexts.add(ctx);
   await ctx.addInitScript(() => {
     document.addEventListener('securitypolicyviolation', (e) => console.error(`CSPVIOLATION ${e.violatedDirective} ${e.blockedURI}`));

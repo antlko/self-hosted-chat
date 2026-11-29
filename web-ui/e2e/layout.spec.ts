@@ -1,4 +1,4 @@
-import { expect, createInvite, pair, send, test, settled, shot } from './fixtures';
+import { expect, createInvite, pair, seededStorage, send, test, settled, shot } from './fixtures';
 
 const width = (loc: import('@playwright/test').Locator) => loc.evaluate((e) => Math.round(e.getBoundingClientRect().width));
 
@@ -107,7 +107,7 @@ test('8. reduced motion disables animations and transitions', async ({ browser, 
 });
 
 test('malformed invite fragments show a calm error with one recovery action', async ({ browser, stack }) => {
-  const ctx = await browser.newContext({ baseURL: stack.url });
+  const ctx = await browser.newContext({ baseURL: stack.url, storageState: seededStorage(stack.url) });
   const p = await ctx.newPage();
   await p.goto('/j#%');
   await expect(p.getByRole('alert')).toHaveText('This is not an invite link');
