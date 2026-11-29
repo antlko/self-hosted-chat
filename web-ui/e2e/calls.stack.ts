@@ -62,6 +62,9 @@ export async function startCallStack(transport: 'udp' | 'tcp' | 'tls' | 'all' | 
     async restart() {
       throw new Error('not supported');
     },
+    async reset() {
+      throw new Error('not supported');
+    },
     async stop() {
       const done = new Promise<void>((r) => child.once('exit', () => r()));
       child.kill('SIGKILL');

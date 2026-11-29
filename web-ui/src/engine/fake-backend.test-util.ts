@@ -2,7 +2,7 @@
 import type { FetchLike } from '../api/http';
 import type { ClientFrame, ServerFrame } from '../api/types';
 import type { WebSocketFactory, WebSocketLike } from '../api/ws';
-import { newUuid } from './util';
+import { b64, newUuid } from './util';
 
 export class FakeSocket implements WebSocketLike {
   readyState = 0;
@@ -52,6 +52,17 @@ export class FakeBackend {
   /** deviceId -> bundle served by GET /api/devices/{id}/bundle. */
   bundles = new Map<string, unknown>();
   /** Optional per-frame interceptor (return true = handled, no default reply). */
+  /** What `/api/me` answers: 200 (cookie valid) or e.g. 401 (cookie gone). */
+  meStatus = 200;
+  /** Answers for the next logins, consumed in order; when empty a login succeeds. `{ status: 0 }` throws a network error. */
+  loginPlan: { status: number; error?: string }[] = [];
+  challenges = 0;
+  logins = 0;
+  /** What `DELETE /api/me` answers. */
+  deleteMe: { status: number; error?: string } = { status: 204 };
+  /** Answers for the next DELETE /api/me calls before `deleteMe` applies. */
+  deleteMePlan: { status: number; error?: string }[] = [];
+  deleteMeCalls = 0;
   intercept?: (s: FakeSocket, f: ClientFrame) => boolean;
 
   fetch: FetchLike = async (url, init) => {
@@ -63,6 +74,25 @@ export class FakeBackend {
       this.deviceId = body.deviceId as string;
       return ok(201, { userId: this.userId, deviceId: this.deviceId, role: 'admin' });
     }
+    if (path === '/api/auth/challenge') {
+      this.challenges++;
+      return ok(200, { nonce: b64(crypto.getRandomValues(new Uint8Array(32))), expiresInSec: 60 });
+    }
+    if (path === '/api/auth/login') {
+      this.logins++;
+      const step = this.loginPlan.shift();
+      if (step?.status === 0) throw new Error('network');
+      if (step) return ok(step.status, step.error ? { error: step.error } : {});
+      this.meStatus = 200;
+      return ok(200, { userId: this.userId, deviceId: this.deviceId });
+    }
+    if (path === '/api/me' && init?.method === 'DELETE') {
+      this.deleteMeCalls++;
+      const r = this.deleteMePlan.shift() ?? this.deleteMe;
+      if (r.status === 204) return { ok: true, status: 204, text: async () => '' };
+      return ok(r.status, { error: r.error });
+    }
+    if (path === '/api/me' && this.meStatus !== 200) return ok(this.meStatus, { error: 'unauthorized' });
     if (path === '/api/me') return ok(200, { userId: this.userId, deviceId: this.deviceId, role: 'admin' });
     if (path === '/api/chats' && init?.method === 'POST') return ok(201, { chatId: newUuid(), kind: body.kind });
     const m = /^\/api\/devices\/([^/]+)\/bundle$/.exec(path);

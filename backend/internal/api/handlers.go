@@ -296,6 +296,10 @@ func (s *Server) createChat(w http.ResponseWriter, r *http.Request, p store.Prin
 		return
 	}
 	id, err := s.c.Store.CreateChat(r.Context(), body.Kind, p.UserID)
+	if errors.Is(err, store.ErrDisabled) { // account deleted/disabled after the guard passed
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	}
 	if err != nil {
 		s.internal(w, err)
 		return
@@ -318,10 +322,39 @@ func (s *Server) leave(w http.ResponseWriter, r *http.Request, p store.Principal
 		s.internal(w, err)
 		return
 	}
-	s.notifyMembers(r, chatID, ws.MemberFrame(chatID, "leave", p.UserID, nil, nil, ""), p.UserID)
+	s.announceLeave(r, chatID, p.UserID, promoted)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// announceLeave pushes member{leave} (and member{promoted}) to the remaining members; extra user sees the leave too.
+func (s *Server) announceLeave(r *http.Request, chatID, userID, promoted string) {
+	s.notifyMembers(r, chatID, ws.MemberFrame(chatID, "leave", userID, nil, nil, ""), userID)
 	if promoted != "" {
 		s.notifyMembers(r, chatID, ws.MemberFrame(chatID, "promoted", promoted, nil, nil, ""), "")
 	}
+}
+
+// deleteMe is self-service account deletion (see Store.DeleteAccount).
+func (s *Server) deleteMe(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	left, err := s.c.Store.DeleteAccount(r.Context(), p.UserID)
+	switch {
+	case errors.Is(err, store.ErrLastAdmin):
+		writeErr(w, http.StatusBadRequest, "last_admin")
+		return
+	case errors.Is(err, store.ErrDisabled), errors.Is(err, store.ErrNotFound): // lost a race with another delete/disable
+		s.c.Auth.ClearCookie(w)
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
+		return
+	case err != nil:
+		s.internal(w, err)
+		return
+	}
+	s.c.Hub.DropUser(p.UserID)
+	for _, l := range left {
+		s.announceLeave(r, l.ChatID, p.UserID, l.Promoted)
+	}
+	s.c.Hub.DropUser(p.UserID) // a connection that registered while we were notifying
+	s.c.Auth.ClearCookie(w)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -471,6 +504,9 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request, p store.Principal)
 		return
 	case errors.Is(err, store.ErrConflict):
 		writeErr(w, http.StatusConflict, "already_member")
+		return
+	case errors.Is(err, store.ErrDisabled):
+		writeErr(w, http.StatusUnauthorized, "unauthorized")
 		return
 	case err != nil:
 		s.internal(w, err)

@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
 import { Engine, EngineError, openIdbStore, type ChatSummary, type ConnectionState } from '../engine';
 import { t } from '../i18n';
+import { loadEraseNote } from './eraseNote';
 import { navigate, parse, path } from './router';
 import { toast } from './toast';
 
@@ -11,6 +12,8 @@ export const chats = signal<ChatSummary[]>([]);
 /** 'passive': another tab owns this account; this one is read-only (engine-level lock). */
 export const tabState = signal<'active' | 'passive' | 'unsupported'>('active');
 export const connection = signal<ConnectionState>('stopped');
+/** The server refuses this device for good (see Engine.accountGone): the app shows the recovery screen. */
+export const accountGone = signal<'missing' | 'disabled' | null>(null);
 export const appLock = signal<{ enabled: boolean }>({ enabled: false });
 /** Set once, after the engine is created. */
 export let engine!: Engine;
@@ -37,8 +40,11 @@ export function readEntry(loc: Pick<Location, 'pathname' | 'hash'> = location): 
   return { kind: loc.pathname === '/setup' ? 'setup' : 'invite', value: hash };
 }
 export const entry = signal<Entry>({ kind: 'none', value: '' });
+/** The link this page load was opened with, kept even after `entry` is cleared: "Start over" re-opens it after the wipe. */
+export let openedWith: Entry = { kind: 'none', value: '' };
 export function clearEntry(to?: string): void {
   entry.value = { kind: 'none', value: '' };
+  if (to) openedWith = entry.value; // an invite that was joined (it navigates to the chat) is consumed: "Start over" must not reopen it
   const p = to ?? (location.pathname === '/setup' || location.pathname === '/j' ? '/' : location.pathname);
   history.replaceState({ depth: 0 }, '', p);
   path.value = p;
@@ -154,6 +160,9 @@ function wire(e: Engine): void {
         chatsDirty = true; // promoted: state was reloaded from the store
         schedule();
         break;
+      case 'accountGone':
+        accountGone.value = (p as { reason: 'missing' | 'disabled' | null }).reason;
+        break;
       case 'session':
         if ((p as { state: string }).state === 'locked') boot.value = 'locked';
         break;
@@ -172,6 +181,7 @@ function wire(e: Engine): void {
 export async function startEngine(): Promise<void> {
   if (engine.sessionState === 'ready') {
     tabState.value = engine.tabState;
+    accountGone.value = engine.accountGone;
     boot.value = 'ready';
     appLock.value = { enabled: engine.appLockEnabled };
     await engine.start();
@@ -182,7 +192,9 @@ export async function startEngine(): Promise<void> {
 }
 
 export async function bootstrap(): Promise<void> {
+  loadEraseNote();
   entry.value = readEntry();
+  openedWith = entry.value;
   // the secret fragment must not linger in the address bar / history
   if (location.hash) history.replaceState({ depth: 0 }, '', location.pathname);
   const store = await openIdbStore('chat');
@@ -214,6 +226,7 @@ export async function unlock(pass: string): Promise<boolean> {
 
 /** After onboarding succeeds. */
 export async function onboarded(): Promise<void> {
+  openedWith = { kind: 'none', value: '' }; // the setup/invite link is consumed: "Start over" must never reopen it
   appLock.value = { enabled: engine.appLockEnabled };
   chats.value = mergeChats([], engine.listChats());
   await startEngine();

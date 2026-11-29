@@ -9,7 +9,7 @@ import { Screen } from '../../ui/Screen';
 import { copyText } from '../chats/InviteActions';
 import { DirectToggle } from '../calls/DirectToggle';
 import { openOverlay } from '../../ui/overlays';
-import { eraseThisDevice } from '../../app/erase';
+import { deleteAccountAndErase, eraseThisDevice, signOutKeepingAccount } from '../../app/erase';
 import { settingsItems } from './slots';
 
 const LANG_NAMES: Record<Lang, string> = { en: 'English', ru: 'Русский', uk: 'Українська' };
@@ -143,12 +143,65 @@ function EraseDialog({ close }: { close: () => void }) {
   );
 }
 
-function EraseRow() {
+function DeleteDialog({ close }: { close: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<'last-admin' | 'offline' | null>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const id = setTimeout(() => cancel.current?.focus(), 0);
+    return () => clearTimeout(id);
+  }, []);
+  const go = async () => {
+    setBusy(true);
+    setProblem(null);
+    const r = await deleteAccountAndErase();
+    if (r) {
+      setProblem(r);
+      setBusy(false);
+    }
+  };
+  return (
+    <div class="erase-dialog">
+      <div class="card">
+        <h3>{t('acct.delete')}</h3>
+        <p>{t('acct.delete.body')}</p>
+        {problem && (
+          <p class="error" role="alert">
+            {t(problem === 'offline' ? 'acct.offline' : 'acct.lastAdmin')}
+          </p>
+        )}
+        <div class="stack">
+          <button type="button" class="btn danger" disabled={busy} onClick={() => void go()}>
+            {t(busy ? 'acct.working' : 'acct.delete.confirm')}
+          </button>
+          {problem === 'offline' && (
+            <button type="button" class="btn secondary" disabled={busy} onClick={() => { setBusy(true); void signOutKeepingAccount(); }}>
+              {t('acct.signoutAnyway')}
+            </button>
+          )}
+          <button ref={cancel} type="button" class="btn secondary" disabled={busy} onClick={close}>
+            {t('common.cancel')}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** The last section: leaving this device (account stays) or deleting the account for good. */
+function AccountSection() {
   return (
     <section>
-      <button type="button" class="btn text danger-text" onClick={() => openOverlay({ id: 'erase-device', label: t('erase.title'), render: (close) => <EraseDialog close={close} /> })}>
-        {t('erase.title')}
-      </button>
+      <h4 class="section">{t('acct.title')}</h4>
+      <p class="set-hint">{t('acct.signout.hint')}</p>
+      <div class="stack">
+        <button type="button" class="btn secondary" onClick={() => openOverlay({ id: 'erase-device', label: t('erase.title'), render: (close) => <EraseDialog close={close} /> })}>
+          {t('acct.signout')}
+        </button>
+        <button type="button" class="btn secondary danger-text" onClick={() => openOverlay({ id: 'delete-account', label: t('acct.delete'), render: (close) => <DeleteDialog close={close} /> })}>
+          {t('acct.delete')}
+        </button>
+      </div>
     </section>
   );
 }
@@ -185,7 +238,7 @@ export function Settings() {
         <DirectToggle />
         {settingsItems.list().map((e) => <e.component key={e.id} />)}
         {engine.me.role === 'admin' && <Lazy load={() => import('../admin/Admin')} pick={(m) => m.Admin} />}
-        <EraseRow />
+        <AccountSection />
       </div>
     </Screen>
   );

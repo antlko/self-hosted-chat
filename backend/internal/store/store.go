@@ -28,6 +28,8 @@ var (
 	ErrCursor        = errors.New("cursor beyond last seq")
 	ErrQueueFull     = errors.New("queue full")
 	ErrDisabled      = errors.New("account disabled")
+	ErrLastAdmin     = errors.New("last enabled admin")
+	ErrDeleted       = errors.New("account deleted")
 )
 
 // Limits enforced by the store.

@@ -33,7 +33,7 @@ root="$(cd "$root" && pwd)"
 old="$(sed -n 's|^[[:space:]]*image:[[:space:]]*ghcr\.io/\([A-Za-z0-9-]*\)/'"$repo"'.*|\1|p' "$root/docker-compose.yml" | head -n 1)"
 [ -n "$old" ] || { echo "cannot find the current owner in $root/docker-compose.yml" >&2; exit 1; }
 
-files="$(cd "$root" && grep -rIlE "(ghcr\.io|github\.com)/$old/$repo|ghcr\.io-$old%2F" . \
+files="$(cd "$root" && grep -rIlE "(ghcr\.io|github\.com|githubusercontent\.com)/$old/$repo|ghcr\.io-$old%2F" . \
   --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=dist --exclude-dir=.agent-context --exclude-dir=research \
   --exclude-dir=test-results --exclude-dir=test-results-calls --exclude=set-owner.sh | sort || true)"
 
@@ -53,6 +53,7 @@ for f in $files; do
   OLD="$old" NEW="$new" perl -pi -e '
     s{(ghcr\.io/)\Q$ENV{OLD}\E(/self-hosted-chat)}{$1$ENV{NEW}$2}g;
     s{(github\.com/)\Q$ENV{OLD}\E(/self-hosted-chat)}{$1$ENV{NEW}$2}g;
+    s{(githubusercontent\.com/)\Q$ENV{OLD}\E(/self-hosted-chat)}{$1$ENV{NEW}$2}g;
     s{(ghcr\.io-)\Q$ENV{OLD}\E(%2Fself--hosted--chat)}{$1$ENV{NEW}$2}g;
   ' "$root/$f"
   n=$((n + 1))

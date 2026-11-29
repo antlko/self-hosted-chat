@@ -61,6 +61,12 @@ func Mount(mux *http.ServeMux, d Deps) {
 		case errors.Is(err, store.ErrNotFound):
 			d.Err(w, http.StatusNotFound, "not_found")
 			return
+		case errors.Is(err, store.ErrLastAdmin):
+			d.Err(w, http.StatusBadRequest, "last_admin")
+			return
+		case errors.Is(err, store.ErrDeleted):
+			d.Err(w, http.StatusConflict, "deleted")
+			return
 		case err != nil:
 			d.Err(w, http.StatusInternalServerError, "internal")
 			return

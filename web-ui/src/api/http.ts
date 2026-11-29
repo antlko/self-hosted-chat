@@ -77,6 +77,10 @@ export class ApiClient {
   logout(): Promise<void> {
     return this.raw('POST', '/api/logout');
   }
+  /** Account deletion (session cookie only; no re-auth retry: the engine decides what a 401 means). 204 on success. */
+  deleteMe(): Promise<void> {
+    return this.raw('DELETE', '/api/me');
+  }
   me(): Promise<MeResponse> {
     return this.raw('GET', '/api/me');
   }

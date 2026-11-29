@@ -6,7 +6,7 @@ the envelope version byte (`0x01`) and public-key signatures it needs for auth.
 
 ## Conventions
 - JSON everywhere. **Binary fields are base64url without padding.** UUIDs are lower-case text (device, user, chat, client message ids). Invite ids are 16 raw bytes, base64url.
-- Errors: `{"error":"<code>"}` with an HTTP status. Codes: `bad_request`, `bad_signature`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `origin_denied`, `rate_limited`, `try_later`, `too_large`, `invalid_setup_token`, `invite_required`, `invite_invalid`, `registration_closed`, `users_limit`, `already_member`, `chat_full`, `disabled`, `invalid_credentials`, `turn_disabled`, `cannot_disable_self`, `not_group`, `internal`.
+- Errors: `{"error":"<code>"}` with an HTTP status. Codes: `bad_request`, `bad_signature`, `unauthorized`, `forbidden`, `not_found`, `conflict`, `origin_denied`, `rate_limited`, `try_later`, `too_large`, `invalid_setup_token`, `invite_required`, `invite_invalid`, `registration_closed`, `users_limit`, `already_member`, `chat_full`, `disabled`, `invalid_credentials`, `turn_disabled`, `cannot_disable_self`, `last_admin`, `deleted`, `not_group`, `internal`.
 - Session: cookie `sid` = 32 random bytes (base64url); DB stores `SHA-256(token)`. `HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=90d`, sliding (expiry and cookie refreshed at most once per hour). `Secure` is always set (also behind a TLS proxy); `INSECURE_COOKIES=true` drops it for plain-HTTP dev.
 - **Origin check**: every non-GET/HEAD/OPTIONS `/api/*` request and the WS upgrade must carry `Origin` whose host equals the request `Host` (scheme ignored: TLS terminates at the proxy) or is listed in `ALLOWED_ORIGINS`. Missing/`null`/foreign Origin: `403 origin_denied`.
 - Bodies are capped at 16 KiB (`413 too_large`). `Cache-Control: no-store` on API responses. Unknown `/api/*` paths return `404 not_found` JSON.
@@ -30,6 +30,8 @@ Checks: `identityPub` on curve; `spk.sig` = ECDSA-P256-SHA256 (r||s) over `"spk-
 `POST /api/logout` -> 204, session deleted, cookie cleared, WS connections of the user closed.
 `GET /api/me` -> `{"userId","deviceId","role"}`.
 
+`DELETE /api/me` (auth, same Origin check and per-device rate limit as other mutations) -> `204`, session cookie cleared. Self-service account deletion (for example after the app-lock passphrase is lost: one device per account, no key backup). One transaction: the user leaves every active chat through the same code as `DELETE /api/chats/{id}/members/me` (left_at, own invites revoked, redemptions forgotten, longest-standing member promoted if the last group admin leaves); all other invites the user created are revoked; sessions, push subscriptions and queued to-device messages are deleted; `users.disabled_at` and `users.deleted_at` (migration `0031_user_deleted.sql`) are set, so the account no longer counts towards `MAX_USERS` and login after a valid signature returns `403 disabled` (unknown devices still get `401 invalid_credentials`). After commit live WebSockets of the user are closed and `member{op:"leave"}` (+ `member{op:"promoted"}`) goes to the remaining members. Errors: `400 last_admin` if the caller is the last enabled admin (nothing changes); `401` if the session is already gone (a second or concurrent delete). Concurrent deletes of one user serialise on the user row (one `204`, the rest `401`); deletes of admins additionally serialise on an advisory lock, so two admins cannot delete each other and leave none. Messages, media and other ciphertext of the user's chats are NOT deleted here: the retention job removes them (chats without an active member after the retention window, messages once delivered and older than the window); the deleted user row stays.
+
 `GET /api/devices/{id}/bundle` -> `{"deviceId","userId","identityPub","spk":{"keyId","pub","sig"}}` (latest prekey). Allowed for the owner or a user sharing an active chat with the device's owner; otherwise `404` (no existence leak).
 `PUT /api/prekeys` `{"spk":{...}}` -> 204 (signature checked; reused `keyId` -> 409). Prekeys superseded for >30 days are purged.
 
@@ -44,8 +46,8 @@ Checks: `identityPub` on curve; `spk.sig` = ECDSA-P256-SHA256 (r||s) over `"spk-
 - `GET /api/turn` (auth) -> `{"username":"<expiry>:<rand>","password":"base64(HMAC-SHA1(TURN_SECRET,username))","ttl":3600,"urls":[...]}`; `404 turn_disabled` without `TURN_SECRET`.
 
 ## Admin (`role=admin` only, else 403)
-- `GET /api/admin/users` -> `{"users":[{"id","role","deviceId","label","disabledAt","createdAt","lastSeenDay"}]}`
-- `PUT /api/admin/users/{id}` `{"disabled":bool}` -> 204. Disabling deletes sessions and drops live WS; an admin cannot disable self (400).
+- `GET /api/admin/users` -> `{"users":[{"id","role","deviceId","label","disabledAt","deletedAt","createdAt","lastSeenDay"}]}`
+- `PUT /api/admin/users/{id}` `{"disabled":bool}` -> 204. Disabling deletes sessions and drops live WS; an admin cannot disable self (400). Disabling the last enabled admin is refused: `400 last_admin` (admin removals, this and `DELETE /api/me`, serialise on one advisory lock). Re-enabling a self-deleted account (`deletedAt` set) is refused: `409 deleted`.
 - `GET|PUT /api/admin/registration` `{"mode":"invite|open|closed"}` -> `{"mode"}`
 - `POST /api/admin/invites` `{"id":"<16B>","expiresInSec"?,"maxUses"?(1..100, default 1)}` -> 201: registration invite.
 
@@ -88,7 +90,7 @@ Client frames must be preceded by `hello` (otherwise `error not_ready`), except 
 **Slow consumers.** Each connection has a bounded queue (256 frames). A full queue closes the connection (never blocks other users); the client reconnects and resyncs from its cursors.
 
 ## Retention (hourly, `store.Purge`)
-Deletes messages with `seq <= min(delivered_seq of active members)` **and** `created_at < now - MESSAGE_RETENTION_DAYS`; undelivered messages are never deleted. Also: chats with no active member (after the window), `device_messages` older than the window, expired sessions, dead invites (>30 d), superseded prekeys (>30 d). Media purge is added with the media tables in S5 (not part of S3).
+Deletes messages with `seq <= min(delivered_seq of active members)` **and** `created_at < now - MESSAGE_RETENTION_DAYS`; undelivered messages are never deleted. Also: chats with no active member (after the window), `device_messages` older than the window, expired sessions, dead invites (>30 d), superseded prekeys (>30 d). A deleted account is just a disabled user to the purge (its chats have no active member, so they go after the window). Media purge is added with the media tables in S5 (not part of S3).
 
 ## Schema
 Migrations `0002_accounts` (settings, users, devices, signed_prekeys, sessions), `0003_chats`, `0004_invites` (+`invite_redemptions`), `0005_messages` (+`device_messages`). `media` and `push_subscriptions` are created by S5/S8 migrations (0010+). 0006-0009 are unused.

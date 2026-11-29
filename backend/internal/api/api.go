@@ -108,6 +108,7 @@ func (s *Server) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/auth/login", s.public(s.login))
 	mux.Handle("POST /api/logout", s.guard(s.logout))
 	mux.Handle("GET /api/me", s.guard(s.me))
+	mux.Handle("DELETE /api/me", s.guard(s.deleteMe))
 	mux.Handle("GET /api/devices/{id}/bundle", s.guard(s.bundle))
 	mux.Handle("PUT /api/prekeys", s.guard(s.putPrekeys))
 	mux.Handle("POST /api/chats", s.guard(s.createChat))

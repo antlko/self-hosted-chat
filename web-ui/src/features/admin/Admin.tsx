@@ -13,6 +13,7 @@ interface User {
   role: string;
   label?: string;
   disabledAt?: string | null;
+  deletedAt?: string | null;
   lastSeenDay?: string | null;
 }
 
@@ -96,10 +97,10 @@ export function Admin() {
                       {self ? t('admin.you') : (u.label || u.id.slice(0, 8))}
                       {u.role === 'admin' && <span class="tag">{t('info.admin')}</span>}
                     </span>
-                    {u.disabledAt && <span class="muted">{t('admin.disabled')}</span>}
+                    {u.deletedAt ? <span class="muted">{t('admin.deleted')}</span> : u.disabledAt && <span class="muted">{t('admin.disabled')}</span>}
                   </span>
                 </span>
-                {!self && (
+                {!self && !u.deletedAt && (
                   <button type="button" class="btn text small" onClick={() => toggle(u)}>
                     {u.disabledAt ? t('admin.enable') : t('admin.disable')}
                   </button>

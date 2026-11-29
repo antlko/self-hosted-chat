@@ -190,15 +190,39 @@ export async function wipeLocalData(env: WipeEnv = defaults()): Promise<boolean>
   return ok;
 }
 
-/** Settings -> Erase this device. Never throws; ends in a full reload at '/' (a fresh first run). */
-export async function eraseThisDevice(): Promise<void> {
+/** sessionStorage key for a one-line note the first-run screen shows once after an erase (an i18n key suffix, set AFTER the wipe). */
+export const ERASE_NOTE_KEY = 'erase-note';
+
+/**
+ * Settings -> Sign out / lock screen / account-gone screen. Never throws; ends in a full reload at `to` (default '/': a fresh first run).
+ * `to` may carry a setup/invite link (`/setup#token`) so a link the user already opened is not lost. `note` is shown once on the first-run screen.
+ */
+export async function eraseThisDevice(opts: { to?: string; note?: string } = {}): Promise<void> {
   suppressUpdateReload(); // unregistering the worker fires controllerchange, which would reload the page mid-wipe
   const env = defaults();
   await swallow(() => markWipePending(env));
   // push unsubscribe + search index (onWipe hooks), server revoke (4 s max), store clear. Capped: the local wipe below runs regardless.
   await swallow(() => Promise.race([engine.logoutAndWipe(), new Promise<void>((r) => setTimeout(r, ENGINE_WIPE_CAP_MS))]));
   await swallow(() => wipeLocalData(env));
-  location.replace('/');
+  if (opts.note) await swallow(() => env.ss?.setItem(ERASE_NOTE_KEY, opts.note!));
+  location.replace(opts.to ?? '/');
+}
+
+/**
+ * Deletes the account on the server (works while locked), then erases this device.
+ * 'deleted' erases. 'no-session' (the server no longer accepts this device) erases too, with a one-time note that the server account was not removed.
+ * 'last-admin' and 'offline' (unreachable, 5xx, 429...) erase NOTHING: the caller shows why and offers a retry or `signOutKeepingAccount()`.
+ */
+export async function deleteAccountAndErase(): Promise<'last-admin' | 'offline' | undefined> {
+  const r = await engine.deleteAccount();
+  if (r === 'last-admin' || r === 'offline') return r;
+  await eraseThisDevice(r === 'deleted' ? {} : { note: 'serverKept' });
+  return undefined;
+}
+
+/** "Sign out anyway" after a failed deletion: erase this device, leave the server account as it is and say so once on the first-run screen. */
+export function signOutKeepingAccount(): Promise<void> {
+  return eraseThisDevice({ note: 'serverKept' });
 }
 
 /** Called before the first render: completes a wipe that was interrupted. Also tries the server revoke again (best effort, 3 s). */

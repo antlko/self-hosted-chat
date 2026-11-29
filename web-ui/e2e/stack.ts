@@ -28,6 +28,8 @@ export interface Stack {
   sql(q: string): string;
   /** Hard-kill and start again on the same port/database. */
   restart(): Promise<void>;
+  /** Hard-kill, throw the database away and start a brand-new server (EMPTY database, NEW setup token) on the same origin: "I deleted the volume". */
+  reset(): Promise<void>;
   stop(): Promise<void>;
 }
 
@@ -36,7 +38,8 @@ export async function startStack(opts: { registrationMode?: 'invite' | 'open' | 
   psql('postgres', `create database ${db}`);
   const port = await freePort();
   const dataDir = mkdtempSync(join(tmpdir(), 'chat-e2e-data-'));
-  const setupToken = `setup-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+  const newToken = () => `setup-${Math.random().toString(36).slice(2)}-${Date.now()}`;
+  let setupToken = newToken();
   const url = `http://127.0.0.1:${port}`;
   let child: ChildProcess | undefined;
   const begin = async () => {
@@ -77,13 +80,21 @@ export async function startStack(opts: { registrationMode?: 'invite' | 'open' | 
     await done;
   };
   await begin();
-  return {
+  const stack: Stack = {
     url,
     db,
     setupToken,
     sql: (q) => psql(db, q),
     async restart() {
       await kill();
+      await begin();
+    },
+    async reset() {
+      await kill();
+      psql('postgres', `drop database if exists ${db} with (force)`);
+      psql('postgres', `create database ${db}`);
+      setupToken = newToken();
+      stack.setupToken = setupToken;
       await begin();
     },
     async stop() {
@@ -96,4 +107,5 @@ export async function startStack(opts: { registrationMode?: 'invite' | 'open' | 
       }
     },
   };
+  return stack;
 }

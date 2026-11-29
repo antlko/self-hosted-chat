@@ -4,9 +4,27 @@ import { Onboarding } from './features/onboarding/Onboarding';
 import { AskNotifications } from './features/notifications/AskNotifications';
 import { Shell } from './app/Shell';
 import { Toasts } from './ui/Toasts';
-import { boot, tabState } from './app/state';
+import { AccountGone } from './features/onboarding/AccountGone';
+import { eraseNote } from './app/eraseNote';
+import { accountGone, boot, tabState } from './app/state';
+import { t } from './i18n';
+
+/** One calm line after an erase that could not remove the account from the server. */
+function EraseNote() {
+  const key = eraseNote.value;
+  if (!key) return null;
+  return (
+    <p class="notice" role="status">
+      {t(key)}{' '}
+      <button type="button" class="btn text small" onClick={() => (eraseNote.value = null)}>
+        {t('common.close')}
+      </button>
+    </p>
+  );
+}
 
 export function App() {
+  if (accountGone.value && boot.value === 'ready') return <AccountGone />;
   if (tabState.value !== 'active' && boot.value === 'ready') return <OtherTab unsupported={tabState.value === 'unsupported'} />;
   switch (boot.value) {
     case 'busy':
@@ -14,6 +32,7 @@ export function App() {
     case 'onboarding':
       return (
         <>
+          <EraseNote />
           {needsLangChoice() ? <LangPicker /> : <Onboarding />}
           <Toasts />
         </>

@@ -55,7 +55,8 @@ Node tests inject a cookie-jar `fetch`, a `ws` based factory and `ManualEnv` (se
 App-lock (do offer it at onboarding): `onboard({appLock:{passphrase}})`, `setAppLock({enabled, passphrase})`, `appLockStatus {enabled, locked}`. **Without app-lock the LDK is wrapped only by a device key stored beside the data, which protects against casual reads but not against someone with access to the unlocked profile.** With it, `lock()` stops the engine and clears chats/outbox/keys from memory; `unlock()` reloads.
 
 Session: `sessionState`, `connectionState`, `me {userId, deviceId, role, fingerprint}`, `onboard`, `unlock`, `lock`,
-`enableAppLock(pass)`, `disableAppLock(pass)`, `appLockEnabled`, `requestPersistence()`, `start`, `stop`, `reconnect`, `logoutAndWipe`.
+`enableAppLock(pass)`, `disableAppLock(pass)`, `appLockEnabled`, `requestPersistence()`, `start`, `stop`, `reconnect`, `logoutAndWipe`,
+`accountGone` (getter) and `deleteAccount()` (see section 15).
 
 Chats: `listChats(): ChatSummary[]`, `getChat(id)`, `createChat('direct'|'group', name?)`, `createInvite(chatId, ttlSec?)`
 (`{code, inviteId, expiresAt}`; link = `https://host/j#<code>`), `revokeInvite(code)`, `previewInvite(code)`, `joinWithInvite(code)`
@@ -84,6 +85,7 @@ Profile / calls: `getProfile`, `setProfile({name, avatar?})` (sent encrypted int
 | `newMemberPending` | `{chatId, userId}` | a new group member waits for a vouch or `acceptMember` (also `MemberView.newMemberPending`) |
 | `keyChange` | `{userId, chatIds}` | show the blocking banner |
 | `removed` | `{chatId}` | removed by the admin |
+| `accountGone` | `{reason: 'missing'\|'disabled'\|null}` | the server refuses this device for good: show the recovery screen (`null` = fine again) |
 | `rotation` | `{chatId, reason, skId}` | diagnostics |
 | `call` | `{fromUser, fromDevice, callId, blob}` | S7 signalling (opaque) |
 | `error` | `{code, message, chatId?, ref?}` | non-fatal; never contains secrets |
@@ -225,6 +227,8 @@ Features never reach into the engine. `engine.internals` (the raw context) is a 
 | `signWithIdentity(bytes)` | ECDSA-P256 signature with this device's identity key (call signalling). The private key never leaves the engine. |
 | `peerIdentityPub(userId)` | `{identityPub, deviceId}` of a known contact, or `null` when unknown or when a changed key waits for `acceptKeyChange` (no signed signalling to or from such a peer). Own device id: `engine.me.deviceId`. |
 | `turnCredentials()` | `GET /api/turn` through the engine's authenticated client (re-login on 401 included). |
+| `accountGone` (getter) + event | `'missing'` \| `'disabled'` \| `null`. Set when the server no longer accepts this device: `403 disabled` at once (the answer comes only after a valid signature), or `401 invalid_credentials` on **3 consecutive silent logins, each with a fresh challenge**. A single 401 can be benign (the server restarted and lost the in-memory nonce, a replayed or expired nonce), so one or two never count. Network errors, 5xx, 429, `origin_denied`, a proxy's own 401 (no `invalid_credentials` body), a login in a locked app (none is tried) and any success reset the streak (`missing` clears itself on the next successful login). All silent logins go through one single-flight path (`ensureSession` and the REST re-auth). The UI (`App.tsx`, `features/onboarding/AccountGone.tsx`) shows one sentence and one button that runs the erase. |
+| `deleteAccount()` -> `'deleted'` \| `'no-session'` \| `'last-admin'` \| `'offline'` | `DELETE /api/me` with the session cookie only, so it works WHILE LOCKED (no keys). Never throws. 401: when unlocked one silent login is tried and the call repeated, when locked none (no keys) -> `'no-session'`. `400 last_admin` -> `'last-admin'` (nothing changes). Network error or any other server answer -> `'offline'`. On `'deleted'` the engine stops (the server closed the socket; no "disabled" is announced). It does not erase the device: `src/app/erase.ts::deleteAccountAndErase()` does that afterwards (also for `'no-session'`/`'offline'`, with a one-time note on the first-run screen that the server account could not be removed). |
 | `onWipe(hook)` -> unsubscribe | Runs inside `logoutAndWipe()` after `stop()` and BEFORE the server session is closed and the local store is cleared; hooks run in registration order, a throwing hook never blocks the logout. Used by search (index deletion) and notifications (push unsubscribe). |
 
 Jump-to-message needs no engine support: search results open the chat window around a seq with the existing `loadBefore(chatId, seq + 1, n)`.

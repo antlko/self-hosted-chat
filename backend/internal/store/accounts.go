@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -273,13 +274,14 @@ type UserRow struct {
 	DeviceID   string     `json:"deviceId"`
 	Label      *string    `json:"label"`
 	DisabledAt *time.Time `json:"disabledAt"`
+	DeletedAt  *time.Time `json:"deletedAt"`
 	CreatedAt  time.Time  `json:"createdAt"`
 	LastSeen   string     `json:"lastSeenDay"`
 }
 
 // ListUsers lists all accounts.
 func (s *Store) ListUsers(ctx context.Context) ([]UserRow, error) {
-	rows, err := s.Pool.Query(ctx, `SELECT u.id, u.role, d.id, u.admin_label, u.disabled_at, u.created_at, d.last_seen_day::text
+	rows, err := s.Pool.Query(ctx, `SELECT u.id, u.role, d.id, u.admin_label, u.disabled_at, u.deleted_at, u.created_at, d.last_seen_day::text
 		FROM users u JOIN devices d ON d.user_id=u.id ORDER BY u.created_at, u.id`)
 	if err != nil {
 		return nil, err
@@ -288,7 +290,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]UserRow, error) {
 	out := []UserRow{}
 	for rows.Next() {
 		var u UserRow
-		if err := rows.Scan(&u.ID, &u.Role, &u.DeviceID, &u.Label, &u.DisabledAt, &u.CreatedAt, &u.LastSeen); err != nil {
+		if err := rows.Scan(&u.ID, &u.Role, &u.DeviceID, &u.Label, &u.DisabledAt, &u.DeletedAt, &u.CreatedAt, &u.LastSeen); err != nil {
 			return nil, err
 		}
 		out = append(out, u)
@@ -301,6 +303,18 @@ func (s *Store) SetDisabled(ctx context.Context, userID string, disabled bool) e
 	return s.tx(ctx, func(t pgx.Tx) error {
 		var ct int64
 		if disabled {
+			var role string
+			if err := t.QueryRow(ctx, `SELECT role FROM users WHERE id=$1 FOR NO KEY UPDATE`, userID).Scan(&role); err != nil {
+				if isNoRows(err) {
+					return ErrNotFound
+				}
+				return err
+			}
+			if role == "admin" {
+				if err := refuseLastAdmin(ctx, t, userID); err != nil {
+					return err
+				}
+			}
 			c, err := t.Exec(ctx, `UPDATE users SET disabled_at=COALESCE(disabled_at,now()) WHERE id=$1`, userID)
 			if err != nil {
 				return err
@@ -313,15 +327,124 @@ func (s *Store) SetDisabled(ctx context.Context, userID string, disabled bool) e
 				return err
 			}
 		} else {
-			c, err := t.Exec(ctx, `UPDATE users SET disabled_at=NULL WHERE id=$1`, userID)
+			c, err := t.Exec(ctx, `UPDATE users SET disabled_at=NULL WHERE id=$1 AND deleted_at IS NULL`, userID)
 			if err != nil {
 				return err
 			}
 			ct = c.RowsAffected()
+			if ct == 0 {
+				var del bool
+				if err := t.QueryRow(ctx, `SELECT deleted_at IS NOT NULL FROM users WHERE id=$1`, userID).Scan(&del); err == nil && del {
+					return ErrDeleted
+				}
+			}
 		}
 		if ct == 0 {
 			return ErrNotFound
 		}
 		return nil
 	})
+}
+
+// LeftChat is one chat a deleted account left, with the member promoted to group admin (or "").
+type LeftChat struct{ ChatID, Promoted string }
+
+// DeleteAccount is self-service account deletion, in one transaction: leave every active chat exactly like Leave (reusing
+// leaveTx), revoke the invites the user created, drop sessions, push subscriptions and queued to-device messages, then mark
+// the account disabled (frees the MAX_USERS seat, blocks login) and deleted. The last enabled admin is refused with
+// ErrLastAdmin. A concurrent second delete finds the account already disabled and gets ErrDisabled.
+func (s *Store) DeleteAccount(ctx context.Context, userID string) (left []LeftChat, err error) {
+	err = s.tx(ctx, func(t pgx.Tx) error {
+		left = nil
+		var role string
+		var dis *time.Time
+		// The row lock serialises concurrent deletes/disables of the same user. NO KEY UPDATE (not UPDATE): FK inserts take KEY SHARE
+		// on this row (e.g. invited_by) and must not conflict. Lock order everywhere: user row, admin advisory lock, chat rows.
+		if err := t.QueryRow(ctx, `SELECT role, disabled_at FROM users WHERE id=$1 FOR NO KEY UPDATE`, userID).Scan(&role, &dis); err != nil {
+			if isNoRows(err) {
+				return ErrNotFound
+			}
+			return err
+		}
+		if dis != nil {
+			return ErrDisabled
+		}
+		if role == "admin" {
+			if err := refuseLastAdmin(ctx, t, userID); err != nil {
+				return err
+			}
+		}
+		rows, err := t.Query(ctx, `SELECT chat_id FROM chat_members WHERE user_id=$1 AND left_at IS NULL ORDER BY chat_id`, userID)
+		if err != nil {
+			return err
+		}
+		var chats []string
+		for rows.Next() {
+			var c string
+			if err := rows.Scan(&c); err != nil {
+				rows.Close()
+				return err
+			}
+			chats = append(chats, c)
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, c := range chats {
+			promoted, err := leaveTx(ctx, t, c, userID)
+			if errors.Is(err, ErrNotMember) { // left concurrently through the regular route
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			left = append(left, LeftChat{ChatID: c, Promoted: promoted})
+		}
+		for _, q := range []string{
+			`UPDATE invites SET revoked_at=COALESCE(revoked_at, now()) WHERE created_by=$1`,
+			`DELETE FROM sessions WHERE device_id IN (SELECT id FROM devices WHERE user_id=$1)`,
+			`DELETE FROM push_subscriptions WHERE user_id=$1`,
+			`DELETE FROM device_messages WHERE recipient_device_id IN (SELECT id FROM devices WHERE user_id=$1)`,
+			`UPDATE users SET disabled_at=now(), deleted_at=now() WHERE id=$1`,
+		} {
+			if _, err := t.Exec(ctx, q, userID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		left = nil
+	}
+	return left, err
+}
+
+// refuseLastAdmin serialises admin removals (delete/disable) on an advisory lock, so two admins removing each other at once
+// cannot both see the other as "still there", and returns ErrLastAdmin if no other enabled admin exists. The caller already
+// holds the target's user row lock (lock order: user row, advisory lock, chat rows).
+func refuseLastAdmin(ctx context.Context, t pgx.Tx, userID string) error {
+	if _, err := t.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext('self-hosted-chat:admin-removal'))`); err != nil {
+		return err
+	}
+	var others int
+	if err := t.QueryRow(ctx, `SELECT count(*) FROM users WHERE role='admin' AND disabled_at IS NULL AND id<>$1`, userID).Scan(&others); err != nil {
+		return err
+	}
+	if others == 0 {
+		return ErrLastAdmin
+	}
+	return nil
+}
+
+// requireEnabledUser locks the user row FOR SHARE and fails with ErrDisabled if the account is disabled or deleted. Membership-
+// creating transactions call it FIRST (before taking chat locks): it conflicts with the NO KEY UPDATE that DeleteAccount and
+// SetDisabled hold, so a request that passed the auth guard just before a deletion cannot re-add the deleted user.
+func requireEnabledUser(ctx context.Context, t pgx.Tx, userID string) error {
+	var one int
+	err := t.QueryRow(ctx, `SELECT 1 FROM users WHERE id=$1 AND disabled_at IS NULL FOR SHARE`, userID).Scan(&one)
+	if isNoRows(err) {
+		return ErrDisabled
+	}
+	return err
 }

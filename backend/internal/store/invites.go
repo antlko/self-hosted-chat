@@ -127,6 +127,9 @@ func (s *Store) JoinInvite(ctx context.Context, id []byte, userID string, proof 
 		if err != nil {
 			return err
 		}
+		if err := requireEnabledUser(ctx, t, userID); err != nil { // before the chat lock: see requireEnabledUser
+			return err
+		}
 		// Lock the chat row: serialises joins and gives a stable last_seq (sends bump the same row).
 		var last int64
 		if err := t.QueryRow(ctx, `SELECT last_seq FROM chats WHERE id=$1 FOR UPDATE`, chatID).Scan(&last); err != nil {

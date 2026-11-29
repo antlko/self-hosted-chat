@@ -31,7 +31,7 @@ async function firstRunLanguage(page: import('@playwright/test').Page): Promise<
   await page.getByRole('button', { name: 'English' }).click({ timeout: 30_000 });
 }
 
-test('Erase this device: nothing is left in the browser, the first-run screen shows, the old session is dead', async ({ browser, stack }) => {
+test('Sign out of this device (erase): nothing is left in the browser, the first-run screen shows, the old session is dead', async ({ browser, stack }) => {
   test.setTimeout(120_000);
   const { a } = await pair(browser, stack);
   await send(a, 'secret words for the index');
@@ -64,11 +64,11 @@ test('Erase this device: nothing is left in the browser, the first-run screen sh
   );
   erasing = true;
   await a.page.goto('/settings');
-  await a.page.getByRole('button', { name: 'Erase this device' }).click();
-  const dialog = a.page.getByRole('dialog', { name: 'Erase this device' });
-  await expect(dialog.getByText('All chats on this device will be deleted.')).toBeVisible();
+  await a.page.getByRole('button', { name: 'Sign out of this device' }).click();
+  const dialog = a.page.getByRole('dialog', { name: 'Sign out of this device' });
+  await expect(dialog.getByText('Everything on this device will be removed. Your account stays on the server.')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  await dialog.getByRole('button', { name: 'Erase', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Sign out', exact: true }).click();
   await expect.poll(() => held, { timeout: 30_000 }).toBeDefined();
 
   // inspect from a second page of the same origin: the first one is busy with the held navigation

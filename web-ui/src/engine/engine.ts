@@ -35,6 +35,8 @@ export interface OnboardInput {
 /** Longest we wait for the server to revoke the session during logoutAndWipe (the local wipe happens regardless). */
 const LOGOUT_TIMEOUT_MS = 4000;
 const REQUEUE_MS = 500;
+/** Consecutive `401 invalid_credentials` logins (fresh challenge each) before the account counts as gone. */
+const ACCOUNT_GONE_AFTER = 3;
 const FEATURE_RE = /^[a-z][a-z0-9-]{1,23}$/;
 // store table names are reserved: a feature blob must never be openable as engine data
 const RESERVED = new Set(['settings', 'chats', 'members', 'contacts', 'messages', 'pending', 'outbox', 'secrets', 'drafts']);
@@ -49,6 +51,10 @@ export class Engine {
   private readonly session: Session;
   private readonly frameMu = new KeyedMutex();
   private loaded = false;
+  private gone: 'missing' | 'disabled' | null = null;
+  private authFails = 0;
+  private deleting = false;
+  private loginFlight: Promise<void> | undefined;
   private running = false;
   private spkTimer: unknown;
   private envUnsub: Unsubscribe | undefined;
@@ -78,7 +84,7 @@ export class Engine {
       fetch: fetchImpl,
       reauth: async () => {
         try {
-          await session.login(api);
+          await this.relogin();
           return true;
         } catch {
           return false;
@@ -510,9 +516,88 @@ export class Engine {
     try {
       await this.ctx.api.me();
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) await this.session.login(this.ctx.api);
+      if (e instanceof ApiError && e.status === 401) await this.relogin();
       else throw e;
     }
+  }
+
+  /**
+   * Every silent login goes through here (single flight). It also decides "this server no longer knows this account":
+   * - `403 disabled` (only answered after a valid signature) -> 'disabled' at once;
+   * - `401 invalid_credentials` on ACCOUNT_GONE_AFTER consecutive attempts, each with its own fresh challenge -> 'missing'.
+   * A 401 alone can be benign (nonce lost in a server restart, replayed/expired nonce), so one or two never count. Network errors, 5xx, 429,
+   * origin_denied, a proxy's own 401 (no `invalid_credentials` body) and any success reset the streak: only an uninterrupted run counts.
+   */
+  private relogin(): Promise<void> {
+    this.loginFlight ??= (async () => {
+      try {
+        await this.session.login(this.ctx.api);
+        this.authFails = 0;
+        this.setAccountGone(null);
+      } catch (e) {
+        const code = e instanceof EngineError && e.code === 'AUTH' ? e.data?.code : undefined;
+        if (code === 'disabled') {
+          this.authFails = 0;
+          this.setAccountGone('disabled');
+        } else if (code === 'invalid_credentials') {
+          if (++this.authFails >= ACCOUNT_GONE_AFTER) this.setAccountGone('missing');
+        } else this.authFails = 0;
+        throw e;
+      } finally {
+        this.loginFlight = undefined;
+      }
+    })();
+    return this.loginFlight;
+  }
+
+  private setAccountGone(reason: 'missing' | 'disabled' | null): void {
+    if (this.deleting && reason) return; // the user asked for the deletion: not news
+    if (this.gone === reason) return;
+    this.gone = reason;
+    this.events.emit('accountGone', { reason });
+  }
+
+  /** Why the server refuses this device for good ('missing' = it does not know the account, 'disabled' = turned off / deleted), or null. Clears itself if a login succeeds again. */
+  get accountGone(): 'missing' | 'disabled' | null {
+    return this.gone;
+  }
+
+  /**
+   * Deletes the account on the server (`DELETE /api/me`, session cookie only). Works while LOCKED: no keys are needed. Never throws.
+   * 'no-session' = the server no longer accepts this device (nothing to delete or no way to prove it), 'last-admin' = refused because
+   * this is the last enabled admin, 'offline' = unreachable or an unexpected server answer. When unlocked and the cookie is gone one
+   * silent login is tried first; when locked none is (no keys). It does not erase the device: the caller does that afterwards.
+   */
+  async deleteAccount(): Promise<'deleted' | 'no-session' | 'last-admin' | 'offline'> {
+    const attempt = async (): Promise<'deleted' | 'no-session' | 'last-admin' | 'offline' | 'retry'> => {
+      try {
+        await this.ctx.api.deleteMe();
+        return 'deleted';
+      } catch (e) {
+        if (!(e instanceof ApiError)) return 'offline';
+        if (e.isNetwork) return 'offline';
+        if (e.status === 400 && e.code === 'last_admin') return 'last-admin';
+        if (e.status === 401) return 'retry';
+        return 'offline';
+      }
+    };
+    this.deleting = true;
+    let r = await attempt();
+    if (r === 'retry') {
+      if (this.session.state !== 'ready') r = 'no-session';
+      else {
+        try {
+          await this.relogin();
+          r = await attempt();
+          if (r === 'retry') r = 'no-session';
+        } catch (e) {
+          r = e instanceof EngineError && e.code === 'AUTH' ? 'no-session' : 'offline';
+        }
+      }
+    }
+    if (r === 'deleted') await this.stop(); // the server closes the socket: do not let the reconnect loop report a "disabled" account
+    else this.deleting = false;
+    return r;
   }
 
   // ---- frames ------------------------------------------------------------------------------------------

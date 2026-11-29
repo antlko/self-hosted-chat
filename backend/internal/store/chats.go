@@ -35,6 +35,9 @@ type ChatState struct {
 func (s *Store) CreateChat(ctx context.Context, kind, creator string) (string, error) {
 	id := NewUUID()
 	err := s.tx(ctx, func(t pgx.Tx) error {
+		if err := requireEnabledUser(ctx, t, creator); err != nil {
+			return err
+		}
 		if _, err := t.Exec(ctx, `INSERT INTO chats(id,kind) VALUES($1,$2)`, id, kind); err != nil {
 			return err
 		}

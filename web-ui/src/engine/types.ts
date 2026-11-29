@@ -83,6 +83,8 @@ export interface EngineEvents {
   connection: { state: ConnectionState; attempt: number; retryInMs?: number };
   /** Session state changed (unregistered/locked/ready). */
   session: { state: 'unregistered' | 'locked' | 'ready' };
+  /** The server refuses this device for good: 'missing' (account unknown after 3 clean 401 logins) or 'disabled' (turned off / deleted). `null` = fine again. See Engine.accountGone. */
+  accountGone: { reason: 'missing' | 'disabled' | null };
   /** Chat list data changed (order, previews, unread, members, trust, titles). Re-read with listChats()/getChat(). */
   chats: { chatIds: string[] };
   /** Message data changed for a chat. `added`: new rows; `updated`: existing rows changed (decrypted, failed, outbox state);

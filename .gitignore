@@ -15,3 +15,6 @@ backend/internal/webui/dist/*
 
 # orchestrator working notes (local only)
 .agent-context/
+
+# standalone coturn certs (docker-compose.turn.yml)
+turn-certs/

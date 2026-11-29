@@ -216,17 +216,49 @@ Cloudflare's own entry. Tested with a stand-in proxy (`scripts/verify-compose.sh
 (or skip those paths). Do not enable *Rocket Loader*, *Auto Minify* or other content rewriting: the app's CSP and the integrity of its
 JavaScript depend on it being served unchanged. Web Application Firewall rules that only block known-bad traffic are fine.
 
-**Calls need a direct path to coturn.** A tunnel carries HTTP(S) and WebSocket only, never TURN's UDP/TCP. For calls: `COMPOSE_PROFILES=cloudflare,calls`,
-`TURN_SECRET` (`openssl rand -hex 32`), a DNS record for the TURN host that is **DNS only (grey cloud, not proxied)** pointing at the
-server's public IP, e.g. `turn.example.com`, and these ports forwarded to the server: `3478` tcp+udp, `5349` tcp, relay range udp (default
-`49152-49551`; sizing in [docs/CALLS.md](docs/CALLS.md)). Set `DOMAIN=turn.example.com` (in tunnel mode it names only the TURN host), a certificate for that name in
-`deploy/certs/` (`fullchain.pem`, `privkey.pem`; without one set `TURN_TLS=off` and drop `turns:` from `TURN_URLS`), `TURN_URLS`
-(e.g. `turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp`) and `TURN_EXTERNAL_IP=<public>[/<private>]`
-behind NAT. Without a reachable coturn **calls fail while chat keeps working** (the call buttons disappear if TURN is not configured at all;
+**Calls need a direct path to coturn.** A tunnel carries HTTP(S) and WebSocket only, never TURN's UDP/TCP, so coturn must be reachable
+directly (DNS only, no Cloudflare proxy). With this repo's compose file use `COMPOSE_PROFILES=cloudflare,calls` (`DOMAIN=turn.example.com` then names only the TURN host; certificate in `deploy/certs/`, or `TURN_TLS=off` and no `turns:` in `TURN_URLS`; `TURN_EXTERNAL_IP` behind NAT); with your own compose file
+(like the one above) follow [Calls with your own compose](#calls-with-your-own-compose--behind-a-cloudflare-tunnel) right below.
+Without a reachable coturn **calls fail while chat keeps working** (the call buttons disappear if TURN is not configured at all;
 if it is configured but unreachable the call ends with "Connection lost" after about 30 s; tested).
 
 Honest limits: Cloudflare sees every request (who connects when, how much) and terminates TLS, but only ever holds ciphertext; Cloudflare's
 addresses are blocked in some countries; the tunnel is a single point you do not control. See [docs/SECURITY.md](docs/SECURITY.md).
+
+### Calls with your own compose / behind a Cloudflare Tunnel
+
+Your compose file has no coturn: run it as a second, standalone project. Three files, no clone needed (the compose file and the two files it mounts):
+
+```bash
+mkdir -p turn/deploy && cd turn
+RAW=https://raw.githubusercontent.com/antlko/self-hosted-chat/main
+curl -fsSL -o docker-compose.turn.yml     $RAW/docker-compose.turn.yml
+curl -fsSL -o deploy/turnserver.conf.tmpl $RAW/deploy/turnserver.conf.tmpl
+curl -fsSL -o deploy/coturn-entrypoint.sh $RAW/deploy/coturn-entrypoint.sh
+cat > .env <<ENV
+TURN_SECRET=$(openssl rand -hex 32)
+DOMAIN=turn.example.com
+TURN_TLS=off
+# TURN_EXTERNAL_IP=203.0.113.7    # behind NAT or a cloud 1:1 NAT: <public> or <public>/<private>
+ENV
+docker compose -f docker-compose.turn.yml up -d
+```
+
+1. **Same secret in the app.** In your `chat` service add the `TURN_SECRET` from `turn/.env` and the URLs:
+   ```yaml
+       TURN_SECRET: <the same value>
+       TURN_URLS: turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp
+   ```
+   then `docker compose up -d` there. `TURN_TLS=off` means no `turns:` URL and no certificate to manage. For TURN over TLS set `TURN_TLS=on`, put
+   `fullchain.pem` and `privkey.pem` for the TURN host in `turn/turn-certs/` (or set `TURN_CERT_DIR`) and add `turns:turn.example.com:5349?transport=tcp` to `TURN_URLS`.
+2. **DNS.** An `A` record `turn.example.com` -> the server's public IP, **DNS only (grey cloud, not proxied)**. Cloudflare cannot carry TURN.
+3. **Firewall / port forward** to the server: `3478` tcp+udp and `49152-49551` udp (plus `5349` tcp with `TURN_TLS=on`). coturn runs in host network mode, so Docker publishes nothing.
+4. **Check it.** `docker logs chat-coturn` shows no errors (it refuses to start without `TURN_SECRET`; client IPs are not logged). From another network:
+   `nc -vz turn.example.com 3478` (tcp), then a real call between two phones on different networks. The scripted relay checks are `sh deploy/test-coturn.sh`
+   (needs a checkout) and are described in [docs/CALLS.md](docs/CALLS.md).
+
+If coturn is unreachable, calls end with "Connection lost" after about 30 s and chat keeps working. Sizing, NAT notes, TURN on 443 and troubleshooting: [docs/CALLS.md](docs/CALLS.md).
+Stop it with `docker compose -f docker-compose.turn.yml down` (no volumes). The files come from `main`; replace `main` in `RAW` by a tag to pin them.
 
 ## Install it as an app
 
@@ -310,6 +342,9 @@ with the identity keys, so the server cannot swap them. Calls go through your ow
 # .env: TURN_SECRET=<openssl rand -hex 32>   COMPOSE_PROFILES=caddy,calls
 docker compose up -d      # (or: docker compose --profile calls up -d)
 ```
+
+Running the published image with your own compose file (for example behind a Cloudflare Tunnel)? Use the standalone `docker-compose.turn.yml`:
+[Calls with your own compose](#calls-with-your-own-compose--behind-a-cloudflare-tunnel).
 
 Open on the firewall: `3478` tcp+udp, `5349` tcp (TLS), `49152-49551` udp (measured: 12 relay ports per call on a 3-network laptop with the default URLs, about 6 extrapolated for a one-network phone; the default 400 ports serve 33 or more simultaneous calls, see [docs/CALLS.md](docs/CALLS.md)). The container refuses to start without `TURN_SECRET`.
 Behind NAT or in the cloud, `TURN_EXTERNAL_IP` is usually needed. For networks that allow nothing but HTTPS, TURN over TLS can be served

@@ -30,6 +30,13 @@ need(media && media.type === 'volume' && media.source === 'chat_media', 'app /da
 for (const [key, v] of Object.entries(c.volumes ?? {})) need(typeof v?.name === 'string' && v.name.length > 0, `volume ${key} needs an explicit name`);
 for (const [name, s] of Object.entries(c.services)) need(!JSON.stringify(s).includes('/var/run/docker.sock'), `${name} must not mount the docker socket`);
 
+// docker-compose.turn.yml (coturn only, for people with their own compose file) must stay in step with the `calls` service above
+const turnFile = readFileSync(new URL('../docker-compose.turn.yml', import.meta.url), 'utf8');
+need(/^services:\n  coturn:\n/m.test(turnFile) && (turnFile.match(/^  [a-z][a-z0-9_-]*:\s*$/gm) ?? []).length === 1, 'docker-compose.turn.yml must define exactly one service: coturn');
+need(coturn && turnFile.includes(`image: ${coturn.image}`), 'docker-compose.turn.yml must use the same pinned coturn image as docker-compose.yml');
+need(/network_mode: host/.test(turnFile) && !/caddy_data|^volumes:|profiles:/m.test(turnFile), 'docker-compose.turn.yml: host network, no caddy_data, no named volumes, no profiles');
+for (const k of Object.keys(coturn?.environment ?? {})) need(new RegExp(`^      ${k}:`, 'm').test(turnFile), `docker-compose.turn.yml is missing the coturn variable ${k}`);
+
 if (errors.length) {
   for (const e of errors) console.error('FAIL: ' + e);
   process.exit(1);
