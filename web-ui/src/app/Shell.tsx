@@ -5,11 +5,13 @@ import { Resizer, applyWidth } from '../features/chats/Resizer';
 import { loadWidth } from '../features/chats/sidebarWidth';
 import { ChatView } from '../features/messages/ChatView';
 import { t } from '../i18n';
+import { RowMenuHost } from '../features/chats/rowMenu';
 import { Lazy } from '../ui/Lazy';
 import { OverlayHost } from '../ui/overlays';
 import { Toasts } from '../ui/Toasts';
 import { chatPath, navigate, parse, path, type Route } from './router';
 import { chats, engine, entry, clearEntry } from './state';
+import { useLeaveDeletedChat } from './goneChat';
 import { toast } from './toast';
 
 type ScreenRoute = Exclude<Route, { name: 'home' } | { name: 'chat' }>;
@@ -21,6 +23,8 @@ function renderScreen(r: ScreenRoute) {
       return <NewChat />;
     case 'settings':
       return <Lazy load={() => import('../features/settings/Settings')} pick={(m) => m.Settings} />;
+    case 'archive':
+      return <Lazy load={() => import('../features/chats/ArchiveScreen')} pick={(m) => m.ArchiveScreen} />;
     case 'info':
       return <Lazy load={() => import('../features/chats/GroupInfo')} pick={(m) => m.GroupInfo} chatId={r.chatId} />;
     case 'invite':
@@ -93,6 +97,8 @@ export function Shell() {
     if (e.kind === 'setup' || e.kind === 'invalid') clearEntry();
   }, [e.kind]);
 
+  useLeaveDeletedChat(chatId);
+
   // unknown chat in the URL (e.g. stale link): go home
   useEffect(() => {
     if (chatId && chats.value.length && !chats.value.some((c) => c.chatId === chatId)) {
@@ -114,6 +120,7 @@ export function Shell() {
       </main>
       <ScreenHost route={route} />
       <OverlayHost />
+      <RowMenuHost />
       <Toasts />
     </div>
   );

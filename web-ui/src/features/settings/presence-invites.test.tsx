@@ -10,7 +10,7 @@ import { PresenceToggle } from './PresenceToggle';
 
 const inv = (id: string, o: Partial<InviteLinkView> = {}): InviteLinkView => ({ id, kind: 'chat', chatId: 'c1', createdAt: Date.UTC(2026, 0, 1), expiresAt: Date.UTC(2026, 1, 3, 12), maxUses: 1, uses: 0, code: null, ...o });
 
-const group = (chatId: string, title: string): ChatSummary => ({ chatId, kind: 'group', state: 'active', name: title, title, role: 'admin', unread: 0, lastActivityTs: 1, lastMessage: null, members: [], waitingForJoin: false, blockedBy: [], syncStalled: false, draft: '' });
+const group = (chatId: string, title: string): ChatSummary => ({ chatId, kind: 'group', state: 'active', name: title, title, role: 'admin', unread: 0, lastActivityTs: 1, lastMessage: null, members: [], waitingForJoin: false, blockedBy: [], syncStalled: false, draft: '', archived: false });
 
 function engineWith(over: Record<string, unknown>) {
   setEngineForTests({ me: { userId: 'u', deviceId: 'd', role: 'admin', fingerprint: 'ab'.repeat(16) }, ...over } as unknown as Engine);

@@ -13,6 +13,8 @@ export const chats = signal<ChatSummary[]>([]);
 /** 'passive': another tab owns this account; this one is read-only (engine-level lock). */
 export const tabState = signal<'active' | 'passive' | 'unsupported'>('active');
 export const connection = signal<ConnectionState>('stopped');
+/** Chats erased on this device during this session: the shell leaves their screens at once (see Shell). */
+export const goneChats = new Set<string>();
 /** The server refuses this device for good (see Engine.accountGone): the app shows the recovery screen. */
 export const accountGone = signal<'missing' | 'disabled' | null>(null);
 export const appLock = signal<{ enabled: boolean }>({ enabled: false });
@@ -76,7 +78,7 @@ function schedule(): void {
 function chatSig(c: ChatSummary): string {
   const lm = c.lastMessage;
   return [
-    c.state, c.title, c.name, c.unread, c.lastActivityTs, c.waitingForJoin, c.blockedBy.join(','), c.draft, c.syncStalled, c.role,
+    c.state, c.archived, c.title, c.name, c.unread, c.lastActivityTs, c.waitingForJoin, c.blockedBy.join(','), c.draft, c.syncStalled, c.role,
     lm ? `${lm.kind}|${lm.preview}|${lm.ts}|${lm.outgoing}|${lm.status ?? ''}` : '',
     c.members.map((m) => `${m.userId}:${m.name ?? ''}:${m.trust}:${m.left}:${m.keyChanged}:${m.newMemberPending}:${m.role}`).join(';'),
   ].join('~');
@@ -170,6 +172,11 @@ function wire(e: Engine): void {
         break;
       case 'session':
         if ((p as { state: string }).state === 'locked') boot.value = 'locked';
+        break;
+      case 'chatDeleted':
+        goneChats.add((p as { chatId: string }).chatId);
+        chatsDirty = true;
+        schedule();
         break;
       case 'removed': {
         chatsDirty = true;

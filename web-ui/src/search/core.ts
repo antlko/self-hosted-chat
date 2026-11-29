@@ -540,6 +540,39 @@ export class IndexCore {
     });
   }
 
+  /** Removes every indexed message of a chat with seq <= upTo (a deleted chat); one state write for the whole chat. Returns how many seqs were dropped. */
+  removeChat(chatId: string, upTo: number = Number.MAX_SAFE_INTEGER): Promise<number> {
+    return this.serial(async () => {
+      this.need();
+      const no = this.chatNo(chatId, false);
+      if (no === undefined) return 0;
+      const flat = this.st.ranges[String(no)] ?? [];
+      if (!flat.length) return 0;
+      await this.flushLocked();
+      const keep: number[] = [];
+      let n = 0;
+      for (let i = 0; i < flat.length; i += 2) {
+        const a = flat[i]!;
+        const b = flat[i + 1]!;
+        const hi = Math.min(b, upTo);
+        for (let q = a; q <= hi; q++) {
+          this.tomb.set(no * CHAT_MUL + q, this.st.nextSeg);
+          n++;
+        }
+        if (b > upTo) keep.push(Math.max(a, upTo + 1), b);
+      }
+      if (keep.length) this.st.ranges[String(no)] = keep;
+      else {
+        delete this.st.ranges[String(no)];
+        delete this.st.ts[String(no)];
+      }
+      this.st.docs = Math.max(0, this.st.docs - n);
+      this.dirty = true;
+      await this.writeState();
+      return n;
+    });
+  }
+
   /** Replaces a message's text (remove + add). */
   update(doc: IndexDoc): Promise<void> {
     return this.remove(doc.chatId, doc.seq).then(() => this.addDocs([doc]).then(() => undefined));

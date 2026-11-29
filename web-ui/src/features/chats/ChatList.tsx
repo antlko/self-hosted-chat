@@ -1,19 +1,20 @@
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { drawerOpen, initDrawer, openDrawer } from '../../app/drawer';
-import { chats, connection } from '../../app/state';
+import { connection } from '../../app/state';
 import { navigate, parse, path } from '../../app/router';
 import { lang, t } from '../../i18n';
 import { createFlip } from '../../ui/flip';
 import { listHeaderExtras, listOverride } from '../../ui/extensions';
 import { IconMenu, IconPlus } from '../../ui/Icons';
 import { Drawer } from './Drawer';
+import { mainChats } from './archive';
 import { ChatRow, onRowClick } from './ChatRow';
 
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Chat list, newest activity first. Reordering is animated with FLIP (transform only). */
 export function ChatList() {
-  const list = chats.value;
+  const list = mainChats.value;
   const route = parse(path.value);
   const selectedId = 'chatId' in route ? route.chatId : null;
   const ul = useRef<HTMLUListElement>(null);

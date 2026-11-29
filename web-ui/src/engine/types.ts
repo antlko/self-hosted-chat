@@ -93,6 +93,8 @@ export interface EngineEvents {
   /** Messages were turned into tombstones (delete for me / for everyone, local or received). Content, search entries and cached media of these rows must go.
    *  `mediaIds` lists the attachments the erased bodies referenced. Only emitted for rows that were actually changed. */
   deleted: { chatId: string; mode: 'me' | 'all'; seqs: number[]; clientMsgIds: string[]; mediaIds: string[] };
+  /** A chat was erased from this device (Engine.deleteChat). `mediaIds`: attachments of its messages (cached decrypted media must go). */
+  chatDeleted: { chatId: string; mediaIds: string[] };
   /** Same batches as onMessagesStored. */
   stored: StoredBatch;
   /** A member's identity key changed. Sending to the listed chats is blocked until acceptKeyChange(userId). */
@@ -149,6 +151,8 @@ export interface ChatSummary {
   /** Catch-up of this chat stalled (server kept answering hasMore without progress). */
   syncStalled: boolean;
   draft: string;
+  /** Hidden from the main list by the user (this device only). Closed chats are never flagged: they are listed under Archive by their state. */
+  archived: boolean;
 }
 
 export interface MessageView {
@@ -173,6 +177,9 @@ export interface MessageView {
   /** Outbox failure code for status 'failed'. */
   failure?: string;
 }
+
+/** Result of Engine.deleteChat: nothing is erased unless 'deleted'. 'offline'/'failed': the chat was still active and leaving it on the server did not work. */
+export type DeleteChatResult = 'deleted' | 'not-found' | 'offline' | 'failed';
 
 /** Per-id result of deleteMessagesForMe / deleteMessagesForEveryone. */
 export type DeleteOutcome =

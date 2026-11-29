@@ -5,6 +5,7 @@ import { t } from '../../i18n';
 import { Avatar } from '../../ui/Avatar';
 import { memo } from '../../ui/memo';
 import { Ticks } from '../messages/Ticks';
+import { useRowGestures } from './rowMenu';
 
 export interface RowProps {
   chat: ChatSummary;
@@ -27,8 +28,9 @@ function RowView({ chat, selected }: RowProps) {
   const lm = chat.lastMessage;
   const preview = previewOf(chat);
   const showDraft = !!chat.draft && !selected && !chat.waitingForJoin;
+  const gestures = useRowGestures(chat);
   return (
-    <a class={`row${selected ? ' selected' : ''}`} href={chatPath(chat.chatId)} aria-current={selected ? 'page' : undefined} data-chat={chat.chatId}>
+    <a class={`row${selected ? ' selected' : ''}`} href={chatPath(chat.chatId)} aria-current={selected ? 'page' : undefined} data-chat={chat.chatId} {...gestures}>
       <Avatar id={chat.chatId} name={title} />
       <span class="row-main">
         <span class="row-top">

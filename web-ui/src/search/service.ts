@@ -34,6 +34,10 @@ export interface TextSource {
   pendingRemovals?(): Promise<{ chatId: string; seqs: number[] }[]>;
   ackRemovals?(chatId: string, seqs: number[]): Promise<void>;
   onDeleted?(cb: (chatId: string, seqs: number[]) => void): () => void;
+  /** Whole chats erased from this device: every indexed entry of the chat (up to `upTo`) must go. Durable like `pendingRemovals`. */
+  pendingChatPurges?(): { chatId: string; upTo: number }[] | Promise<{ chatId: string; upTo: number }[]>;
+  ackChatPurge?(chatId: string): Promise<void>;
+  onChatDeleted?(cb: (chatId: string) => void): () => void;
 }
 
 export type ServiceState = 'off' | 'starting' | 'ready' | 'locked' | 'failed';
@@ -155,20 +159,39 @@ export class SearchService {
       // erase what was deleted while the index was closed BEFORE anything can be searched
       for (const { chatId, seqs } of (await this.d.source.pendingRemovals?.()) ?? []) await this.removeDocs(client, chatId, seqs);
       if (gen !== this.gen) return; // teardown/wipe ran meanwhile and already closed this client
+      await this.purgeChats(client);
+      if (gen !== this.gen) return;
       const offStored = this.d.source.onStored((chatId, msgs) => this.onStored(chatId, msgs));
       const offDeleted = this.d.source.onDeleted?.((chatId, seqs) => {
         for (const q of seqs) this.pending.get(chatId)?.delete(q);
         this.live = this.live.then(() => this.removeDocs(client, chatId, seqs)).catch((e) => this.failed(e));
       });
+      const offChat = this.d.source.onChatDeleted?.(() => {
+        this.live = this.live.then(() => this.purgeChats(client)).catch((e) => this.failed(e));
+      });
       this.unsub = () => {
         offStored();
         offDeleted?.();
+        offChat?.();
       };
       this.state.value = 'ready';
       void this.backfill(gen);
     } catch (e) {
       this.state.value = 'failed';
       throw e;
+    }
+  }
+
+  /** Removes the entries of chats that were deleted from this device (also what was recorded while the index was closed). */
+  private async purgeChats(c: IndexClient): Promise<void> {
+    for (const { chatId, upTo } of (await this.d.source.pendingChatPurges?.()) ?? []) {
+      await c.removeChat(chatId, upTo);
+      this.pending.delete(chatId);
+      for (const k of [...this.cache.keys()]) if (k.startsWith(`${chatId}:`)) this.cache.delete(k);
+      const g = await c.flush(); // durable before the purge is acknowledged
+      this.d.gens?.set(g);
+      await this.d.source.ackChatPurge?.(chatId);
+      this.indexed.value++;
     }
   }
 

@@ -44,6 +44,7 @@ export function createHandler(openStorage: () => Promise<IndexStorage> = () => o
     },
     addDocs: (docs: IndexDoc[]) => c().addDocs(docs),
     remove: (chatId, seq) => c().remove(chatId, seq),
+    removeChat: (chatId, upTo) => c().removeChat(chatId, upTo),
     update: (doc) => c().update(doc),
     async flush() {
       await c().flush();

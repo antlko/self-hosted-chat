@@ -10,6 +10,6 @@ effect(() => {
   bound = engine;
   off?.();
   off = engine.subscribe((type, p) => {
-    if (type === 'deleted') for (const id of (p as { mediaIds: string[] }).mediaIds) purgeMedia(id);
+    if (type === 'deleted' || type === 'chatDeleted') for (const id of (p as { mediaIds: string[] }).mediaIds) purgeMedia(id);
   });
 });

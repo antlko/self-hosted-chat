@@ -7,6 +7,8 @@ export interface IndexClient {
   init(key: CryptoKey, o?: { maxHeapBytes?: number; lockName?: string; seenGen?: number }): Promise<{ reset: boolean; docs: number; gen: number }>;
   addDocs(docs: IndexDoc[]): Promise<{ added: number; skipped: number }>;
   remove(chatId: string, seq: number): Promise<void>;
+  /** Removes every indexed message of a deleted chat (seq <= upTo). */
+  removeChat(chatId: string, upTo?: number): Promise<number>;
   update(doc: IndexDoc): Promise<void>;
   /** Resolves with the manifest generation after the flush (the caller remembers it to detect rollbacks). */
   flush(): Promise<number>;

@@ -32,6 +32,13 @@ export function engineSource(engine: Engine): TextSource {
         if (type === 'deleted') cb((payload as { chatId: string }).chatId, (payload as { seqs: number[] }).seqs);
       });
     },
+    pendingChatPurges: () => engine.pendingChatPurges(),
+    ackChatPurge: (chatId) => engine.ackChatPurge(chatId),
+    onChatDeleted(cb) {
+      return engine.subscribe((type, payload) => {
+        if (type === 'chatDeleted') cb((payload as { chatId: string }).chatId);
+      });
+    },
     onStored(cb) {
       return engine.subscribe((type, payload) => {
         if (type !== 'stored') return;

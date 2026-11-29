@@ -6,8 +6,10 @@ import { path } from '../../app/router';
 import { engine } from '../../app/state';
 import { t } from '../../i18n';
 import { Avatar } from '../../ui/Avatar';
-import { IconMoon, IconPlus, IconSettings } from '../../ui/Icons';
+import { IconArchive, IconMoon, IconPlus, IconSettings } from '../../ui/Icons';
 import { trapFocus } from '../../ui/overlays';
+import { archivedChats, archivedUnread } from './archive';
+import { ar } from './archiveStrings';
 
 const prefersDark = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
 /** The theme actually on screen: an explicit choice, else the system's. */
@@ -22,6 +24,8 @@ export function Drawer({ trigger }: { trigger: RefObject<HTMLElement | null> }) 
   const [name, setName] = useState<string | null>(null);
   const me = engine.me;
   const dark = isDark();
+  const archiveCount = archivedChats.value.length;
+  const archiveUnread = archivedUnread.value;
 
   useEffect(() => {
     let live = true;
@@ -88,6 +92,20 @@ export function Drawer({ trigger }: { trigger: RefObject<HTMLElement | null> }) 
               <span>{t('chats.new')}</span>
             </button>
           </li>
+          {archiveCount > 0 && (
+            <li>
+              <button type="button" class="drawer-item" onClick={() => closeDrawerTo('/archive')}>
+                <IconArchive />
+                <span>{ar('menu')}</span>
+                {archiveUnread > 0 && (
+                  <span class="badge" aria-label={`${archiveUnread} ${ar('unreadIn')}`}>
+                    {archiveUnread > 99 ? '99+' : archiveUnread}
+                  </span>
+                )}
+                <span class="drawer-count">{archiveCount}</span>
+              </button>
+            </li>
+          )}
           <li>
             <button type="button" class="drawer-item" onClick={() => closeDrawerTo('/settings')}>
               <IconSettings />

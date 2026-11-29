@@ -57,6 +57,24 @@ class FakeSource implements TextSource {
     this.deletedListeners.add(cb);
     return () => this.deletedListeners.delete(cb);
   }
+  /** Durable purge log of whole deleted chats (what the engine keeps in `purgeIndex`). */
+  purges = new Map<string, number>();
+  chatListeners = new Set<(chatId: string) => void>();
+  async pendingChatPurges() {
+    return [...this.purges].map(([chatId, upTo]) => ({ chatId, upTo }));
+  }
+  async ackChatPurge(chatId: string) {
+    this.purges.delete(chatId);
+  }
+  onChatDeleted(cb: (chatId: string) => void) {
+    this.chatListeners.add(cb);
+    return () => this.chatListeners.delete(cb);
+  }
+  dropChat(chatId: string, upTo: number): void {
+    this.msgs.delete(chatId);
+    this.purges.set(chatId, upTo);
+    for (const l of this.chatListeners) l(chatId);
+  }
   erase(chatId: string, seq: number, log = true): void {
     const m = this.msgs.get(chatId)!.find((x) => x.seq === seq)!;
     m.text = null;
@@ -299,6 +317,41 @@ describe('deleted messages leave the index', () => {
     await idleDone(second.svc);
     expect((await second.svc.search('quokka')).rows).toHaveLength(0);
     expect(source.removals.size).toBe(0);
+  });
+});
+
+describe('deleted chats leave the index', () => {
+  it('a live chat deletion removes every entry of the chat (and only that chat) in one go and acknowledges the durable log', async () => {
+    const { svc, source } = setup();
+    source.add('a', 40, (s) => `alpha quokka ${s}`);
+    source.add('b', 10, (s) => `bravo quokka ${s}`);
+    await svc.start();
+    await idleDone(svc);
+    expect((await svc.search('quokka')).rows).toHaveLength(50);
+    source.dropChat('a', 40);
+    await until(() => source.purges.size === 0);
+    const rows = (await svc.search('quokka')).rows;
+    expect(rows).toHaveLength(10);
+    expect(rows.every((r) => r.chatId === 'b')).toBe(true);
+    expect((await svc.search('alpha')).rows).toHaveLength(0);
+  });
+
+  it('a deletion that happened while the index was closed is applied before the first query; entries after `upTo` (a re-joined chat) stay', async () => {
+    const source = new FakeSource();
+    const storage = new MemoryIndexStorage();
+    const first = setup({ source, storage });
+    source.add('a', 6, (s) => `old quokka ${s}`);
+    await first.svc.start();
+    await idleDone(first.svc);
+    await first.svc.lock();
+    source.dropChat('a', 4); // seqs 1..4 were the deleted chat; 5 and 6 belong to the same chat id after a re-join
+    expect(source.purges.get('a')).toBe(4);
+    const second = setup({ source, storage });
+    await second.svc.start();
+    await idleDone(second.svc);
+    expect(source.purges.size).toBe(0);
+    const left = await second.svc.search('quokka');
+    expect(left.rows.map((r) => r.seq).sort()).toEqual([5, 6]);
   });
 });
 

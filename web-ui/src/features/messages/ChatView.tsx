@@ -9,6 +9,8 @@ import { IconBack, IconShare, IconShield } from '../../ui/Icons';
 import type { VListApi } from '../../ui/VirtualList';
 import { headerActions } from '../../ui/extensions';
 import { Composer } from '../composer/Composer';
+import { openDeleteChatDialog } from '../chats/rowMenu';
+import { ar } from '../chats/archiveStrings';
 import { usePresenceText } from './usePresenceText';
 import { MessageList } from './MessageList';
 
@@ -106,7 +108,12 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
           </button>
         </div>
       ) : closed ? (
-        <div class="banner plain">{chat.state === 'left' ? t('chat.closedLeft') : t('chat.closedRemoved')}</div>
+        <div class="banner plain closed">
+          <span class="banner-text">{chat.state === 'left' ? t('chat.closedLeft') : t('chat.closedRemoved')}</span>
+          <button type="button" class="btn danger" onClick={(e) => openDeleteChatDialog(chat, e.currentTarget as HTMLElement)}>
+            {ar('del')}
+          </button>
+        </div>
       ) : (
         <Composer key={chatId} chatId={chatId} initialDraft={chat.draft} onSent={() => api.current?.scrollToBottom(true)} />
       )}

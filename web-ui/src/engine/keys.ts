@@ -317,6 +317,7 @@ export class KeyService {
    * 'drop': definitively unusable, ack so the server frees it. 'done': installed or harmlessly ignored.
    */
   async handleDm(f: Extract<ServerFrame, { t: 'dm' }>): Promise<DmResult> {
+    if (this.c.archive.isDeleted(f.chatId)) return 'drop'; // chat deleted on this device: free the server's copy, keep nothing
     const chat = this.c.chats.get(f.chatId);
     if (!chat) return 'hold';
     if (chat.state !== 'active') return 'drop';
@@ -405,6 +406,17 @@ export class KeyService {
       return out;
     });
     for (const chatId of chats) await this.c.msgs.retryPending(chatId);
+  }
+
+  /** The chat was erased locally: forget its in-memory sender chain and any held dms for it. */
+  forgetChat(chatId: string): void {
+    const st = this.senders.get(chatId);
+    if (st) {
+      st.chain.destroy();
+      if (st.start) wipe(st.start.ck);
+      this.senders.delete(chatId);
+    }
+    for (const [id, f] of this.held) if (f.chatId === chatId) this.held.delete(id);
   }
 
   clearHeld(): void {

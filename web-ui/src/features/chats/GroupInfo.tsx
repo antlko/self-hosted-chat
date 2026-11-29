@@ -7,6 +7,9 @@ import { plural, t } from '../../i18n';
 import { Avatar } from '../../ui/Avatar';
 import { IconChevron, IconShield, IconUsers } from '../../ui/Icons';
 import { Screen } from '../../ui/Screen';
+import { archiveChat, unarchiveChat } from './archive';
+import { ar } from './archiveStrings';
+import { openDeleteChatDialog } from './rowMenu';
 
 function memberName(m: MemberView): string {
   return m.self ? t('common.you') : (m.name ?? t('common.unknown'));
@@ -100,6 +103,16 @@ export function GroupInfo({ chatId }: { chatId: string }) {
           </li>
         ))}
       </ul>
+      <div class="leave stack-col">
+        {chat.state === 'active' && (
+          <button type="button" class="btn secondary wide" onClick={() => void (chat.archived ? unarchiveChat(chatId) : archiveChat(chatId))}>
+            {chat.archived ? ar('unarchive') : ar('archive')}
+          </button>
+        )}
+        <button type="button" class="btn danger wide" onClick={(e) => openDeleteChatDialog(chat, e.currentTarget as HTMLElement)}>
+          {ar('del')}
+        </button>
+      </div>
       {chat.state === 'active' && (
         <div class="leave">
           {confirm === 'leave' ? (

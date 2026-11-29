@@ -53,7 +53,7 @@ export function createWorkerClient(): IndexClient & { terminate(): void } {
         const req: Req = { id, op, args };
         w.postMessage(req); // the CryptoKey (init) is structured-cloned; it is non-extractable
       });
-  const ops = ['init', 'addDocs', 'remove', 'update', 'flush', 'search', 'matchSeqs', 'ranges', 'coverage', 'stats', 'wipe'] as const;
+  const ops = ['init', 'addDocs', 'remove', 'removeChat', 'update', 'flush', 'search', 'matchSeqs', 'ranges', 'coverage', 'stats', 'wipe'] as const;
   const client = Object.fromEntries(ops.map((o) => [o, call(o)])) as unknown as IndexClient;
   return {
     ...client,

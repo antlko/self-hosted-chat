@@ -74,6 +74,9 @@ export class FakeBackend {
   inviteRequests: { path: string; body: Record<string, unknown> }[] = [];
   /** What DELETE /api/invites/{id} answers (404 = already gone). */
   deleteInviteStatus = 204;
+  /** What DELETE /api/chats/{id}/members/me (leave) answers, and how often it was called. */
+  leaveStatus = 204;
+  leaveCalls = 0;
 
   fetch: FetchLike = async (url, init) => {
     const path = url.replace(/^https?:\/\/[^/]+/, '');
@@ -127,7 +130,10 @@ export class FakeBackend {
       if (this.deleteInviteStatus === 204) this.invites = this.invites.filter((i) => i.id !== di[1]);
       return this.deleteInviteStatus === 204 ? { ok: true, status: 204, text: async () => '' } : ok(this.deleteInviteStatus, { error: 'not_found' });
     }
-    if (/^\/api\/chats\/[^/]+\/members\/me$/.test(path) && init?.method === 'DELETE') return { ok: true, status: 204, text: async () => '' };
+    if (/^\/api\/chats\/[^/]+\/members\/me$/.test(path) && init?.method === 'DELETE') {
+      this.leaveCalls++;
+      return this.leaveStatus === 204 ? { ok: true, status: 204, text: async () => '' } : ok(this.leaveStatus, { error: 'internal' });
+    }
     if (path === '/api/chats' && init?.method === 'POST') return ok(201, { chatId: newUuid(), kind: body.kind });
     const m = /^\/api\/devices\/([^/]+)\/bundle$/.exec(path);
     if (m && this.bundles.has(m[1]!)) return ok(200, this.bundles.get(m[1]!));

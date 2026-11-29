@@ -13,6 +13,7 @@ import { inlineDecryptBackend } from '../sync/decrypt';
 import { SealedStore } from '../store/sealed';
 import { type StoreOp } from '../store/types';
 import { ApiError, EngineError } from './errors';
+import { ChatArchive } from './archive';
 import { ChatService } from './chats';
 import type { Ctx } from './ctx';
 import { InviteLinks } from './invitelinks';
@@ -20,7 +21,7 @@ import { KeyService } from './keys';
 import { PresenceService, type PresenceInfo } from './presence';
 import { MessageService } from './messages';
 import type { MessageBody } from './body';
-import type { ChatSummary, ConnectionState, DeleteResult, EngineEvents, EngineOptions, InviteLinkView, InvitePreview, MessagePage, SafetyInfo } from './types';
+import type { ChatSummary, ConnectionState, DeleteChatResult, DeleteResult, EngineEvents, EngineOptions, InviteLinkView, InvitePreview, MessagePage, SafetyInfo } from './types';
 import { type LockHandle, type LockProvider, defaultLocks, noLocks } from './locks';
 import { Emitter, KeyedMutex, Pacer, type Unsubscribe, b64, randomBytes, realTimers, unb64 } from './util';
 
@@ -147,6 +148,7 @@ export class Engine {
     } as unknown as Ctx;
     ctx.keys = new KeyService(ctx);
     ctx.chatsvc = new ChatService(ctx);
+    ctx.archive = new ChatArchive(ctx, () => this.links);
     ctx.msgs = new MessageService(ctx);
     this.ctx = ctx;
     this.links = new InviteLinks(ctx);
@@ -751,6 +753,48 @@ export class Engine {
     this.guard();
     await this.ctx.chatsvc.leaveChat(chatId);
     await this.links.forgetChat(chatId); // the server revoked our invites for this chat
+  }
+  /** Hides an ACTIVE chat from the main list on this device (not synced). A new incoming message brings it back. Closed chats are always under Archive. */
+  archiveChat(chatId: string): Promise<void> {
+    this.guard();
+    return this.ctx.archive.archive(chatId);
+  }
+  unarchiveChat(chatId: string): Promise<void> {
+    this.guard();
+    return this.ctx.archive.unarchive(chatId);
+  }
+  /**
+   * Erases a chat from THIS device (messages, outbox, drafts, keys, invite links, search entries, cached media) and remembers its id so the
+   * server cannot bring it back. A closed chat is erased directly. An ACTIVE chat is left on the server first; if that fails
+   * ('offline' | 'failed') nothing is erased. Nothing is deleted for the other members.
+   */
+  async deleteChat(chatId: string): Promise<DeleteChatResult> {
+    this.guard();
+    const c = this.ctx;
+    const chat = c.chats.get(chatId);
+    if (!chat) return 'not-found';
+    if (chat.state === 'active') {
+      try {
+        await this.leaveChat(chatId);
+      } catch (e) {
+        if (e instanceof EngineError && e.code === 'NOT_FOUND') await c.chatsvc.markClosed(chatId, 'left'); // the server does not count us as a member any more
+        else return e instanceof EngineError && e.code === 'OFFLINE' ? 'offline' : 'failed';
+      }
+    }
+    try {
+      await c.archive.erase(chatId);
+    } catch {
+      return 'failed';
+    }
+    return 'deleted';
+  }
+  /** Search-index entries of deleted chats that still have to be removed (durable). Ids up to `upTo` are stale; later ones belong to a re-joined chat. */
+  pendingChatPurges(): { chatId: string; upTo: number }[] {
+    return this.ctx.archive.pendingPurges();
+  }
+  ackChatPurge(chatId: string): Promise<void> {
+    this.guard();
+    return this.ctx.archive.ackPurge(chatId);
   }
   /** Group admin only: removes the member, rotates our sender key and redistributes it to the remaining members. */
   removeMember(chatId: string, userId: string): Promise<void> {

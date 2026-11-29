@@ -43,8 +43,8 @@ const INTENT_MAX_AGE_MS = 120 * 24 * 3600 * 1000; // well beyond the default 30-
 const INTENT_PER_DEVICE = 100; // a hostile member cannot evict other members' intents or grow the list
 const INTENT_PER_CHAT = 2000;
 const IDXRM_CAP = 2000;
-const intentKey = (chatId: string): string => `delintents:${chatId}`;
-const idxRmKey = (chatId: string): string => `idxrm:${chatId}`;
+export const intentKey = (chatId: string): string => `delintents:${chatId}`;
+export const idxRmKey = (chatId: string): string => `idxrm:${chatId}`;
 /** The delete's authenticated sender is the target's sender: same device and (when the target's user is known) same user. */
 const sameSender = (target: Pick<MessageRecord, 'senderDevice' | 'senderUserId'>, by: { device: string; userId: string }): boolean =>
   !!by.device && !!by.userId && target.senderDevice === by.device && (target.senderUserId === '' || target.senderUserId === by.userId);
@@ -118,6 +118,19 @@ export class MessageService {
     this.stateSeen.clear();
     this.openChat = null;
     this.helloDone = false;
+  }
+
+  /** The chat was erased locally: drop every in-memory trace of it (timers, cursors, read/ack state, queued sends). */
+  forgetChat(chatId: string, clientMsgIds: string[]): void {
+    this.disarmWatchdog(chatId);
+    this.c.timers.clearTimeout(this.readTimers.get(chatId));
+    for (const m of [this.syncing, this.syncAfter, this.acked, this.viewed, this.readTimers, this.readSent, this.retrying] as Map<string, unknown>[]) m.delete(chatId);
+    for (const st of [this.ackDirty, this.stateSeen, this.stalled, this.overflow]) st.delete(chatId);
+    for (const id of clientMsgIds) {
+      this.inflight.delete(id);
+      this.retryAt.delete(id);
+    }
+    if (this.openChat === chatId) this.openChat = null;
   }
 
   // ---- send -----------------------------------------------------------------------------------
@@ -217,7 +230,8 @@ export class MessageService {
     if (encodeBody(body).length > MAX_BODY_BYTES) throw new EngineError('MESSAGE_TOO_LARGE');
     let rotated: RotationReason | null = null;
     const id = await c.locks.run(chatId, async () => {
-      const chat = c.chats.get(chatId)!;
+      const chat = c.chats.get(chatId); // may have been erased (deleteChat) while we waited for the lock
+      if (!chat) throw new EngineError('NOT_FOUND', 'unknown chat');
       if (chat.state !== 'active') throw new EngineError('CHAT_CLOSED');
       const blocked = c.chatsvc.blockedBy(chatId);
       if (blocked.length) throw new EngineError('KEY_CHANGE_BLOCKED', 'a member key changed', { userIds: blocked });
@@ -699,6 +713,8 @@ export class MessageService {
     for (const id of doneOutbox) c.outbox.delete(id);
 
     const okRecs = recs.filter((r) => r.state === 'ok' && !r.deleted);
+    const incoming = recs.some((r) => !r.outgoing && !r.deleted && r.seq > chat.readSeq && weight(r) > 0); // only NEW, still-visible messages bring an archived chat back
+    if (incoming) effects.push(() => c.archive.onIncoming(chat.chatId)); // an archived chat that gets a new message comes back to the list
     effects.push(() => {
       c.events.emit('messages', { chatId: chat.chatId, change: 'added', seqs: recs.map((r) => r.seq), clientMsgIds: recs.map((r) => r.clientMsgId) });
       this.emitDeleted(chat.chatId, 'all', dx.removed);

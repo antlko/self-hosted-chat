@@ -4,6 +4,7 @@ import type { ClientFrame } from '../api/types';
 import type { Session } from '../session/session';
 import type { DecryptBackend } from '../sync/decrypt';
 import type { ChatRecord, ContactRecord, LocalStore, MemberRecord, OutboxRecord, StoreOp } from '../store/types';
+import type { ChatArchive } from './archive';
 import type { ChatService } from './chats';
 import type { KeyService } from './keys';
 import type { MessageService } from './messages';
@@ -39,6 +40,7 @@ export interface Ctx {
 
   keys: KeyService;
   chatsvc: ChatService;
+  archive: ChatArchive;
   msgs: MessageService;
 
   /** Persist and log failures as an `error` event instead of throwing out of event handlers. */

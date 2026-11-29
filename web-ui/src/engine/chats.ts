@@ -71,6 +71,7 @@ export class ChatService {
     this.earlyVouches.clear();
     const ev = await c.store.getSetting<[string, { fp: string; by: string }][]>('earlyVouches');
     for (const [k, v] of ev ?? []) { const [a, b, d, ...rest] = k.split(':'); if (rest.length === 0 && earlyKey(a!, b!, d!) === k && isUuid(v?.by) && v.by === d && typeof v.fp === 'string') this.earlyVouches.set(k, v); } // legacy keys (bare userId) are dropped: they were not bound to a chat or an inviter
+    await c.archive.load(); // last: finishing an interrupted chat deletion needs everything above (chats, outbox, early vouches)
   }
 
   // ---- queries -----------------------------------------------------------------------------------
@@ -117,6 +118,7 @@ export class ChatService {
       blockedBy: this.blockedBy(chatId),
       syncStalled: c.msgs.isStalled(chatId),
       draft: c.drafts.get(chatId) ?? '',
+      archived: chat.state === 'active' && c.archive.isArchived(chatId),
     };
   }
 
@@ -252,6 +254,7 @@ export class ChatService {
     const pinned: ContactRecord = { userId: info.inviter.userId, deviceId: info.inviter.deviceId, identityPub: ik, trust: 'verified', firstSeenAt: c.now(), spk: { keyId: info.inviter.spk.keyId, pub: unb64(info.inviter.spk.pub), sig: unb64(info.inviter.spk.sig), fetchedAt: c.now() } };
     c.contacts.set(pinned.userId, pinned);
     await c.apply([put('contacts', pinned)]);
+    await c.archive.allowRejoin(resp.chat.chatId); // an explicit join with a fresh invite beats the local deletion marker
     await this.applyChatState(resp.chat, { trusted: [info.inviter.userId] });
     await c.keys.ensureSender(chatId);
     await c.keys.distribute(chatId);
@@ -286,6 +289,7 @@ export class ChatService {
       c.events.emit('error', { code: 'BAD_CHAT_STATE', message: 'ignored a chat_state with inconsistent sequence numbers', chatId: body.chatId });
       return;
     }
+    if (c.archive.isDeleted(body.chatId)) return; // deleted on this device: the server's frames must not bring it back
     const departed: string[] = [];
     const toEvaluate: MemberRecord[] = [];
     await c.locks.run(body.chatId, async () => {
@@ -439,7 +443,7 @@ export class ChatService {
   }
 
   /** Forget the early vouches of a chat we are no longer in (a verified member must not keep slots forever). */
-  private async pruneEarly(chatId: string): Promise<void> {
+  async pruneEarly(chatId: string): Promise<void> {
     const stale = [...this.earlyVouches.keys()].filter((k) => k.startsWith(`${chatId}:`));
     if (!stale.length) return;
     for (const k of stale) this.earlyVouches.delete(k);
@@ -593,6 +597,11 @@ export class ChatService {
     const by = this.c.members.get(chatId)?.get(m.invitedBy);
     if (!early || !by || by.left || this.c.contacts.get(m.invitedBy)?.trust !== 'verified') return undefined;
     return early;
+  }
+
+  /** Ops deleting the stored join-proof secrets (`invite:<id>`) of a chat (local erase of the chat). */
+  async inviteSecretOps(chatId: string): Promise<StoreOp[]> {
+    return (await this.inviteSecrets(chatId)).map((s) => del('secrets', `invite:${hex(s.id)}`));
   }
 
   private async hasInvites(chatId: string): Promise<boolean> {

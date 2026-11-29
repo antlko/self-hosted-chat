@@ -1042,3 +1042,25 @@ html[dir='rtl'] .drawer-panel {
 .link-actions .invite-actions {
   display: contents;
 }
+
+/* ---- Archive / Delete chat ---- */
+.drawer-count {
+  flex: none !important;
+  color: var(--text-2);
+  font-size: 15px;
+}
+.msg-menu-item.plain {
+  color: var(--text);
+}
+.banner.closed {
+  justify-content: space-between;
+}
+.leave.stack-col {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+.row {
+  -webkit-touch-callout: none;
+  user-select: none;
+}

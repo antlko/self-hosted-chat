@@ -88,6 +88,11 @@ export const IconMenu = (p: P) => (
     <path d="M4 6h16M4 12h16M4 18h16" />
   </svg>
 );
+export const IconArchive = (p: P) => (
+  <svg {...base} {...p} class={ic(p, 'icon')}>
+    <path d="M3 5h18v4H3zM5 9v10h14V9M10 13h4" />
+  </svg>
+);
 export const IconMoon = (p: P) => (
   <svg {...base} {...p} class={ic(p, 'icon')}>
     <path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z" />

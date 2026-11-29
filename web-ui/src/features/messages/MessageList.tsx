@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { engine, onChatMessages } from '../../app/state';
 import { dayLabel } from '../../app/format';
-import type { ChatSummary, MessageView } from '../../engine';
+import { EngineError, type ChatSummary, type MessageView } from '../../engine';
 import { lang, t } from '../../i18n';
 import { IconDown } from '../../ui/Icons';
 import { VirtualList, type VListApi, type VListViewport } from '../../ui/VirtualList';
@@ -85,6 +85,8 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
           setMessages(list);
           if (!msgsRef.current.some((m) => m.seq !== null)) setHasMore(page.hasMore);
         }
+      } catch (e) {
+        if (!(e instanceof EngineError && e.code === 'NOT_FOUND')) throw e; // the chat was deleted on this device while a refresh was in flight
       } finally {
         busy = false;
         if (again && alive) {

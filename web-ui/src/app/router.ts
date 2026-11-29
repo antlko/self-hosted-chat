@@ -9,6 +9,7 @@ export type Route =
   | { name: 'invite'; chatId: string }
   | { name: 'safety'; chatId: string; userId: string }
   | { name: 'new' }
+  | { name: 'archive' }
   | { name: 'settings' };
 
 export function parse(p: string): Route {
@@ -21,6 +22,7 @@ export function parse(p: string): Route {
     return { name: 'chat', chatId };
   }
   if (s[0] === 'new') return { name: 'new' };
+  if (s[0] === 'archive') return { name: 'archive' };
   if (s[0] === 'settings') return { name: 'settings' };
   return { name: 'home' };
 }

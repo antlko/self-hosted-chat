@@ -12,7 +12,7 @@ import { previewOf } from './ChatRow';
 import { InviteActions } from './InviteActions';
 
 const chat = (id: string, ts: number): ChatSummary => ({
-  chatId: id, kind: 'direct', state: 'active', name: null, title: `Chat ${id}`, role: 'admin', unread: 0, lastActivityTs: ts, lastMessage: { kind: 'text', preview: `hi ${id}`, ts, outgoing: false }, members: [], waitingForJoin: false, blockedBy: [], syncStalled: false, draft: '',
+  chatId: id, kind: 'direct', state: 'active', name: null, title: `Chat ${id}`, role: 'admin', unread: 0, lastActivityTs: ts, lastMessage: { kind: 'text', preview: `hi ${id}`, ts, outgoing: false }, members: [], waitingForJoin: false, blockedBy: [], syncStalled: false, draft: '', archived: false,
 });
 
 describe('chat-list preview labels', () => {
