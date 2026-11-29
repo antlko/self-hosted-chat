@@ -4,9 +4,16 @@ import { CallChannel } from '../../crypto/calls';
 import type { ManagerDeps } from '../../calls/manager';
 import { TurnProvider } from '../../calls/turn';
 import { rtcSupported } from '../../calls/rtc';
+import type { TurnCreds } from '../../calls/types';
 
-/** TURN credentials for the whole session (the server refuses with 404 when TURN is not configured: then calls are hidden). */
-export const turnProvider = new TurnProvider(() => engine.turnCredentials());
+/** True when the server answered in STUN-only mode (no TURN, peer-to-peer only). Updated on every credential fetch. */
+export const directOnly = signal(false);
+/** TURN credentials for the whole session (the server refuses with 404 when neither TURN nor STUN is configured: then calls are hidden). */
+export const turnProvider = new TurnProvider(async () => {
+  const c = (await engine.turnCredentials()) as TurnCreds;
+  directOnly.value = !!c.direct;
+  return c;
+});
 /** False when this browser or this server cannot do calls: the buttons are not rendered at all. */
 export const callsAvailable = signal<boolean>(typeof window === 'undefined' || rtcSupported());
 /** True while a call is ringing / running (disables the call buttons everywhere). */
@@ -14,7 +21,10 @@ export const inCall = signal(false);
 
 export function probeTurn(): void {
   turnProvider.get().catch(() => {
-    if (turnProvider.unavailable) callsAvailable.value = false;
+    if (turnProvider.unavailable) {
+      callsAvailable.value = false;
+      directOnly.value = false;
+    }
   });
 }
 

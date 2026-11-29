@@ -5,7 +5,13 @@ import { createInvite, expect, pair, test as base, type User } from './fixtures'
 import { startCallStack } from './calls.stack';
 import type { Stack } from './stack';
 
-const test = base.extend<{ udp: Stack; tcp: Stack; tls: Stack; dead: Stack }>({
+const test = base.extend<{ udp: Stack; tcp: Stack; tls: Stack; dead: Stack; stun: Stack }>({
+  // eslint-disable-next-line no-empty-pattern
+  stun: async ({}, use) => {
+    const s = await startCallStack('stun');
+    await use(s);
+    await s.stop();
+  },
   // eslint-disable-next-line no-empty-pattern
   udp: async ({}, use) => {
     const s = await startCallStack('udp');
@@ -172,6 +178,30 @@ test.describe('calls through a real coturn (fake media devices on Chromium, synt
     await a.page.getByRole('textbox', { name: 'Message' }).fill('still works');
     await a.page.keyboard.press('Enter');
     await expect(b.page.locator('.msg .text').last()).toHaveText('still works');
+  });
+
+  test('calls without TURN (STUN_URLS only, no TURN_SECRET): buttons shown, connects through host candidates, bytes flow, settings show the read-only line', async ({ browser, stun, browserName }) => {
+    test.skip(browserName !== 'chromium', 'host candidates on loopback: Chromium only (like the other call tests that need local ICE tuning)');
+    const { a, b } = await pair(browser, stun);
+    // the server answers in STUN-only mode: no credentials, direct flag, the operator's STUN url only
+    const r = await a.page.evaluate(async () => (await fetch('/api/turn')).json() as Promise<Record<string, unknown>>);
+    expect(r).toMatchObject({ urls: ['stun:127.0.0.1:9'], username: '', password: '', ttl: 3600, direct: true });
+    await hookPcs(a.page);
+    await hookPcs(b.page);
+    await ring(a, b); // the call buttons are visible although there is no TURN
+    await answer(a, b);
+    for (const u of [a, b]) {
+      const n1 = await net(u.page);
+      expect(n1.iceUrls).toEqual(['stun:127.0.0.1:9']);
+      expect(n1.policy).toBe('all');
+      expect(n1.selectedLocalType).toBe('host');
+      await expect.poll(async () => (await net(u.page)).bytes, { timeout: 15_000 }).toBeGreaterThan(n1.bytes);
+    }
+    await dialog(a).getByRole('button', { name: 'End call' }).click();
+    await expect(dialog(b)).toHaveCount(0, { timeout: 10_000 });
+    await a.page.getByRole('button', { name: 'Settings' }).first().click();
+    await expect(a.page.getByText('Calls connect directly: the other person can see your IP address.')).toBeVisible();
+    await expect(a.page.getByLabel('Direct connection')).toHaveCount(0);
   });
 
   test('video call: remote video renders and bytes flow', async ({ browser, udp }) => {

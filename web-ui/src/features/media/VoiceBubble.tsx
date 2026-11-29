@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import type { MessageView } from '../../engine';
 import type { VoiceBody } from '../../engine/body';
 import { t } from '../../i18n';
-import { mediaCache } from '../../media/cache';
+import { mediaCache, purgeHooks } from '../../media/cache';
 import { formatDuration } from '../../media/filename';
 import { MediaError } from '../../media/errors';
 import { canPlayMime, playedBars, player, scrubFraction } from '../../media/player';
@@ -14,6 +14,7 @@ import { fetchMediaBlob, limited } from './net';
 
 /** Decoded PCM of recent fallback voices (webm/opus on browsers that cannot play it), newest last. */
 const pcmCache = new Map<string, Pcm>();
+purgeHooks.add((id) => pcmCache.delete(id));
 let sharedCtx: AudioContext | undefined;
 const audioCtx = (): AudioContext => (sharedCtx ??= new (window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)());
 

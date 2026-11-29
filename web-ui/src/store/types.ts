@@ -86,6 +86,9 @@ export interface MessageRecord {
   reason?: string;
   /** Kept only while state === 'pending-decrypt'. */
   envelope?: Uint8Array;
+  /** Tombstone: content erased (body null, kind 'unknown'), the row stays so the seq is still deduplicated and a replay cannot resurrect it.
+   *  'all' = deleted for everyone (shown as "Message deleted"); 'me' = deleted on this device only (hidden). */
+  deleted?: 'me' | 'all';
 }
 
 export interface PendingRef {

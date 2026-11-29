@@ -415,3 +415,62 @@ describe('history records', () => {
     expect(B.records.at(-1)).toMatchObject({ reason: 'hangup', outgoing: false, durationMs: 65_000 });
   });
 });
+
+describe('STUN-only (direct) mode', () => {
+  const direct = { username: '', password: '', ttl: 3600, urls: ['stun:s.example:3478'], direct: true };
+
+  it('builds a credential-free STUN config, forces policy all, and does not restart ICE for credential refresh', async () => {
+    const { net, A, B } = await pairOfSides();
+    A.creds = B.creds = direct;
+    await connect(net, A, B);
+    const cfg = A.peers[0]!.cfg;
+    expect(cfg.iceTransportPolicy).toBe('all'); // iceMode() says 'relay' in the harness
+    expect(cfg.iceServers).toEqual([{ urls: ['stun:s.example:3478'] }]);
+    const offers = A.peers[0]!.offers.length;
+    const fetches = A.turnFetches;
+    A.clock.advance(3600 * 750 + 10);
+    await net.pump();
+    expect(A.turnFetches).toBe(fetches);
+    expect(A.peers[0]!.offers).toHaveLength(offers);
+    expect(A.mgr.state.phase).toBe('active');
+  });
+
+  it('never connected (30 s): ends as an ordinary failed call, flagged for the plain-language message', async () => {
+    const { net, A, B } = await pairOfSides();
+    A.creds = B.creds = direct;
+    await A.mgr.startCall('chat', 'B', false);
+    net.deliverCallMessage(A, B);
+    await B.mgr.accept();
+    await net.pump();
+    A.clock.advance(31_000);
+    expect(A.mgr.state).toMatchObject({ phase: 'ended', endReason: 'failed', directFailed: true });
+    expect(A.records.at(-1)).toMatchObject({ reason: 'failed', outgoing: true, durationMs: 0 });
+  });
+
+  it('ICE "failed" before any media: same flag', async () => {
+    const { net, A, B } = await pairOfSides();
+    A.creds = B.creds = direct;
+    await A.mgr.startCall('chat', 'B', false);
+    net.deliverCallMessage(A, B);
+    await B.mgr.accept();
+    await net.pump();
+    A.peers[0]!.setIce('failed');
+    expect(A.mgr.state).toMatchObject({ phase: 'ended', endReason: 'failed', directFailed: true });
+  });
+
+  it('a call that connected and was then lost keeps the generic message; TURN mode never sets the flag', async () => {
+    const { net, A, B } = await pairOfSides();
+    A.creds = B.creds = direct;
+    await connect(net, A, B);
+    A.peers[0]!.setIce('failed');
+    A.clock.advance(31_000);
+    expect(A.mgr.state).toMatchObject({ endReason: 'failed', directFailed: false });
+    const t = await pairOfSides();
+    await t.A.mgr.startCall('chat', 'B', false);
+    t.net.deliverCallMessage(t.A, t.B);
+    await t.B.mgr.accept();
+    await t.net.pump();
+    t.A.clock.advance(31_000);
+    expect(t.A.mgr.state).toMatchObject({ endReason: 'failed', directFailed: false });
+  });
+});

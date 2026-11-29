@@ -257,6 +257,16 @@ docker compose -f docker-compose.turn.yml up -d
    `nc -vz turn.example.com 3478` (tcp), then a real call between two phones on different networks. The scripted relay checks are `sh deploy/test-coturn.sh`
    (needs a checkout) and are described in [docs/CALLS.md](docs/CALLS.md).
 
+#### No ports at all: calls without TURN
+
+If you cannot open any inbound port (the whole server sits behind the tunnel), skip coturn and use a public STUN server instead. In the `chat` service (or `.env` with this repo's compose file), and leave `TURN_SECRET` empty:
+
+```
+STUN_URLS=stun:stun.cloudflare.com:3478
+```
+
+The call buttons appear and calls go directly between the two phones. It works on most home Wi-Fi and many mobile networks, but not on all: when the two networks cannot reach each other (often mobile data), the call ends with a plain message that suggests Wi-Fi. The other person sees your IP address, and the STUN operator sees that you asked. Calls stay end-to-end encrypted. Setting `TURN_SECRET` later switches to relay-only automatically. Details: [docs/CALLS.md](docs/CALLS.md#calls-without-turn-stun-only).
+
 Prefer one file? [`deploy/examples/docker-compose.tunnel-with-calls.yml`](deploy/examples/docker-compose.tunnel-with-calls.yml) is a complete compose (chat + postgres + coturn) behind a tunnel: change the two host names, add `POSTGRES_PASSWORD` and `TURN_SECRET` to `.env`, put the two `deploy/` files next to it.
 
 If coturn is unreachable, calls end with "Connection lost" after about 30 s and chat keeps working. Sizing, NAT notes, TURN on 443 and troubleshooting: [docs/CALLS.md](docs/CALLS.md).
@@ -348,6 +358,8 @@ docker compose up -d      # (or: docker compose --profile calls up -d)
 Running the published image with your own compose file (for example behind a Cloudflare Tunnel)? Use the standalone `docker-compose.turn.yml`:
 [Calls with your own compose](#calls-with-your-own-compose--behind-a-cloudflare-tunnel).
 
+Cannot open any port (so no coturn)? Set `STUN_URLS=stun:stun.cloudflare.com:3478` and leave `TURN_SECRET` empty: calls then go directly between the phones (no relay; the other person sees your IP; some mobile networks cannot connect). See [No ports at all](#no-ports-at-all-calls-without-turn).
+
 Open on the firewall: `3478` tcp+udp, `5349` tcp (TLS), `49152-49551` udp (measured: 12 relay ports per call on a 3-network laptop with the default URLs, about 6 extrapolated for a one-network phone; the default 400 ports serve 33 or more simultaneous calls, see [docs/CALLS.md](docs/CALLS.md)). The container refuses to start without `TURN_SECRET`.
 Behind NAT or in the cloud, `TURN_EXTERNAL_IP` is usually needed. For networks that allow nothing but HTTPS, TURN over TLS can be served
 on 443 (needs a second IP). Details, the NAT note and troubleshooting: [docs/CALLS.md](docs/CALLS.md). No group calls yet.
@@ -424,6 +436,7 @@ Set in `.env` (see [.env.example](.env.example)); compose passes these to the co
 | `VOLUME_PREFIX` | empty | Prefix for the volume names. Leave empty in production; tests use it for throwaway volumes |
 | `TURN_SECRET` | required for calls | Shared secret between the app and coturn (at least 16 characters) |
 | `TURN_URLS` | derived from `DOMAIN` | ICE servers handed to clients (comma separated) |
+| `STUN_URLS` | empty | Calls without TURN: public STUN server(s), e.g. `stun:stun.cloudflare.com:3478` (max 4, `stun:`/`stuns:` only). Used only when `TURN_SECRET` is empty; direct phone-to-phone calls, see [docs/CALLS.md](docs/CALLS.md) |
 | `TURN_TLS_PORT`, `TURN_LISTEN_IP`, `TURN_EXTERNAL_IP` | `5349`, empty, empty | coturn TLS port and addresses (`TURN_EXTERNAL_IP` behind NAT) |
 | `TURN_MIN_PORT`, `TURN_MAX_PORT` | `49152`, `49551` | UDP relay port range |
 | `TURN_USER_QUOTA`, `TURN_TOTAL_QUOTA` | `12`, port range size | Allocations per user and in total (capped by the port range) |

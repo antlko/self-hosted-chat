@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -20,6 +21,8 @@ type Config struct {
 	MessageRetentionDays int
 	MaxUploadMB          int
 	MaxUsers             int // 0 = unlimited
+	// StunURLs: STUN_URLS, public STUN servers for calls without TURN (validated: stun:/stuns: only, at most 4).
+	StunURLs []string
 }
 
 // Load reads configuration from the process environment.
@@ -64,8 +67,88 @@ func FromLookup(lookup func(string) (string, bool)) (Config, error) {
 	default:
 		errs = append(errs, fmt.Errorf("LOG_LEVEL must be debug, info, warn or error, got %q", c.LogLevel))
 	}
+	if c.StunURLs, err = ParseStunURLs(get("STUN_URLS", "")); err != nil {
+		errs = append(errs, fmt.Errorf("STUN_URLS: %w", err))
+	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
 	}
 	return c, errors.Join(errs...)
+}
+
+// MaxStunURLs bounds STUN_URLS: every entry is probed by every client at call setup.
+const MaxStunURLs = 4
+
+// ParseStunURLs validates a comma-separated list of stun:host[:port] / stuns:host[:port] entries (no turn:, no credentials, no query,
+// no whitespace inside an entry, port 1-65535, at most MaxStunURLs). Spaces around the commas and empty entries are ignored.
+func ParseStunURLs(raw string) ([]string, error) {
+	var out []string
+	for _, e := range strings.Split(raw, ",") {
+		e = strings.TrimSpace(e)
+		if e == "" {
+			continue
+		}
+		if err := checkStunURL(e); err != nil {
+			return nil, fmt.Errorf("%q: %w", e, err)
+		}
+		out = append(out, e)
+	}
+	if len(out) > MaxStunURLs {
+		return nil, fmt.Errorf("at most %d entries, got %d", MaxStunURLs, len(out))
+	}
+	return out, nil
+}
+
+func checkStunURL(e string) error {
+	if strings.ContainsAny(e, " \t\r\n") {
+		return errors.New("must not contain whitespace")
+	}
+	i := strings.IndexByte(e, ':')
+	if i < 0 || (e[:i] != "stun" && e[:i] != "stuns") {
+		return errors.New("must start with stun: or stuns: (turn: and turns: are not allowed here)")
+	}
+	rest := e[i+1:]
+	if strings.ContainsAny(rest, "?@/#%") {
+		return errors.New("must not contain credentials, a path or a query")
+	}
+	host, port := rest, ""
+	if strings.HasPrefix(rest, "[") {
+		j := strings.IndexByte(rest, ']')
+		if j < 0 {
+			return errors.New("unterminated IPv6 address")
+		}
+		host = rest[1:j]
+		if net.ParseIP(host) == nil {
+			return errors.New("bad IPv6 address")
+		}
+		switch tail := rest[j+1:]; {
+		case tail == "":
+		case strings.HasPrefix(tail, ":"):
+			port = tail[1:]
+		default:
+			return errors.New("bad host:port")
+		}
+	} else if k := strings.IndexByte(rest, ':'); k >= 0 {
+		host, port = rest[:k], rest[k+1:]
+		if strings.Contains(port, ":") {
+			return errors.New("IPv6 addresses must be written in [brackets]")
+		}
+	}
+	if host == "" {
+		return errors.New("host is missing")
+	}
+	if !strings.HasPrefix(rest, "[") {
+		for _, r := range host {
+			if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '-' || r == '.') {
+				return errors.New("bad host name")
+			}
+		}
+	}
+	if port != "" || strings.HasSuffix(rest, ":") {
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 || strconv.Itoa(n) != port {
+			return errors.New("port must be 1-65535")
+		}
+	}
+	return nil
 }

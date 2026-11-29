@@ -6,6 +6,7 @@ import { lang, t } from '../../i18n';
 import { IconDown } from '../../ui/Icons';
 import { VirtualList, type VListApi, type VListViewport } from '../../ui/VirtualList';
 import { Bubble, sameMessage } from './Bubble';
+import { MessageMenuHost, closeMenu } from './actions';
 import { type Item, buildItems } from './grouping';
 
 const PAGE = 40;
@@ -65,7 +66,7 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
           setHasMore(page.hasMore);
           const u = initialUnread.current;
           if (u > 0) {
-            const inc = page.messages.filter((m) => !m.outgoing && m.seq !== null && !['meta', 'profile', 'member_add'].includes(m.kind));
+            const inc = page.messages.filter((m) => !m.outgoing && m.seq !== null && !m.deleted && !['meta', 'profile', 'member_add'].includes(m.kind));
             const first = inc[Math.max(0, inc.length - u)];
             if (first) setUnreadFrom(first.key);
           }
@@ -94,9 +95,21 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
     };
     void refresh();
     const off = onChatMessages(chatId, () => void refresh());
+    // rows older than the refreshed window are kept from earlier pages: patch them when they are deleted
+    const offDel = engine.subscribe((type, p) => {
+      if (type !== 'deleted') return;
+      const d = p as { chatId: string; mode: 'me' | 'all'; clientMsgIds: string[] };
+      if (d.chatId !== chatId) return;
+      closeMenu(false);
+      setLive(''); // the screen-reader announcement holds the last incoming text: it must not outlive a delete
+      const gone = new Set(d.clientMsgIds);
+      setMessages((prev) => prev && (d.mode === 'me' ? prev.filter((m) => !gone.has(m.clientMsgId)) : prev.map((m) => (gone.has(m.clientMsgId) ? { ...m, kind: 'unknown', body: null, deleted: true } : m))));
+    });
     return () => {
       alive = false;
       off();
+      offDel();
+      closeMenu(false);
     };
   }, [chatId]);
 
@@ -179,6 +192,7 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
           {chat.unread > 0 && <span class="badge">{chat.unread > 99 ? '99+' : chat.unread}</span>}
         </button>
       )}
+      <MessageMenuHost />
       <div class="sr-only" role="status" aria-live="polite">
         {live}
       </div>

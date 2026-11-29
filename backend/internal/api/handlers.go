@@ -550,11 +550,16 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, p store.Principa
 }
 
 func (s *Server) turn(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	const ttl = time.Hour
 	if s.c.TurnSecret == "" {
-		writeErr(w, http.StatusNotFound, "turn_disabled")
+		if len(s.c.StunURLs) == 0 {
+			writeErr(w, http.StatusNotFound, "turn_disabled")
+			return
+		}
+		// STUN-only ("calls without TURN"): no credentials, peer-to-peer only. Nothing is logged here.
+		writeJSON(w, http.StatusOK, map[string]any{"urls": s.c.StunURLs, "username": "", "password": "", "ttl": int(ttl / time.Second), "direct": true})
 		return
 	}
-	const ttl = time.Hour
 	u, pw := turn.Credentials(s.c.TurnSecret, p.UserID, time.Now())
 	writeJSON(w, http.StatusOK, map[string]any{"username": u, "password": pw, "ttl": int(ttl / time.Second), "urls": s.c.TurnURLs})
 }

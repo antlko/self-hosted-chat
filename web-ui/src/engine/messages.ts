@@ -5,10 +5,10 @@ import { EngineError } from './errors';
 import { type ChatRecord, type MessageRecord, type OutboxRecord, type PendingRef, type StoreOp, del, put } from '../store/types';
 import type { DecryptGroup } from '../sync/decrypt';
 import { outgoingStatus } from '../sync/status';
-import { MAX_BODY_BYTES, type MessageBody, PREVIEWABLE, decodeBody, encodeBody, previewOf } from './body';
+import { DELETABLE, MAX_BODY_BYTES, MAX_DELETE_IDS, type MessageBody, PREVIEWABLE, decodeBody, encodeBody, mediaIdsOf, previewOf } from './body';
 import type { Ctx } from './ctx';
 import { defaultHighWater } from './highwater';
-import type { HighWaterStore, MessagePage, MessageView, RotationReason } from './types';
+import type { DeleteOutcome, DeleteResult, HighWaterStore, MessagePage, MessageView, RotationReason } from './types';
 import { b64, newUuid, unb64, uuidToBytes } from './util';
 
 const BATCH = 100;
@@ -31,6 +31,36 @@ type Resolved =
   | { c: Cand; state: 'ok'; body: MessageBody; senderUserId: string }
   | { c: Cand; state: 'pending'; reason: string; senderUserId: string }
   | { c: Cand; state: 'failed'; reason: string; senderUserId: string };
+
+/** A delete that arrived before (or while) its target could be matched: kept until the target shows up, then checked against the target's real sender. */
+interface DeleteIntent {
+  id: string;
+  userId: string;
+  device: string;
+  ts: number;
+}
+const INTENT_MAX_AGE_MS = 120 * 24 * 3600 * 1000; // well beyond the default 30-day server retention: the target cannot arrive later than that
+const INTENT_PER_DEVICE = 100; // a hostile member cannot evict other members' intents or grow the list
+const INTENT_PER_CHAT = 2000;
+const IDXRM_CAP = 2000;
+const intentKey = (chatId: string): string => `delintents:${chatId}`;
+const idxRmKey = (chatId: string): string => `idxrm:${chatId}`;
+/** The delete's authenticated sender is the target's sender: same device and (when the target's user is known) same user. */
+const sameSender = (target: Pick<MessageRecord, 'senderDevice' | 'senderUserId'>, by: { device: string; userId: string }): boolean =>
+  !!by.device && !!by.userId && target.senderDevice === by.device && (target.senderUserId === '' || target.senderUserId === by.userId);
+
+interface DeleteEffects {
+  ops: StoreOp[];
+  /** Added to the chat's unread (<= 0). */
+  unread: number;
+  /** Rows changed that were not part of the batch (their seqs must be dropped from the preview source). */
+  dropSeqs: Set<number>;
+  removed: { seq: number; clientMsgId: string; mediaIds: string[] }[];
+}
+
+const tombstone = (r: MessageRecord, mode: 'me' | 'all'): MessageRecord => ({
+  chatId: r.chatId, seq: r.seq, clientMsgId: r.clientMsgId, senderDevice: r.senderDevice, senderUserId: r.senderUserId, ts: r.ts, outgoing: r.outgoing, state: 'ok', kind: 'unknown', body: null, deleted: mode,
+});
 
 const weight = (r: Pick<MessageRecord, 'state' | 'kind'>): number => (r.state === 'pending-decrypt' ? 1 : r.state === 'ok' && PREVIEWABLE.has(r.kind) ? 1 : 0);
 
@@ -654,20 +684,24 @@ export class MessageService {
       } else recs.push(this.failedRec(chat.chatId, { seq: r.c.seq, from: r.c.from, clientMsgId: r.c.clientMsgId, ts: r.c.ts }, r.reason, r.senderUserId));
     }
     recs.sort((a, b) => a.seq - b.seq);
+    const dx = await this.applyDeletes(chat, recs); // tombstones recs in place; extra rows (already stored targets) come back as ops
     let next: ChatRecord = { ...chat };
     next.cursor = await this.advance(chat.chatId, chat.cursor, new Set(recs.map((r) => r.seq)));
     for (const r of recs) if (!r.outgoing && r.seq > chat.readSeq) next.unread += weight(r);
-    next = await this.refreshPreview(next, recs, doneOutbox);
+    next.unread = Math.max(0, next.unread + dx.unread);
+    next = await this.refreshPreview(next, recs, doneOutbox, dx.removed.length ? { drop: dx.dropSeqs, deep: true } : undefined);
     for (const r of recs) ops.push(put('messages', r));
+    ops.push(...dx.ops);
     for (const p of refs) ops.push(put('pending', p));
     ops.push(put('chats', next));
     await c.apply(ops); // store-then-ack: nothing is acked before this commit
     c.chats.set(chat.chatId, next);
     for (const id of doneOutbox) c.outbox.delete(id);
 
-    const okRecs = recs.filter((r) => r.state === 'ok');
+    const okRecs = recs.filter((r) => r.state === 'ok' && !r.deleted);
     effects.push(() => {
       c.events.emit('messages', { chatId: chat.chatId, change: 'added', seqs: recs.map((r) => r.seq), clientMsgIds: recs.map((r) => r.clientMsgId) });
+      this.emitDeleted(chat.chatId, 'all', dx.removed);
       this.emitStored(chat.chatId, okRecs);
       c.emitChats(chat.chatId);
       this.scheduleAck(chat.chatId);
@@ -811,29 +845,34 @@ export class MessageService {
       }
       const { results, chainOps } = await this.resolve(chat, cands);
       const resolved: MessageRecord[] = [];
-      let delta = 0;
       for (const r of results) {
         if (r.state === 'pending') continue;
         const o = old.get(r.c.seq)!;
-        const rec: MessageRecord =
+        resolved.push(
           r.state === 'ok'
             ? { ...o, senderUserId: r.senderUserId, state: 'ok', kind: r.body.t, body: r.body, reason: undefined, envelope: undefined }
-            : { ...o, senderUserId: r.senderUserId, state: 'failed', kind: 'unknown', body: null, reason: r.reason, envelope: undefined };
-        if (o.seq > chat.readSeq) delta += weight(rec) - 1;
-        resolved.push(rec);
+            : { ...o, senderUserId: r.senderUserId, state: 'failed', kind: 'unknown', body: null, reason: r.reason, envelope: undefined },
+        );
+      }
+      const dx = await this.applyDeletes(chat, resolved);
+      let delta = dx.unread;
+      for (const rec of resolved) {
+        if (rec.seq > chat.readSeq) delta += weight(rec) - 1;
         ops.push(put('messages', rec), del('pending', chatId, rec.seq));
       }
+      ops.push(...dx.ops);
       if (!resolved.length && !ops.length) return;
       ops.push(...chainOps);
       let next: ChatRecord = { ...chat, unread: Math.max(0, chat.unread + delta) };
-      if (resolved.length) next = await this.refreshPreview(next, resolved);
+      if (resolved.length) next = await this.refreshPreview(next, resolved, [], dx.removed.length ? { drop: dx.dropSeqs, deep: true } : undefined);
       ops.push(put('chats', next));
       await c.apply(ops);
       c.chats.set(chatId, next);
       if (!resolved.length) return;
-      const ok = resolved.filter((r) => r.state === 'ok');
+      const ok = resolved.filter((r) => r.state === 'ok' && !r.deleted);
       effects.push(() => {
-        c.events.emit('messages', { chatId, change: 'updated', seqs: resolved.map((r) => r.seq), clientMsgIds: resolved.map((r) => r.clientMsgId) });
+        c.events.emit('messages', { chatId, change: 'updated', seqs: [...resolved.map((r) => r.seq), ...dx.removed.map((r) => r.seq)], clientMsgIds: [...resolved.map((r) => r.clientMsgId), ...dx.removed.map((r) => r.clientMsgId)] });
+        this.emitDeleted(chatId, 'all', dx.removed);
         this.emitStored(chatId, ok);
         c.emitChats(chatId);
       });
@@ -856,20 +895,216 @@ export class MessageService {
   }
 
   /** Newest previewable message (outbox first, then stored); also drives list ordering. */
-  private async refreshPreview(chat: ChatRecord, extra: MessageRecord[] = [], exclude: string[] = []): Promise<ChatRecord> {
+  private async refreshPreview(chat: ChatRecord, extra: MessageRecord[] = [], exclude: string[] = [], del?: { drop: Set<number>; deep?: boolean }): Promise<ChatRecord> {
     const c = this.c;
     let best: ChatRecord['lastPreview'];
     let newest: OutboxRecord | undefined;
     for (const o of c.outbox.values()) if (o.chatId === chat.chatId && !exclude.includes(o.clientMsgId) && PREVIEWABLE.has(o.body.t) && (!newest || o.ordinal > newest.ordinal)) newest = o;
     if (newest) best = { kind: newest.body.t, text: previewOf(newest.body), ts: newest.createdAt, outgoing: true, seq: null };
     else {
-      const recent = await c.store.queryMessages(chat.chatId, { limit: 20, order: 'desc' });
-      const all = [...extra, ...recent].filter((m) => m.state === 'ok' && PREVIEWABLE.has(m.kind)).sort((a, b) => b.seq - a.seq);
+      const recent = (await c.store.queryMessages(chat.chatId, { limit: del?.deep ? 300 : 20, order: 'desc' })).filter((m) => !del?.drop.has(m.seq));
+      const all = [...extra, ...recent].filter((m) => m.state === 'ok' && !m.deleted && PREVIEWABLE.has(m.kind)).sort((a, b) => b.seq - a.seq);
       const m = all[0];
       if (m) best = { kind: m.kind, text: previewOf(m.body), ts: m.ts, outgoing: m.outgoing, seq: m.seq };
     }
-    if (!best) return chat;
+    if (!best) return del && chat.lastPreview ? { ...chat, lastPreview: undefined } : chat; // after a delete a stale preview must not survive
     return { ...chat, lastPreview: best, lastActivityTs: Math.max(chat.createdAt, best.ts) };
+  }
+
+  // ---- deletes ------------------------------------------------------------------------------------------
+
+  private async idxLogOp(chatId: string, seqs: number[]): Promise<StoreOp> {
+    const cur = (await this.c.store.getMeta<number[]>(idxRmKey(chatId))) ?? [];
+    const next = [...new Set([...cur, ...seqs])].slice(-IDXRM_CAP);
+    return put('meta', { key: idxRmKey(chatId), value: next });
+  }
+
+  /** Rows whose search-index entries still have to be removed (the removal is durable: the index may not be running when a delete arrives). */
+  async listIndexRemovals(): Promise<{ chatId: string; seqs: number[] }[]> {
+    const out: { chatId: string; seqs: number[] }[] = [];
+    for (const chatId of this.c.chats.keys()) {
+      const v = await this.c.store.getMeta<number[]>(idxRmKey(chatId));
+      if (Array.isArray(v) && v.length) out.push({ chatId, seqs: [...v] });
+    }
+    return out;
+  }
+
+  async ackIndexRemovals(chatId: string, seqs: number[]): Promise<void> {
+    await this.c.locks.run(chatId, async () => {
+      const v = await this.c.store.getMeta<number[]>(idxRmKey(chatId));
+      if (!Array.isArray(v)) return;
+      const gone = new Set(seqs);
+      const left = v.filter((s) => !gone.has(s));
+      if (left.length === v.length) return;
+      await this.c.apply([left.length ? put('meta', { key: idxRmKey(chatId), value: left }) : del('meta', idxRmKey(chatId))]);
+    });
+  }
+
+  private emitDeleted(chatId: string, mode: 'me' | 'all', removed: DeleteEffects['removed']): void {
+    if (!removed.length) return;
+    this.c.events.emit('deleted', { chatId, mode, seqs: removed.map((r) => r.seq), clientMsgIds: removed.map((r) => r.clientMsgId), mediaIds: [...new Set(removed.flatMap((r) => r.mediaIds))] });
+  }
+
+  /**
+   * Received (or late-decrypted) rows `recs`, ascending: executes the delete messages among them and applies stored delete intents to
+   * the targets among them. Authorization: the delete's authenticated sender (device AND user) must be the target's sender, in the
+   * same chat (lookups are per chat). Tombstones batch members IN PLACE; targets already stored come back as ops. Nothing else is touched.
+   */
+  private async applyDeletes(chat: ChatRecord, recs: MessageRecord[]): Promise<DeleteEffects> {
+    const c = this.c;
+    const fx: DeleteEffects = { ops: [], unread: 0, dropSeqs: new Set(), removed: [] };
+    const dels = recs.filter((r) => r.state === 'ok' && !r.outgoing && r.body?.t === 'delete');
+    const targets = recs.some((r) => r.state === 'ok' && !r.outgoing && !r.deleted && DELETABLE.has(r.kind));
+    if (!dels.length && !targets) return fx;
+    let intents = (await c.store.getMeta<DeleteIntent[]>(intentKey(chat.chatId))) ?? [];
+    let dirty = false;
+    const index = new Map(recs.map((r, i) => [r.clientMsgId, i] as const));
+    for (const d of dels) {
+      const by = { device: d.senderDevice, userId: d.senderUserId };
+      for (const id of (d.body as { ids: string[] }).ids) {
+        const i = index.get(id);
+        const t = i !== undefined ? recs[i]! : await c.store.findMessageByClientId(chat.chatId, id);
+        if (t && t.seq === d.seq) continue;
+        if (!t || t.state === 'pending-decrypt') {
+          // target unknown yet (or not decrypted, so its real sender is not verified yet): remember, check when it shows up
+          if (!intents.some((x) => x.id === id && x.device === by.device)) intents = [...intents, { id, userId: by.userId, device: by.device, ts: d.ts }];
+          dirty = true;
+          continue;
+        }
+        if (t.state !== 'ok' || t.deleted || !DELETABLE.has(t.kind) || !sameSender(t, by)) continue;
+        fx.removed.push({ seq: t.seq, clientMsgId: t.clientMsgId, mediaIds: mediaIdsOf(t.body) });
+        if (i !== undefined) recs[i] = tombstone(t, 'all');
+        else {
+          fx.ops.push(put('messages', tombstone(t, 'all')));
+          fx.dropSeqs.add(t.seq);
+          if (!t.outgoing && t.seq > chat.readSeq) fx.unread -= weight(t);
+        }
+      }
+    }
+    for (let i = 0; i < recs.length; i++) {
+      const r = recs[i]!;
+      if (r.state !== 'ok' || r.outgoing || r.deleted || !DELETABLE.has(r.kind)) continue;
+      const hit = intents.filter((x) => x.id === r.clientMsgId);
+      if (!hit.length) continue;
+      intents = intents.filter((x) => x.id !== r.clientMsgId); // the target is known now: every intent for it is spent, valid or forged
+      dirty = true;
+      if (hit.some((x) => sameSender(r, { device: x.device, userId: x.userId }))) {
+        fx.removed.push({ seq: r.seq, clientMsgId: r.clientMsgId, mediaIds: mediaIdsOf(r.body) });
+        recs[i] = tombstone(r, 'all');
+      }
+    }
+    if (dirty) {
+      const now = c.now();
+      const per = new Map<string, number>();
+      const kept: DeleteIntent[] = [];
+      for (let k = intents.length - 1; k >= 0; k--) {
+        const x = intents[k]!;
+        const n = per.get(x.device) ?? 0;
+        if (now - x.ts > INTENT_MAX_AGE_MS || n >= INTENT_PER_DEVICE) continue;
+        per.set(x.device, n + 1);
+        kept.push(x);
+      }
+      kept.reverse();
+      if (kept.length > INTENT_PER_CHAT) kept.splice(0, kept.length - INTENT_PER_CHAT);
+      fx.ops.push(kept.length ? put('meta', { key: intentKey(chat.chatId), value: kept }) : del('meta', intentKey(chat.chatId)));
+    }
+    if (fx.dropSeqs.size) fx.ops.push(await this.idxLogOp(chat.chatId, [...fx.dropSeqs]));
+    return fx;
+  }
+
+  private async classify(chatId: string, ids: string[], mode: 'me' | 'all'): Promise<{ results: Map<string, DeleteOutcome>; good: MessageRecord[] }> {
+    const c = this.c;
+    const results = new Map<string, DeleteOutcome>();
+    const good: MessageRecord[] = [];
+    for (const id of ids) {
+      if (results.has(id)) continue;
+      if (mode === 'all' && c.outbox.has(id)) {
+        results.set(id, 'not-sent');
+        continue;
+      }
+      const r = await c.store.findMessageByClientId(chatId, id);
+      if (!r || r.deleted || r.kind === 'delete') results.set(id, 'not-found');
+      else if (r.state !== 'ok' || !DELETABLE.has(r.kind)) results.set(id, 'not-deletable');
+      else if (mode === 'all' && !(r.outgoing && r.senderDevice === c.session.deviceId)) results.set(id, 'not-own');
+      else good.push(r);
+    }
+    return { results, good };
+  }
+
+  /** Turns the (re-validated) rows into tombstones: one atomic write with the unread/preview fix-up. */
+  private async eraseLocal(chatId: string, ids: string[], mode: 'me' | 'all'): Promise<Map<string, DeleteOutcome>> {
+    const c = this.c;
+    const removed: DeleteEffects['removed'] = [];
+    let out = new Map<string, DeleteOutcome>();
+    await c.locks.run(chatId, async () => {
+      const chat = c.chats.get(chatId);
+      if (!chat) throw new EngineError('NOT_FOUND', 'unknown chat');
+      const { results, good } = await this.classify(chatId, ids, mode);
+      out = results;
+      if (!good.length) return;
+      const ops: StoreOp[] = [];
+      const drop = new Set<number>();
+      let unread = 0;
+      for (const r of good) {
+        ops.push(put('messages', tombstone(r, mode)));
+        drop.add(r.seq);
+        removed.push({ seq: r.seq, clientMsgId: r.clientMsgId, mediaIds: mediaIdsOf(r.body) });
+        if (!r.outgoing && r.seq > chat.readSeq) unread -= weight(r);
+        results.set(r.clientMsgId, 'deleted');
+      }
+      ops.push(await this.idxLogOp(chatId, [...drop]));
+      const next = await this.refreshPreview({ ...chat, unread: Math.max(0, chat.unread + unread) }, [], [], { drop, deep: true });
+      ops.push(put('chats', next));
+      await c.apply(ops);
+      c.chats.set(chatId, next);
+    });
+    if (removed.length) {
+      c.events.emit('messages', { chatId, change: 'updated', seqs: removed.map((r) => r.seq), clientMsgIds: removed.map((r) => r.clientMsgId) });
+      this.emitDeleted(chatId, mode, removed);
+      c.emitChats(chatId);
+    }
+    return out;
+  }
+
+  private checkDeleteArgs(chatId: string, ids: string[]): void {
+    if (!this.c.chats.has(chatId)) throw new EngineError('NOT_FOUND', 'unknown chat');
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 200 || !ids.every((x) => typeof x === 'string')) throw new EngineError('BAD_ARGUMENT', 'bad message ids');
+  }
+
+  /** "Delete for me": local only, nothing is sent. Allowed in closed chats too. */
+  async deleteForMe(chatId: string, ids: string[]): Promise<DeleteResult[]> {
+    this.checkDeleteArgs(chatId, ids);
+    const out = await this.eraseLocal(chatId, ids, 'me');
+    return [...new Set(ids)].map((clientMsgId) => ({ clientMsgId, outcome: out.get(clientMsgId) ?? 'not-found' }));
+  }
+
+  /** "Delete for everyone": own, already sequenced messages only. The delete is queued (outbox, resent byte-for-byte) before the local tombstones are written. */
+  async deleteForEveryone(chatId: string, ids: string[]): Promise<DeleteResult[]> {
+    this.checkDeleteArgs(chatId, ids);
+    if (!this.c.isActive()) throw new EngineError('PASSIVE_TAB');
+    const { results, good } = await this.classify(chatId, ids, 'all');
+    if (good.length) {
+      const send = good.map((r) => r.clientMsgId);
+      for (let i = 0; i < send.length; i += MAX_DELETE_IDS) await this.enqueue(chatId, { v: 1, t: 'delete', ids: send.slice(i, i + MAX_DELETE_IDS) });
+      for (const [id, o] of await this.eraseLocal(chatId, send, 'all')) results.set(id, o);
+    }
+    return [...new Set(ids)].map((clientMsgId) => ({ clientMsgId, outcome: results.get(clientMsgId) ?? 'not-found' }));
+  }
+
+  /** Newest-first rows that the UI may show (no delete-for-me rows, no delete control messages), `n + 1` at most when more exist. */
+  private async visibleDesc(chatId: string, beforeSeq: number | undefined, n: number): Promise<{ rows: MessageRecord[]; hasMore: boolean }> {
+    const out: MessageRecord[] = [];
+    let before = beforeSeq;
+    for (;;) {
+      const rows = await this.c.store.queryMessages(chatId, { beforeSeq: before, limit: n + 1, order: 'desc' });
+      for (const r of rows) {
+        if (r.deleted === 'me' || r.kind === 'delete') continue;
+        out.push(r);
+        if (out.length > n) return { rows: out, hasMore: true };
+      }
+      if (rows.length <= n) return { rows: out, hasMore: false };
+      before = rows[rows.length - 1]!.seq;
+    }
   }
 
   // ---- receipts, acks, reads ------------------------------------------------------------------------
@@ -1015,6 +1250,7 @@ export class MessageService {
       body: rec.body,
       state: rec.state,
       reason: rec.reason,
+      deleted: rec.deleted === 'all' ? true : undefined,
       status: rec.outgoing ? outgoingStatus(rec.seq, members, this.c.session.userId) : undefined,
     };
   }
@@ -1024,7 +1260,7 @@ export class MessageService {
   }
 
   private outboxViews(chatId: string): MessageView[] {
-    return [...this.c.outbox.values()].filter((o) => o.chatId === chatId).sort((a, b) => a.ordinal - b.ordinal).map((o) => this.outboxView(o));
+    return [...this.c.outbox.values()].filter((o) => o.chatId === chatId && o.body.t !== 'delete').sort((a, b) => a.ordinal - b.ordinal).map((o) => this.outboxView(o));
   }
 
   async loadLatest(chatId: string, n: number): Promise<MessagePage> {
@@ -1032,8 +1268,7 @@ export class MessageService {
     // Snapshot the outbox BEFORE reading the store: a message moving outbox -> store in between then shows up in both and is
     // de-duplicated below, instead of vanishing from this page.
     const pending = this.outboxViews(chatId);
-    const rows = await this.c.store.queryMessages(chatId, { limit: n + 1, order: 'desc' });
-    const hasMore = rows.length > n;
+    const { rows, hasMore } = await this.visibleDesc(chatId, undefined, n);
     const kept = rows.slice(0, n);
     const ids = new Set(kept.map((r) => r.clientMsgId));
     const stored = kept.reverse().map((r) => this.view(r));
@@ -1042,8 +1277,8 @@ export class MessageService {
 
   async loadBefore(chatId: string, beforeSeq: number, n: number): Promise<MessagePage> {
     if (!this.c.chats.has(chatId)) throw new EngineError('NOT_FOUND');
-    const rows = await this.c.store.queryMessages(chatId, { beforeSeq, limit: n + 1, order: 'desc' });
-    return { messages: rows.slice(0, n).reverse().map((r) => this.view(r)), hasMore: rows.length > n };
+    const { rows, hasMore } = await this.visibleDesc(chatId, beforeSeq, n);
+    return { messages: rows.slice(0, n).reverse().map((r) => this.view(r)), hasMore };
   }
 
   async setDraft(chatId: string, text: string): Promise<void> {

@@ -16,7 +16,7 @@ vi.mock('./core', async () => {
 });
 vi.mock('./loader', () => ({ startCall: h.startCall }));
 
-import { callsAvailable, inCall } from './host';
+import { callsAvailable, directOnly, inCall } from './host';
 import { CallButtons } from './CallButtons';
 import { CallBubble } from './CallBubble';
 import { CallScreen } from './CallScreen';
@@ -47,6 +47,7 @@ beforeEach(() => {
   setDict({});
   callsAvailable.value = true;
   inCall.value = false;
+  directOnly.value = false;
   h.startCall.mockClear();
   Object.values(h.mgr).forEach((f) => f.mockClear());
   st({});
@@ -160,5 +161,28 @@ describe('direct connection setting', () => {
     r.unmount();
     callsAvailable.value = false;
     expect(render(<DirectToggle />).container.querySelector('input')).toBeNull();
+  });
+});
+
+describe('STUN-only (direct) mode in the UI', () => {
+  it('settings show a read-only line instead of the toggle', () => {
+    directOnly.value = true;
+    const r = render(<DirectToggle />);
+    expect(r.container.querySelector('input')).toBeNull();
+    expect(screen.getByText('Calls connect directly: the other person can see your IP address.')).toBeTruthy();
+  });
+  it('the end screen explains a direct connection failure; a plain failure keeps "Connection lost"', () => {
+    st({ phase: 'ended', endReason: 'failed', directFailed: true, chatId: 'c1', peerUserId: 'peer' });
+    const a = render(<CallScreen />);
+    expect(screen.getByRole('status').textContent).toBe('Could not connect directly. One of the phones is on a network that does not allow it (often mobile data). Try Wi-Fi.');
+    a.unmount();
+    st({ phase: 'ended', endReason: 'failed', directFailed: false, chatId: 'c1', peerUserId: 'peer' });
+    render(<CallScreen />);
+    expect(screen.getByRole('status').textContent).toBe('Connection lost');
+  });
+  it('the history records it as an ordinary failed call', () => {
+    recordOutcome('cid', { reason: 'failed', outgoing: true, durationMs: 0 });
+    render(<CallBubble msg={{ kind: 'call', outgoing: true, body: { v: 1, t: 'call', callId: 'cid', callKey: 'k', video: false } } as never} />);
+    expect(screen.getByText('Voice call')).toBeTruthy();
   });
 });

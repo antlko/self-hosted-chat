@@ -63,7 +63,7 @@ export function CallScreen() {
   else if (s.phase === 'connecting') status = ct('connecting');
   else if (s.phase === 'reconnecting') status = ct('reconnecting');
   else if (s.phase === 'active') status = s.startedAt ? fmtDuration(Math.max(0, Math.floor((now - s.startedAt) / 1000))) : '';
-  else if (ending) status = s.endReason === 'denied' ? ct(s.video ? 'cam' : 'mic') : ct(END_TEXT[s.endReason ?? 'hangup'] ?? 'ended');
+  else if (ending) status = s.endReason === 'denied' ? ct(s.video ? 'cam' : 'mic') : ct(s.endReason === 'failed' && s.directFailed ? 'directFailed' : (END_TEXT[s.endReason ?? 'hangup'] ?? 'ended'));
 
   const showVideo = s.video && !!s.remoteStream && (s.phase === 'active' || s.phase === 'reconnecting');
   const retryPlay = () => {

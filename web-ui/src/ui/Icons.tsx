@@ -48,6 +48,13 @@ export const IconShare = (p: P) => (
     <path d="M12 15V4M8 8l4-4 4 4M5 13v5a2 2 0 002 2h10a2 2 0 002-2v-5" />
   </svg>
 );
+export const IconMore = (p: P) => (
+  <svg {...base} {...p} class={ic(p, 'icon')} fill="currentColor" stroke="none">
+    <circle cx="5" cy="12" r="2" />
+    <circle cx="12" cy="12" r="2" />
+    <circle cx="19" cy="12" r="2" />
+  </svg>
+);
 export const IconDown = (p: P) => (
   <svg {...base} {...p} class={ic(p, 'icon')}>
     <path d="M6 9l6 6 6-6" />

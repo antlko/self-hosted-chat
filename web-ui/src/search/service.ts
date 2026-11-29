@@ -30,6 +30,10 @@ export interface TextSource {
   get(chatId: string, seq: number): Promise<MsgLite | undefined>;
   /** Decrypted messages committed by the engine. */
   onStored(cb: (chatId: string, msgs: MsgLite[]) => void): () => void;
+  /** Messages erased by "delete for me / for everyone": their index entries must go. `pendingRemovals` is durable (a delete can arrive while the index is closed). */
+  pendingRemovals?(): Promise<{ chatId: string; seqs: number[] }[]>;
+  ackRemovals?(chatId: string, seqs: number[]): Promise<void>;
+  onDeleted?(cb: (chatId: string, seqs: number[]) => void): () => void;
 }
 
 export type ServiceState = 'off' | 'starting' | 'ready' | 'locked' | 'failed';
@@ -148,13 +152,35 @@ export class SearchService {
         return;
       }
       this.client = client;
-      this.unsub = this.d.source.onStored((chatId, msgs) => this.onStored(chatId, msgs));
+      // erase what was deleted while the index was closed BEFORE anything can be searched
+      for (const { chatId, seqs } of (await this.d.source.pendingRemovals?.()) ?? []) await this.removeDocs(client, chatId, seqs);
+      if (gen !== this.gen) return; // teardown/wipe ran meanwhile and already closed this client
+      const offStored = this.d.source.onStored((chatId, msgs) => this.onStored(chatId, msgs));
+      const offDeleted = this.d.source.onDeleted?.((chatId, seqs) => {
+        for (const q of seqs) this.pending.get(chatId)?.delete(q);
+        this.live = this.live.then(() => this.removeDocs(client, chatId, seqs)).catch((e) => this.failed(e));
+      });
+      this.unsub = () => {
+        offStored();
+        offDeleted?.();
+      };
       this.state.value = 'ready';
       void this.backfill(gen);
     } catch (e) {
       this.state.value = 'failed';
       throw e;
     }
+  }
+
+  private async removeDocs(c: IndexClient, chatId: string, seqs: number[]): Promise<void> {
+    for (const seq of seqs) {
+      await c.remove(chatId, seq);
+      this.cache.delete(`${chatId}:${seq}`);
+    }
+    const g = await c.flush(); // durable before the removal is acknowledged
+    this.d.gens?.set(g);
+    await this.d.source.ackRemovals?.(chatId, seqs);
+    this.indexed.value++;
   }
 
   private onStored(chatId: string, msgs: MsgLite[]): void {

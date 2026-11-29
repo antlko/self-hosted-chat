@@ -42,6 +42,27 @@ class FakeSource implements TextSource {
   emit(chatId: string, m: MsgLite[]): void {
     for (const l of this.listeners) l(chatId, m);
   }
+  /** Durable removal log (what the engine keeps for rows deleted while the index was closed). */
+  removals = new Map<string, number[]>();
+  deletedListeners = new Set<(chatId: string, seqs: number[]) => void>();
+  async pendingRemovals() {
+    return [...this.removals].map(([chatId, seqs]) => ({ chatId, seqs: [...seqs] }));
+  }
+  async ackRemovals(chatId: string, seqs: number[]) {
+    const left = (this.removals.get(chatId) ?? []).filter((q) => !seqs.includes(q));
+    if (left.length) this.removals.set(chatId, left);
+    else this.removals.delete(chatId);
+  }
+  onDeleted(cb: (chatId: string, seqs: number[]) => void) {
+    this.deletedListeners.add(cb);
+    return () => this.deletedListeners.delete(cb);
+  }
+  erase(chatId: string, seq: number, log = true): void {
+    const m = this.msgs.get(chatId)!.find((x) => x.seq === seq)!;
+    m.text = null;
+    if (log) this.removals.set(chatId, [...(this.removals.get(chatId) ?? []), seq]);
+    for (const l of this.deletedListeners) l(chatId, [seq]);
+  }
 }
 
 const sealMaster = (acct: number) => async (p: Uint8Array) => Uint8Array.from([acct, ...p]);
@@ -248,6 +269,36 @@ describe('SearchService', () => {
     source.emit('a', [m]);
     await svc.flushNow();
     expect((await svc.search('m2 ')).rows).toHaveLength(1);
+  });
+});
+
+describe('deleted messages leave the index', () => {
+  it('a live delete removes the entry and acknowledges the durable log', async () => {
+    const { svc, source } = setup();
+    source.add('a', 5, (s) => (s === 3 ? 'unique quokka words' : `filler ${s}`));
+    await svc.start();
+    await idleDone(svc);
+    expect((await svc.search('quokka')).rows).toHaveLength(1);
+    source.erase('a', 3);
+    await until(() => source.removals.size === 0);
+    expect((await svc.search('quokka')).rows).toHaveLength(0);
+  });
+
+  it('a delete that happened while the index was closed is applied before the first query, even though the backfill thinks the range is done', async () => {
+    const source = new FakeSource();
+    const storage = new MemoryIndexStorage();
+    const first = setup({ source, storage });
+    source.add('a', 5, (s) => (s === 3 ? 'unique quokka words' : `filler ${s}`));
+    await first.svc.start();
+    await idleDone(first.svc);
+    await first.svc.lock();
+    source.erase('a', 3); // closed: only the durable log remembers
+    expect(source.removals.get('a')).toEqual([3]);
+    const second = setup({ source, storage });
+    await second.svc.start();
+    await idleDone(second.svc);
+    expect((await second.svc.search('quokka')).rows).toHaveLength(0);
+    expect(source.removals.size).toBe(0);
   });
 });
 

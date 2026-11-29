@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const h = vi.hoisted(() => ({ turnCredentials: vi.fn() }));
 vi.mock('../../app/state', () => ({ engine: { turnCredentials: h.turnCredentials } }));
 
-import { callsAvailable, probeTurn, turnProvider } from './host';
+import { callsAvailable, directOnly, probeTurn, turnProvider } from './host';
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const api = (status: number) => Object.assign(new Error('x'), { status });
@@ -12,6 +12,7 @@ beforeEach(() => {
   h.turnCredentials.mockReset();
   callsAvailable.value = true;
   turnProvider.unavailable = false;
+  directOnly.value = false;
 });
 
 describe('probeTurn (server without TURN / unreachable server)', () => {
@@ -36,5 +37,16 @@ describe('probeTurn (server without TURN / unreachable server)', () => {
     probeTurn();
     await flush();
     expect(callsAvailable.value).toBe(true);
+  });
+  it('keeps the buttons in STUN-only mode and records that the mode is direct', async () => {
+    h.turnCredentials.mockResolvedValue({ username: '', password: '', ttl: 3600, urls: ['stun:s:3478'], direct: true });
+    await turnProvider.get(true); // the provider caches credentials across tests
+    probeTurn();
+    await flush();
+    expect(callsAvailable.value).toBe(true);
+    expect(directOnly.value).toBe(true);
+    h.turnCredentials.mockResolvedValue({ username: 'u', password: 'p', ttl: 3600, urls: ['turn:x'] });
+    await turnProvider.get(true);
+    expect(directOnly.value).toBe(false);
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'preact/hooks';
 import { chats, connection, engine } from '../../app/state';
-import { goBack, navigate } from '../../app/router';
+import { goBack, navigate, parse, path } from '../../app/router';
 import { toast } from '../../app/toast';
 import type { ChatSummary } from '../../engine';
 import { plural, t } from '../../i18n';
@@ -85,7 +85,7 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
       </header>
       <div class="chat-body">
         {chat.state === 'active' || chat.lastMessage ? <MessageList key={chatId} chat={chat} apiRef={api} /> : <div class="vl" />}
-        {chat.waitingForJoin && !closed && (
+        {chat.waitingForJoin && !closed && parse(path.value).name === 'chat' && (
           <div class="waiting-cta">
             <button type="button" class="btn primary" onClick={() => navigate(`/c/${encodeURIComponent(chatId)}/invite`)}>
               <IconShare />

@@ -74,16 +74,26 @@ export interface CallBody {
   callKey: string;
   video: boolean;
 }
+/** "Delete for everyone": asks every member to replace the listed messages (clientMsgIds) of THIS chat by a tombstone. Honoured only from the original sender. */
+export interface DeleteBody {
+  v: 1;
+  t: 'delete';
+  ids: string[];
+}
+export const MAX_DELETE_IDS = 50;
 export interface UnknownBody {
   v: 1;
   t: 'unknown';
 }
 
-export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | PhotoBody | FileBody | VoiceBody | UnknownBody;
+export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | PhotoBody | FileBody | VoiceBody | DeleteBody | UnknownBody;
 export type MessageKind = MessageBody['t'];
 
 /** Kinds that count for unread badges and last-message previews. */
 export const PREVIEWABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'call']);
+
+/** Kinds a user can delete (text and attachments). Calls, meta, profile, member_add, delete are protocol/system messages. */
+export const DELETABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice']);
 
 /** Server envelope limit is 64 KiB; keep JSON comfortably below it after 256 B padding + 90 B overhead. */
 export const MAX_BODY_BYTES = 60_000;
@@ -196,6 +206,12 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
     }
     case 'call':
       return isStr(o.callId) && isStr(o.callKey) && typeof o.video === 'boolean' ? { v: 1, t: 'call', callId: o.callId, callKey: o.callKey, video: o.video } : null;
+    case 'delete': {
+      const ids = o.ids;
+      if (!Array.isArray(ids) || ids.length < 1 || ids.length > MAX_DELETE_IDS) return { v: 1, t: 'unknown' };
+      if (!ids.every((x) => isStr(x) && UUID_RE.test(x))) return { v: 1, t: 'unknown' };
+      return { v: 1, t: 'delete', ids: [...new Set(ids as string[])] };
+    }
     case 'photo':
       return decodePhoto(o);
     case 'file':
@@ -205,6 +221,14 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
     default:
       return { v: 1, t: 'unknown' };
   }
+}
+
+/** Every media id a body references (for cache purge / best-effort blob deletion). */
+export function mediaIdsOf(b: MessageBody | null): string[] {
+  if (!b) return [];
+  if (b.t === 'photo') return [b.mediaId, ...(b.more ?? []).map((m) => m.mediaId)];
+  if (b.t === 'file' || b.t === 'voice') return [b.mediaId];
+  return [];
 }
 
 /** Short text for chat-list previews and notifications. */

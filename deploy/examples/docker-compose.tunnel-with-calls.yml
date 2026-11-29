@@ -4,6 +4,8 @@
 #   chat.example.com  -> through the tunnel (to port 7772)
 #   turn.example.com  -> DNS only (grey cloud) A record to this server's public IP; Cloudflare cannot carry TURN.
 # Firewall / port forward to this server: 3478 tcp+udp, 49152-49551 udp (coturn uses the host network).
+# Cannot open any port? Drop coturn and TURN_* from this file and set STUN_URLS=stun:stun.cloudflare.com:3478 on the chat service instead
+# (direct calls, no relay; see README "No ports at all: calls without TURN" and docs/CALLS.md).
 services:
   chat:
     container_name: chat-app

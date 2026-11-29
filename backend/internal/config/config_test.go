@@ -50,3 +50,33 @@ func TestOverrides(t *testing.T) {
 		t.Fatalf("want DATABASE_URL error, got %v", err)
 	}
 }
+
+func TestStunURLs(t *testing.T) {
+	ok := map[string][]string{
+		"":                              nil,
+		"stun:stun.cloudflare.com:3478": {"stun:stun.cloudflare.com:3478"},
+		"stun:example.com":              {"stun:example.com"},
+		"stuns:example.com:5349":        {"stuns:example.com:5349"},
+		"stun:[2001:db8::1]:3478":       {"stun:[2001:db8::1]:3478"},
+		"stun:192.0.2.1:1, stun:b.example:65535 ,,": {"stun:192.0.2.1:1", "stun:b.example:65535"},
+		"stun:a:1,stun:b:2,stun:c:3,stun:d:4":       {"stun:a:1", "stun:b:2", "stun:c:3", "stun:d:4"},
+	}
+	for in, want := range ok {
+		c, err := FromLookup(lookup(map[string]string{"DATABASE_URL": "x", "STUN_URLS": in}))
+		if err != nil || strings.Join(c.StunURLs, "|") != strings.Join(want, "|") {
+			t.Errorf("%q: got %v, %v; want %v", in, c.StunURLs, err, want)
+		}
+	}
+	bad := []string{
+		"turn:example.com:3478", "turns:example.com:5349", "http://example.com", "example.com:3478", "stun:", "stun::3478",
+		"stun:example.com:0", "stun:example.com:65536", "stun:example.com:abc", "stun:example.com:", "stun:example.com:-1",
+		"stun:user:pw@example.com:3478", "stun:example.com?transport=udp", "stun:exa mple.com:3478", "stun:example.com:34 78",
+		"stun:a:1,stun:b:2,stun:c:3,stun:d:4,stun:e:5", "stun:2001:db8::1", "stun:[::1", "stun:[nothex]:3478", "stun:ex_ample.com",
+		"stun:a:1,turn:b:2",
+	}
+	for _, in := range bad {
+		if _, err := FromLookup(lookup(map[string]string{"DATABASE_URL": "x", "STUN_URLS": in})); err == nil || !strings.Contains(err.Error(), "STUN_URLS") {
+			t.Errorf("%q: expected a STUN_URLS error, got %v", in, err)
+		}
+	}
+}

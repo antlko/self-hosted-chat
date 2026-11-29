@@ -17,7 +17,7 @@ import type { Ctx } from './ctx';
 import { KeyService } from './keys';
 import { MessageService } from './messages';
 import type { MessageBody } from './body';
-import type { ChatSummary, ConnectionState, EngineEvents, EngineOptions, InvitePreview, MessagePage, SafetyInfo } from './types';
+import type { ChatSummary, ConnectionState, DeleteResult, EngineEvents, EngineOptions, InvitePreview, MessagePage, SafetyInfo } from './types';
 import { type LockHandle, type LockProvider, defaultLocks, noLocks } from './locks';
 import { Emitter, KeyedMutex, Pacer, type Unsubscribe, b64, realTimers, unb64 } from './util';
 
@@ -751,6 +751,32 @@ export class Engine {
     this.guard();
     return this.ctx.msgs.discard(clientMsgId);
   }
+  /**
+   * "Delete for me": erases the messages on THIS device only (ids = clientMsgIds of stored messages, 1..200). Nothing is sent.
+   * Resolves with one outcome per distinct id; unknown / system / undecryptable rows are reported, never thrown.
+   * Emits `messages` (updated), `deleted` (search index + media cache must forget the rows) and `chats`.
+   */
+  deleteMessagesForMe(chatId: string, ids: string[]): Promise<DeleteResult[]> {
+    this.guard();
+    return this.ctx.msgs.deleteForMe(chatId, ids);
+  }
+  /**
+   * "Delete for everyone": own, already sequenced messages only. Queues a `delete` message (outbox, resent byte-for-byte) and then
+   * replaces the rows with tombstones locally. Per id: 'deleted' | 'not-own' | 'not-sent' (still in the outbox) | 'not-deletable' | 'not-found'.
+   * Throws EngineError for chat-level problems only (NOT_FOUND, CHAT_CLOSED, KEY_CHANGE_BLOCKED, PASSIVE_TAB, BAD_ARGUMENT); then nothing changed.
+   */
+  deleteMessagesForEveryone(chatId: string, ids: string[]): Promise<DeleteResult[]> {
+    this.guard();
+    return this.ctx.msgs.deleteForEveryone(chatId, ids);
+  }
+  /** Search-index removals not yet acknowledged (durable: a delete can arrive while the index is closed). */
+  pendingIndexRemovals(): Promise<{ chatId: string; seqs: number[] }[]> {
+    return this.ctx.msgs.listIndexRemovals();
+  }
+  ackIndexRemovals(chatId: string, seqs: number[]): Promise<void> {
+    this.guard();
+    return this.ctx.msgs.ackIndexRemovals(chatId, seqs);
+  }
   /** Newest `n` stored messages ascending + outbox messages last. */
   loadLatest(chatId: string, n: number): Promise<MessagePage> {
     return this.ctx.msgs.loadLatest(chatId, n);
@@ -821,7 +847,7 @@ export class Engine {
   }
 
   /** Short-lived TURN credentials (404 -> ApiError when the server has no TURN). */
-  turnCredentials(): Promise<{ username: string; password: string; ttl: number; urls: string[] }> {
+  turnCredentials(): Promise<{ username: string; password: string; ttl: number; urls: string[]; direct?: boolean }> {
     return this.ctx.api.turn();
   }
 

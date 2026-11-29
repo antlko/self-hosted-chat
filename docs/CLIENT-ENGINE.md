@@ -89,6 +89,7 @@ Profile / calls: `getProfile`, `setProfile({name, avatar?})` (sent encrypted int
 | `rotation` | `{chatId, reason, skId}` | diagnostics |
 | `call` | `{fromUser, fromDevice, callId, blob}` | S7 signalling (opaque) |
 | `error` | `{code, message, chatId?, ref?}` | non-fatal; never contains secrets |
+| `deleted` | `{chatId, mode: 'me'\|'all', seqs, clientMsgIds, mediaIds}` | rows were turned into tombstones (local delete, or a valid received delete): forget their search entries and cached media, patch lists. Only for rows that really changed. (`messages` `updated` is emitted as well.) |
 
 Events are coarse invalidations: re-query the engine (it keeps chat/member/contact/outbox state in memory; messages come from the store).
 
@@ -230,6 +231,15 @@ Features never reach into the engine. `engine.internals` (the raw context) is a 
 | `accountGone` (getter) + event | `'missing'` \| `'disabled'` \| `null`. Set when the server no longer accepts this device: `403 disabled` at once (the answer comes only after a valid signature), or `401 invalid_credentials` on **3 consecutive silent logins, each with a fresh challenge**. A single 401 can be benign (the server restarted and lost the in-memory nonce, a replayed or expired nonce), so one or two never count. Network errors, 5xx, 429, `origin_denied`, a proxy's own 401 (no `invalid_credentials` body), a login in a locked app (none is tried) and any success reset the streak (`missing` clears itself on the next successful login). All silent logins go through one single-flight path (`ensureSession` and the REST re-auth). The UI (`App.tsx`, `features/onboarding/AccountGone.tsx`) shows one sentence and one button that runs the erase. |
 | `deleteAccount()` -> `'deleted'` \| `'no-session'` \| `'last-admin'` \| `'offline'` | `DELETE /api/me` with the session cookie only, so it works WHILE LOCKED (no keys). Never throws. 401: when unlocked one silent login is tried and the call repeated, when locked none (no keys) -> `'no-session'`. `400 last_admin` -> `'last-admin'` (nothing changes). Network error or any other server answer -> `'offline'`. On `'deleted'` the engine stops (the server closed the socket; no "disabled" is announced). It does not erase the device: `src/app/erase.ts::deleteAccountAndErase()` does that afterwards (also for `'no-session'`/`'offline'`, with a one-time note on the first-run screen that the server account could not be removed). |
 | `onWipe(hook)` -> unsubscribe | Runs inside `logoutAndWipe()` after `stop()` and BEFORE the server session is closed and the local store is cleared; hooks run in registration order, a throwing hook never blocks the logout. Used by search (index deletion) and notifications (push unsubscribe). |
+
+### Deleting messages
+| Method | Semantics |
+|---|---|
+| `deleteMessagesForMe(chatId, ids)` -> `DeleteResult[]` | Local only, nothing is sent; any stored text/photo/file/voice message, own or received (also in a closed chat). The row becomes a hidden tombstone (`deleted: 'me'`, body/envelope erased): it is not returned by `loadLatest/loadBefore`, is not resurrected by a re-ingest of the same seq, no longer counts for unread and no longer feeds the chat preview. |
+| `deleteMessagesForEveryone(chatId, ids)` -> `DeleteResult[]` | Own, already sequenced messages only. Queues one `delete` body per 50 ids through the normal outbox (offline-safe, resent byte-for-byte), then writes the tombstones (`deleted: 'all'`, `MessageView.deleted = true`, body null, kind `unknown`). Per-id outcome `deleted` / `not-found` (unknown or already deleted) / `not-deletable` (calls, system rows, undecryptable) / `not-own` / `not-sent` (still in the outbox: no seq yet). Throws `EngineError` only for chat-level problems (`NOT_FOUND`, `BAD_ARGUMENT`, `CHAT_CLOSED`, `KEY_CHANGE_BLOCKED`, `PASSIVE_TAB`) and then nothing changed. |
+| `pendingIndexRemovals()` / `ackIndexRemovals(chatId, seqs)` | Durable list of search-index entries to erase (a delete can arrive while the index is closed); the search service drains it on start and acknowledges after a flush. |
+
+Chat preview and unread after a delete: the preview falls back to the newest remaining previewable message (looking back at most 300 rows; none -> no preview), `unread` drops by the deleted unread messages. `delete` control messages are never listed, never count for unread/preview and carry no indexable text. Late-arriving targets of a received delete never reach `stored` or the search index with content. The bubble of a tombstone has no actions; features (search, media cache) react to the `deleted` event.
 
 Jump-to-message needs no engine support: search results open the chat window around a seq with the existing `loadBefore(chatId, seq + 1, n)`.
 

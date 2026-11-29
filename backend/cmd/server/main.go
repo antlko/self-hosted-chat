@@ -123,6 +123,7 @@ func run() error {
 		PublicURL:           publicURL,
 		TurnSecret:          env("TURN_SECRET"),
 		TurnURLs:            turnURLs,
+		StunURLs:            cfg.StunURLs,
 		TrustProxy:          trustProxy(env("TRUST_PROXY")),
 		TrustCFConnectingIP: strings.EqualFold(env("TRUST_CF_CONNECTING_IP"), "true"),
 	})

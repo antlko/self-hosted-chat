@@ -29,6 +29,8 @@ services:
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
       # Calls: TURN_SECRET is shared with the coturn service (empty = /api/turn answers turn_disabled).
       TURN_SECRET: ${TURN_SECRET:-}
+      # Calls without TURN (no ports to open): a public STUN server, e.g. stun:stun.cloudflare.com:3478. Used only while TURN_SECRET is empty.
+      STUN_URLS: ${STUN_URLS:-}
       TURN_URLS: ${TURN_URLS:-turns:${DOMAIN:-}:${TURN_TLS_PORT:-5349}?transport=tcp,turn:${DOMAIN:-}:3478?transport=udp,turn:${DOMAIN:-}:3478?transport=tcp}
       # Used for the admin setup link in the log. Empty values below mean "use the built-in default".
       PUBLIC_URL: ${PUBLIC_URL:-${DOMAIN:+https://${DOMAIN}}} # Cloudflare Tunnel: set PUBLIC_URL (DOMAIN is then the TURN host)

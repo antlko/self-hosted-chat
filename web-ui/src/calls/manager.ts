@@ -61,6 +61,10 @@ interface Sess {
   iceBatch: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }[];
   timers: Record<'ring' | 'connect' | 'iceFlush' | 'grace' | 'budget' | 'attempt' | 'refresh', unknown>;
   negotiating: boolean;
+  /** STUN-only mode (from the credentials the peer connection was built with). */
+  direct: boolean;
+  /** ICE never connected while in STUN-only mode (drives the end-screen message only). */
+  directFailed: boolean;
   done: boolean;
 }
 
@@ -124,6 +128,8 @@ export class CallManager {
       iceBatch: [],
       timers: { ring: null, connect: null, iceFlush: null, grace: null, budget: null, attempt: null, refresh: null },
       negotiating: false,
+      direct: false,
+      directFailed: false,
       done: false,
     };
   }
@@ -268,7 +274,7 @@ export class CallManager {
     }
     if (s.done) return;
     this.send(s, { t: 'accept' });
-    this.timer(s, 'connect', CONNECT_TIMEOUT_MS, () => this.fail(s));
+    this.timer(s, 'connect', CONNECT_TIMEOUT_MS, () => this.failConnect(s));
     this.drainEarly(s);
   }
 
@@ -363,7 +369,7 @@ export class CallManager {
         this.d.clearTimer(s.timers.ring);
         this.set({ phase: 'connecting' });
         await this.attachPeer(s);
-        this.timer(s, 'connect', CONNECT_TIMEOUT_MS, () => this.fail(s));
+        this.timer(s, 'connect', CONNECT_TIMEOUT_MS, () => this.failConnect(s));
         await this.negotiate(s, false);
         return;
       case 'decline':
@@ -435,6 +441,7 @@ export class CallManager {
     if (s.done) return;
     const pc = this.d.createPeer(rtcConfig(creds, this.d.iceMode()));
     s.pc = pc;
+    s.direct = !!creds.direct;
     for (const t of s.local?.getTracks() ?? []) pc.addTrack(t, s.local!);
     pc.onicecandidate = (e) => {
       if (s.done) return;
@@ -454,7 +461,7 @@ export class CallManager {
       this.set({ remoteStream: r });
     };
     pc.oniceconnectionstatechange = () => this.onIce(s, pc.iceConnectionState);
-    this.scheduleRefresh(s);
+    if (!s.direct) this.scheduleRefresh(s); // STUN-only credentials never expire: no needless ICE restart in a running call
   }
 
   private flushBatch(s: Sess): void {
@@ -489,7 +496,7 @@ export class CallManager {
       if (this.state.startedAt !== null) this.timer(s, 'grace', 2500, () => this.startReconnect(s));
     } else if (st === 'failed') {
       if (this.state.startedAt !== null) this.startReconnect(s);
-      else this.fail(s);
+      else this.failConnect(s);
     }
   }
 
@@ -611,6 +618,13 @@ export class CallManager {
     this.finish(s, 'failed');
   }
 
+  /** ICE never connected (failed or 30 s timeout). In STUN-only mode the end screen explains that the two networks cannot reach each other. */
+  private failConnect(s: Sess): void {
+    if (s.done) return;
+    if (s.direct && this.state.startedAt === null) s.directFailed = true;
+    this.fail(s);
+  }
+
   private finish(s: Sess, reason: EndReason): void {
     if (s.done) return;
     s.done = true;
@@ -623,7 +637,7 @@ export class CallManager {
     const startedAt = this.state.startedAt;
     const durationMs = startedAt ? this.d.now() - startedAt : 0;
     this.early.delete(s.callId);
-    if (this.sess === s) this.set({ phase: 'ended', endReason: reason, localStream: null, remoteStream: null });
+    if (this.sess === s) this.set({ phase: 'ended', endReason: reason, directFailed: reason === 'failed' && s.directFailed, localStream: null, remoteStream: null });
     this.d.record(s.callId, { reason, outgoing: s.outgoing, durationMs });
   }
 }

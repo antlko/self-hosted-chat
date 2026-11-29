@@ -40,6 +40,11 @@ export function setDirectConnection(on: boolean): void {
 }
 
 export function rtcConfig(creds: TurnCreds, mode: IceMode): RTCConfiguration {
+  if (creds.direct) {
+    // STUN only: no credentials, no relay is possible, so the saved relay-only setting cannot apply. Only stun:/stuns: entries are used.
+    const urls = creds.urls.filter((u) => /^stuns?:/i.test(u));
+    return { iceServers: urls.length ? [{ urls }] : [], iceTransportPolicy: 'all', bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require', iceCandidatePoolSize: 0 };
+  }
   return {
     iceServers: [{ urls: creds.urls, username: creds.username, credential: creds.password }],
     iceTransportPolicy: mode,

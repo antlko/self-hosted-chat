@@ -59,6 +59,9 @@ Open order: length checks (`10+272+64 <= len <= 10+(4MiB+272)+64`, `(len(ct)-16)
 skId (else SENDER_KEY_MISMATCH), verify signature (AUTH_FAILED), derive key (REPLAY / TOO_FAR_AHEAD), AEAD decrypt, unpad
 (failure = AUTH_FAILED), commit chain state. No partial plaintext is ever returned.
 
+### 5a. Body kind `delete` ("delete for everyone")
+Plaintext body (inside the sealed envelope above, no crypto change): `{"v":1,"t":"delete","ids":[clientMsgId,...]}`; 1..50 distinct lowercase UUID strings, anything else decodes as the lenient `unknown` kind. It is an ordinary sender-key message, so the envelope signature authenticates who sent it. **Receive rule (security-critical):** an id is applied only if the delete's authenticated sender (device AND user) equals the sender of the stored message with that `clientMsgId` IN THE SAME CHAT, and the target is a text/photo/file/voice message. Everything else is ignored silently. A delete that arrives before its target (or while the target is still undecryptable) is kept as an intent `(chatId, clientMsgId, deleter user/device, ts)` and checked against the target's real sender when the target is decrypted; intents are bounded (100 per deleter device, 2000 per chat, 120 days). The honoured effect is a tombstone: the row (chat, seq, clientMsgId, sender, ts) stays, body and envelope are erased, so a replay of the original is deduplicated by seq and cannot restore it. The server never sees any of this; it stays blind and unchanged.
+
 ## 6. Sender-key distribution (SKD)
 ```
 hdr  = 0x01 || 0x02 || chatId(16) || senderDev(16) || recipientDev(16) || spkId(u32) || E_pub(65)      (119 B)

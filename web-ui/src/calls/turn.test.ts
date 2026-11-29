@@ -59,3 +59,21 @@ describe('signal payloads', () => {
     expect(sdpFingerprints('v=0')).toEqual([]);
   });
 });
+
+describe('TurnProvider with STUN-only (direct) credentials', () => {
+  const direct = { username: '', password: '', ttl: 3600, urls: ['stun:s:3478'], direct: true };
+  it('caches, refreshes on the same 75 % schedule and passes the direct flag through', async () => {
+    let t = 0;
+    let n = 0;
+    const p = new TurnProvider(async () => (n++, direct), () => t);
+    expect((await p.get()).direct).toBe(true);
+    expect(p.nextRefreshIn()).toBe(3600 * 750);
+    t = 2000 * 1000;
+    await p.get();
+    expect(n).toBe(1);
+    t = 2800 * 1000;
+    await p.get();
+    expect(n).toBe(2);
+    expect(p.unavailable).toBe(false);
+  });
+});

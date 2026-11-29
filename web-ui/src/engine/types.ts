@@ -90,6 +90,9 @@ export interface EngineEvents {
   /** Message data changed for a chat. `added`: new rows; `updated`: existing rows changed (decrypted, failed, outbox state);
    *  `status`: only tick state changed (receipts, sent acks). */
   messages: { chatId: string; change: 'added' | 'updated' | 'status'; seqs: number[]; clientMsgIds: string[] };
+  /** Messages were turned into tombstones (delete for me / for everyone, local or received). Content, search entries and cached media of these rows must go.
+   *  `mediaIds` lists the attachments the erased bodies referenced. Only emitted for rows that were actually changed. */
+  deleted: { chatId: string; mode: 'me' | 'all'; seqs: number[]; clientMsgIds: string[]; mediaIds: string[] };
   /** Same batches as onMessagesStored. */
   stored: StoredBatch;
   /** A member's identity key changed. Sending to the listed chats is blocked until acceptKeyChange(userId). */
@@ -161,10 +164,24 @@ export interface MessageView {
   /** 'pending-decrypt': stored, waiting for the sender key; 'failed': could not be decrypted/verified (see reason). */
   state: MessageState;
   reason?: string;
+  /** Deleted for everyone: a tombstone ("Message deleted"); `body` is null and `kind` is 'unknown'. Messages deleted only for me are never returned. */
+  deleted?: boolean;
   /** Tick state; only for own messages. */
   status?: OutgoingStatus;
   /** Outbox failure code for status 'failed'. */
   failure?: string;
+}
+
+/** Per-id result of deleteMessagesForMe / deleteMessagesForEveryone. */
+export type DeleteOutcome =
+  | 'deleted'
+  | 'not-found' // unknown id in this chat, or already deleted
+  | 'not-deletable' // calls, group name, profile and similar system messages; messages that could not be decrypted
+  | 'not-own' // delete for everyone: only the sender may do it
+  | 'not-sent'; // delete for everyone: the message is still in the outbox (no seq yet)
+export interface DeleteResult {
+  clientMsgId: string;
+  outcome: DeleteOutcome;
 }
 
 export interface MessagePage {

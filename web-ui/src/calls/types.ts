@@ -26,6 +26,8 @@ export interface CallState {
   /** 'user' (front) or 'environment' (back); only meaningful with video. */
   facing: 'user' | 'environment';
   endReason: EndReason | null;
+  /** Local presentation only: the call never connected and we were in STUN-only (direct) mode. Not sent anywhere. */
+  directFailed: boolean;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
 }
@@ -42,6 +44,7 @@ export const IDLE: CallState = {
   cameraOff: false,
   facing: 'user',
   endReason: null,
+  directFailed: false,
   localStream: null,
   remoteStream: null,
 };
@@ -52,6 +55,8 @@ export interface TurnCreds {
   /** seconds */
   ttl: number;
   urls: string[];
+  /** STUN-only mode (the server has no TURN): no credentials, peer-to-peer only, the peer sees our IP address. */
+  direct?: boolean;
 }
 
 export const RING_TIMEOUT_MS = 45_000;

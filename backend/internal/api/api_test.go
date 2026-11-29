@@ -686,6 +686,39 @@ func TestTurnCredentials(t *testing.T) {
 	}
 }
 
+func TestTurnStunOnlyMode(t *testing.T) {
+	stun := []string{"stun:stun.example.com:3478"}
+	// STUN-only: no TURN_SECRET, STUN_URLS set -> 200 with no credentials, the direct flag, ttl 3600; still authenticated.
+	e := newEnv(t, withSetup, func(c *api.Config) { c.StunURLs = stun })
+	a := e.admin()
+	r := e.do("GET", "/api/turn", nil, a.token)
+	if r.Status != 200 || r.Body["username"] != "" || r.Body["password"] != "" || r.Body["ttl"].(float64) != 3600 || r.Body["direct"] != true {
+		t.Fatalf("stun-only: %v", r)
+	}
+	if u, _ := r.Body["urls"].([]any); len(u) != 1 || u[0] != stun[0] {
+		t.Fatalf("urls: %v", r.Body["urls"])
+	}
+	if r := e.do("GET", "/api/turn", nil, ""); r.Status != 401 {
+		t.Fatalf("unauth: %v", r)
+	}
+	// TURN wins: STUN_URLS is not added and there is no direct flag (relay-only default privacy stays).
+	e2 := newEnv(t, withSetup, func(c *api.Config) {
+		c.TurnSecret, c.TurnURLs, c.StunURLs = "s3cret", []string{"turn:example.com:3478"}, stun
+	})
+	r = e2.do("GET", "/api/turn", nil, e2.admin().token)
+	if _, has := r.Body["direct"]; r.Status != 200 || has || r.Body["username"] == "" {
+		t.Fatalf("turn mode: %v", r)
+	}
+	if u, _ := r.Body["urls"].([]any); len(u) != 1 || u[0] != "turn:example.com:3478" {
+		t.Fatalf("turn urls: %v", r.Body["urls"])
+	}
+	// neither: unchanged 404
+	e3 := newEnv(t, withSetup)
+	if r := e3.do("GET", "/api/turn", nil, e3.admin().token); r.Status != 404 || r.Body["error"] != "turn_disabled" {
+		t.Fatalf("none: %v", r)
+	}
+}
+
 func TestSessionSlidesAndDisableDropsWS(t *testing.T) {
 	e := newEnv(t, withSetup)
 	a := e.admin()

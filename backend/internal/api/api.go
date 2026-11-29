@@ -60,6 +60,7 @@ type Config struct {
 	PublicURL           string // for the setup link in the log
 	TurnSecret          string
 	TurnURLs            []string
+	StunURLs            []string // STUN-only calls (no TURN_SECRET): public STUN servers, no credentials
 	// TrustProxy: nil = auto (trust X-Forwarded-For only when the direct peer is loopback/private); true/false force.
 	TrustProxy *bool
 	// TrustCFConnectingIP: prefer CF-Connecting-IP (Cloudflare Tunnel mode); only honoured when the peer is trusted as above.

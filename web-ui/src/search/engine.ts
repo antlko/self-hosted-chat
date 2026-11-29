@@ -25,6 +25,13 @@ export function engineSource(engine: Engine): TextSource {
       const m = p.messages[0];
       return m && m.seq === seq ? lite(m) : undefined;
     },
+    pendingRemovals: () => engine.pendingIndexRemovals(),
+    ackRemovals: (chatId, seqs) => engine.ackIndexRemovals(chatId, seqs),
+    onDeleted(cb) {
+      return engine.subscribe((type, payload) => {
+        if (type === 'deleted') cb((payload as { chatId: string }).chatId, (payload as { seqs: number[] }).seqs);
+      });
+    },
     onStored(cb) {
       return engine.subscribe((type, payload) => {
         if (type !== 'stored') return;

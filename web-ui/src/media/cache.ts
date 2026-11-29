@@ -105,3 +105,11 @@ export function defaultBudget(): { maxBytes: number; maxEntries: number } {
 }
 
 export const mediaCache = new MediaCache(defaultBudget());
+
+/** Other per-media in-memory caches (e.g. decoded voice PCM) register here so a deleted message leaves nothing behind. */
+export const purgeHooks = new Set<(mediaId: string) => void>();
+/** The message that referenced `mediaId` was deleted: drop the decrypted blob / object URL and every derived cache. */
+export function purgeMedia(mediaId: string): void {
+  mediaCache.delete(mediaId);
+  for (const h of purgeHooks) h(mediaId);
+}

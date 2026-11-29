@@ -307,6 +307,83 @@
 .msg.failed .bubble {
   cursor: pointer;
 }
+/* message actions: "..." button (never inflates the row: negative block margin), selected bubble, tombstone, menu */
+.bubble.can-act {
+  -webkit-touch-callout: none;
+}
+.msg-more {
+  flex: none;
+  align-self: center;
+  display: inline-grid;
+  place-items: center;
+  inline-size: 40px;
+  block-size: 40px;
+  margin-block: -6px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+}
+.msg.out .msg-more {
+  order: -1;
+}
+.msg-more:hover {
+  background: var(--hover);
+}
+@media (hover: hover) and (pointer: fine) {
+  .msg-more {
+    opacity: 0;
+  }
+  .msg:hover .msg-more,
+  .msg:focus-within .msg-more,
+  .msg-more[aria-expanded='true'] {
+    opacity: 1;
+  }
+}
+@media (hover: none), (pointer: coarse) {
+  .msg-more {
+    opacity: 0.75;
+  }
+}
+.msg.selected .bubble {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.msg.tomb .bubble {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 14px;
+  color: var(--text-2);
+  user-select: none;
+}
+.msg-menu {
+  position: fixed;
+  z-index: 40;
+  inline-size: 220px;
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25), inset 0 0 0 1px var(--line);
+}
+.msg-menu-item {
+  display: flex;
+  align-items: center;
+  inline-size: 100%;
+  min-block-size: 48px;
+  padding-inline: 14px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--danger);
+  font-size: 17px;
+  font-weight: 600;
+  text-align: start;
+}
+.msg-menu-item:hover,
+.msg-menu-item:focus-visible {
+  background: var(--hover);
+}
 .sender {
   font-weight: 600;
   font-size: 14px;
