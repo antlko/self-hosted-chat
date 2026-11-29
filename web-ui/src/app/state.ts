@@ -2,6 +2,7 @@ import { signal } from '@preact/signals';
 import { Engine, EngineError, openIdbStore, type ChatSummary, type ConnectionState } from '../engine';
 import { t } from '../i18n';
 import { loadEraseNote } from './eraseNote';
+import { presenceVersion } from './presence';
 import { navigate, parse, path } from './router';
 import { toast } from './toast';
 
@@ -154,6 +155,10 @@ function wire(e: Engine): void {
       }
       case 'connection':
         connection.value = (p as { state: ConnectionState }).state;
+        presenceVersion.value++;
+        break;
+      case 'presence':
+        presenceVersion.value++;
         break;
       case 'tabState':
         tabState.value = (p as { state: 'active' | 'passive' | 'unsupported' }).state;

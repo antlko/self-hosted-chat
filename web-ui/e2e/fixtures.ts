@@ -126,6 +126,12 @@ export async function send(u: User, text: string): Promise<void> {
   else await u.page.getByRole('button', { name: 'Send' }).click();
 }
 
+/** Chat-list hamburger -> side menu -> Settings (the header settings icon is gone). Works in en/ru/uk. */
+export async function openSettingsFromMenu(p: Page): Promise<void> {
+  await p.getByRole('button', { name: /^(Open menu|Открыть меню|Відкрити меню)$/ }).click();
+  await p.getByRole('dialog', { name: /^(Menu|Меню)$/ }).getByRole('button', { name: /^(Settings|Настройки|Налаштування)$/ }).click();
+}
+
 export const bubbles = (u: User) => u.page.locator('.msg .text');
 
 /** Establishes A (admin) <-> B direct chat through the real invite flow; both end up with the chat open. */

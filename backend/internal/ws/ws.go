@@ -32,6 +32,15 @@ type Options struct {
 	MaxStrikes  int           // rate-limit violations before the connection is closed (default 100)
 	HelloRate   rate.Limit    // hello frames per second per connection (default 1/30 s, i.e. ~2/min)
 	HelloBurst  int           // default 2
+	// Presence (optional) records last-activity times (docs/decisions/ADR-003-presence.md).
+	Presence ActivityRecorder
+}
+
+// ActivityRecorder is implemented by presence.Service: Activity is called for every inbound frame (the implementation throttles
+// its writes), Closed once when a connection ends.
+type ActivityRecorder interface {
+	Activity(deviceID string)
+	Closed(deviceID string)
 }
 
 // Handler is the /ws endpoint.
@@ -111,6 +120,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	c := &conn{h: h, ws: wsc, ctx: ctx, cl: cl, p: p}
 	defer h.o.Hub.Unregister(cl)
 	defer cl.Close()
+	if pr := h.o.Presence; pr != nil {
+		defer pr.Closed(p.DeviceID)
+	}
 
 	go c.writer()
 	cl.Send(enc(struct {
@@ -163,6 +175,9 @@ func (c *conn) readLoop() {
 			return
 		}
 		idle.Reset(c.h.o.IdleTimeout)
+		if pr := c.h.o.Presence; pr != nil {
+			pr.Activity(c.p.DeviceID)
+		}
 		if typ != websocket.MessageText {
 			_ = c.ws.Close(websocket.StatusUnsupportedData, "text frames only")
 			return

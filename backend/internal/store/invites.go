@@ -183,3 +183,37 @@ func (s *Store) JoinInvite(ctx context.Context, id []byte, userID string, proof 
 	})
 	return res, err
 }
+
+// InviteListItem is one live invite as listed to its creator (GET /api/invites). The secret is not known to the server.
+type InviteListItem struct {
+	ID        B64       `json:"id"`
+	Kind      string    `json:"kind"`
+	ChatID    *string   `json:"chatId"`
+	CreatedAt time.Time `json:"createdAt"`
+	ExpiresAt time.Time `json:"expiresAt"`
+	MaxUses   int       `json:"maxUses"`
+	Uses      int       `json:"uses"`
+}
+
+// MaxListedInvites caps ListInvites.
+const MaxListedInvites = 200
+
+// ListInvites returns the caller's OWN live invites (not revoked, not expired, not used up), newest first.
+func (s *Store) ListInvites(ctx context.Context, userID string) ([]InviteListItem, error) {
+	rows, err := s.Pool.Query(ctx, `SELECT id, kind, chat_id, created_at, expires_at, max_uses, uses FROM invites
+		WHERE created_by=$1 AND revoked_at IS NULL AND expires_at>now() AND uses<max_uses
+		ORDER BY created_at DESC, id LIMIT $2`, userID, MaxListedInvites)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []InviteListItem{}
+	for rows.Next() {
+		var it InviteListItem
+		if err := rows.Scan(&it.ID, &it.Kind, &it.ChatID, &it.CreatedAt, &it.ExpiresAt, &it.MaxUses, &it.Uses); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}

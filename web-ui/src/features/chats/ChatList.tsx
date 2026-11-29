@@ -1,10 +1,12 @@
-import { useLayoutEffect, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
+import { drawerOpen, initDrawer, openDrawer } from '../../app/drawer';
 import { chats, connection } from '../../app/state';
 import { navigate, parse, path } from '../../app/router';
 import { lang, t } from '../../i18n';
 import { createFlip } from '../../ui/flip';
 import { listHeaderExtras, listOverride } from '../../ui/extensions';
-import { IconPlus, IconSettings } from '../../ui/Icons';
+import { IconMenu, IconPlus } from '../../ui/Icons';
+import { Drawer } from './Drawer';
 import { ChatRow, onRowClick } from './ChatRow';
 
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -16,6 +18,8 @@ export function ChatList() {
   const selectedId = 'chatId' in route ? route.chatId : null;
   const ul = useRef<HTMLUListElement>(null);
   const flip = useRef(createFlip({ reduced: reducedMotion }));
+  const burger = useRef<HTMLButtonElement>(null);
+  useEffect(() => initDrawer(), []);
   const order = list.map((c) => c.chatId).join(',');
   const locale = lang.value;
   const offline = connection.value === 'waiting' || (typeof navigator !== 'undefined' && navigator.onLine === false);
@@ -30,10 +34,10 @@ export function ChatList() {
   return (
     <div class="chatlist">
       <header class="bar">
-        <h1>{t('chats.title')}</h1>
-        <button type="button" class="icon-btn" aria-label={t('settings.title')} onClick={() => navigate('/settings')}>
-          <IconSettings />
+        <button ref={burger} type="button" class="icon-btn" aria-label={t('menu.open')} aria-haspopup="dialog" aria-expanded={drawerOpen.value} onClick={openDrawer}>
+          <IconMenu />
         </button>
+        <h1>{t('chats.title')}</h1>
       </header>
       {listHeaderExtras.list().map((e) => (
         <e.component key={e.id} />
@@ -67,6 +71,7 @@ export function ChatList() {
           </button>
         </>
       )}
+      {drawerOpen.value && <Drawer trigger={burger} />}
     </div>
   );
 }

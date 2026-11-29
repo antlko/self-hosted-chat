@@ -9,6 +9,7 @@ import { IconBack, IconShare, IconShield } from '../../ui/Icons';
 import type { VListApi } from '../../ui/VirtualList';
 import { headerActions } from '../../ui/extensions';
 import { Composer } from '../composer/Composer';
+import { usePresenceText } from './usePresenceText';
 import { MessageList } from './MessageList';
 
 export function isVerified(chat: ChatSummary): boolean {
@@ -16,14 +17,14 @@ export function isVerified(chat: ChatSummary): boolean {
   return others.length > 0 && others.every((m) => (m.trust === 'verified' || m.trust === 'vouched') && !m.keyChanged);
 }
 
-function statusLine(chat: ChatSummary, conn: string): string {
+function statusLine(chat: ChatSummary, conn: string, presence = ''): string {
   if (chat.state === 'left') return t('chat.closedLeft');
   if (chat.state === 'removed') return t('chat.closedRemoved');
   if (chat.waitingForJoin) return t('chats.waiting');
   if (conn === 'waiting') return t('chat.offline');
   if (conn === 'connecting') return t('chat.connecting');
   if (chat.kind === 'group') return plural('chat.members', chat.members.filter((m) => !m.left).length);
-  return '';
+  return presence;
 }
 
 export function ChatView({ chatId, active }: { chatId: string; active: boolean }) {
@@ -36,6 +37,9 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
     engine.setOpenChat(chatId);
     return () => engine.setOpenChat(null);
   }, [chatId, active]);
+
+  const peer = chat && chat.kind === 'direct' && chat.state === 'active' ? chat.members.find((m) => !m.self && !m.left)?.userId : undefined;
+  const presence = usePresenceText(peer);
 
   if (!chat) return <div class="chatview" />;
   const title = chat.title ?? t('chats.untitled');
@@ -63,7 +67,7 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
           <Avatar id={chatId} name={title} size={40} />
           <span class="who-text">
             <span class="who-title"><bdi>{title}</bdi></span>
-            <span class="who-status">{statusLine(chat, conn)}</span>
+            <span class="who-status">{statusLine(chat, conn, presence)}</span>
           </span>
         </button>
         <div class="header-actions">

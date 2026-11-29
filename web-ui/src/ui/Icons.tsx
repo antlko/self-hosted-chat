@@ -83,3 +83,13 @@ export const IconLock = (p: P) => (
     <path d="M8 11V8a4 4 0 018 0v3" />
   </svg>
 );
+export const IconMenu = (p: P) => (
+  <svg {...base} {...p} class={ic(p, 'icon')}>
+    <path d="M4 6h16M4 12h16M4 18h16" />
+  </svg>
+);
+export const IconMoon = (p: P) => (
+  <svg {...base} {...p} class={ic(p, 'icon')}>
+    <path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z" />
+  </svg>
+);

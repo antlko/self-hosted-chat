@@ -1,7 +1,7 @@
 /** S7 calls e2e: two browser contexts, the real Go server and a REAL coturn container (see calls.globalSetup.ts). */
 import { execFileSync } from 'node:child_process';
 import { type Page } from '@playwright/test';
-import { createInvite, expect, pair, test as base, type User } from './fixtures';
+import { createInvite, expect, openSettingsFromMenu, pair, test as base, type User } from './fixtures';
 import { startCallStack } from './calls.stack';
 import type { Stack } from './stack';
 
@@ -112,7 +112,7 @@ test.describe('calls through a real coturn (fake media devices on Chromium, synt
       const stack = transport === 'udp' ? udp : tcp;
       const { a, b } = await pair(browser, stack);
       // B is on another screen when the call arrives: the incoming screen still takes over
-      await b.page.getByRole('button', { name: 'Settings' }).first().click();
+      await openSettingsFromMenu(b.page);
       await expect(b.page).toHaveURL(/settings/);
       await hookPcs(a.page);
       await hookPcs(b.page);
@@ -199,7 +199,7 @@ test.describe('calls through a real coturn (fake media devices on Chromium, synt
     }
     await dialog(a).getByRole('button', { name: 'End call' }).click();
     await expect(dialog(b)).toHaveCount(0, { timeout: 10_000 });
-    await a.page.getByRole('button', { name: 'Settings' }).first().click();
+    await openSettingsFromMenu(a.page);
     await expect(a.page.getByText('Calls connect directly: the other person can see your IP address.')).toBeVisible();
     await expect(a.page.getByLabel('Direct connection')).toHaveCount(0);
   });

@@ -224,7 +224,69 @@ func (s *Server) logout(w http.ResponseWriter, r *http.Request, p store.Principa
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request, p store.Principal) {
-	writeJSON(w, http.StatusOK, map[string]string{"userId": p.UserID, "deviceId": p.DeviceID, "role": p.Role})
+	show, err := s.c.Store.ShowPresence(r.Context(), p.UserID)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"userId": p.UserID, "deviceId": p.DeviceID, "role": p.Role, "showPresence": show})
+}
+
+// presence lists the direct-chat peers whose presence the caller may see (ADR-003). The caller's own show_presence=false
+// yields an empty list: hiding is reciprocal and enforced here.
+func (s *Server) presence(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	peers, err := s.c.Store.PresencePeers(r.Context(), p.UserID)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	type item struct {
+		UserID     string  `json:"userId"`
+		Online     bool    `json:"online"`
+		LastSeenAt *string `json:"lastSeenAt"`
+	}
+	out := make([]item, 0, len(peers))
+	for _, pe := range peers {
+		it := item{UserID: pe.UserID, Online: s.c.Hub.Online(pe.UserID) > 0}
+		if pe.LastSeen != nil {
+			v := pe.LastSeen.UTC().Format(time.RFC3339)
+			it.LastSeenAt = &v
+		}
+		out = append(out, it)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"peers": out})
+}
+
+func (s *Server) putPresence(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	var body struct {
+		Show *bool `json:"show"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.Show == nil {
+		writeErr(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	changed, err := s.c.Store.SetShowPresence(r.Context(), p.UserID, *body.Show)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	if changed {
+		s.c.Presence.Changed(p.UserID)
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// listInvites returns the caller's own live invites (never the secret, never other users' invites).
+func (s *Server) listInvites(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	items, err := s.c.Store.ListInvites(r.Context(), p.UserID)
+	if err != nil {
+		s.internal(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"invites": items})
 }
 
 func (s *Server) bundle(w http.ResponseWriter, r *http.Request, p store.Principal) {
@@ -403,7 +465,7 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request, p store.Pr
 }
 
 const (
-	defaultInviteTTL = 7 * 24 * time.Hour
+	defaultInviteTTL = 30 * 24 * time.Hour
 	maxInviteTTL     = 30 * 24 * time.Hour
 )
 

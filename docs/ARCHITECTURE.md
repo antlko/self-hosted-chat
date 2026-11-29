@@ -39,7 +39,7 @@ Primitives: ECDSA P-256/SHA-256 (IEEE P1363 r||s, 64 B); ECDH P-256 deriveBits 2
 
 **Media:** per file random 32 B key K + 8 B noncePrefix; 64 KiB chunks; chunk i `nonce=noncePrefix||u32(i)`, `AAD="media-v1"||u32(i)||final(1B)` (STREAM; blocks truncation/reorder). Ciphertext to `/api/media`; message carries `{mediaId,K,noncePrefix,ctSha256,mime,size,w,h|duration,waveform[64],thumb}`; thumb = JPEG <=32 px, <=2 KB base64, inside encrypted message.
 
-**Invite/pairing:** invite = `inviteId(16)||secret(16)||fpPrefix(16 = first 16 B of inviter fp)`, base64url. Link `https://host/j#<code>` (fragment never reaches server); QR = same link. Server stores only inviteId (chat, creator, expiry, uses). Invitee: fetch inviter bundle; check fp prefix (mismatch = hard stop); join with `proof=HMAC(secret,"join-v1"||inviteId||chatId||fp_invitee)`. Inviter verifies proof, sends SKDs and signed `member_add{fp}`; group members trust joiner via inviter's vouch. Direct invites single-use 7 d; group invites multi-use 7 d revocable.
+**Invite/pairing:** invite = `inviteId(16)||secret(16)||fpPrefix(16 = first 16 B of inviter fp)`, base64url. Link `https://host/j#<code>` (fragment never reaches server); QR = same link. Server stores only inviteId (chat, creator, expiry, uses). Invitee: fetch inviter bundle; check fp prefix (mismatch = hard stop); join with `proof=HMAC(secret,"join-v1"||inviteId||chatId||fp_invitee)`. Inviter verifies proof, sends SKDs and signed `member_add{fp}`; group members trust joiner via inviter's vouch. Direct invites single-use, group invites multi-use, both revocable; lifetime 30 d (server default and maximum; the client always asks for 30 d).
 
 **Safety number:** `SHA-512("sn-v1"||min(fpA,fpB)||max(fpA,fpB))`, first 30 B, each 5 B -> decimal mod 1e10 -> 12 groups of 5 digits; QR compare. Invite-paired chats auto "Verified". IK change of contact -> blocking banner, nothing sent until accepted.
 
@@ -52,8 +52,8 @@ Primitives: ECDSA P-256/SHA-256 (IEEE P1363 r||s, 64 B); ECDH P-256 deriveBits 2
 ## 3. Data model, sync, WebSocket
 ```
 settings(key text pk, value bytea)
-users(id, role 'admin'|'user', admin_label null, disabled_at, created_at)
-devices(id, user_id unique->users, identity_pub bytea, created_at, last_seen_day date)
+users(id, role 'admin'|'user', admin_label null, disabled_at, created_at, show_presence bool default true)
+devices(id, user_id unique->users, identity_pub bytea, created_at, last_seen_day date, last_seen_at timestamptz null)   -- last_seen_at: ADR-003, minute precision
 signed_prekeys(device_id, key_id int, pub, sig, created_at, pk(device_id,key_id))
 sessions(token_hash bytea pk, device_id, created_at, expires_at)   -- sliding 90d
 invites(id bytea(16) pk, kind 'chat'|'registration', chat_id null, created_by, expires_at, max_uses, uses, revoked_at)
@@ -94,7 +94,7 @@ Adversaries: state actor seizing/compelling server, passive/active network obser
 - No third-party CDN/fonts/analytics; system font stack; ban `dangerouslySetInnerHTML`; link-ify via text+`<a rel="noopener noreferrer">` nodes.
 - Rate limits (per IP + device): auth 10/min/IP; invite lookup/join 20/min/IP + global failure circuit; register 5/h/IP; WS frames 30/s burst 60; uploads 20/min + 2 GB/user quota; body caps everywhere.
 - Auth: random 256-bit session tokens stored as SHA-256; Origin checks on WS + state-changing requests; invites capped/expiring/revocable; admin can disable accounts and change registration mode.
-- Metadata minimisation: no IP/UA access logs by default (`LOG_IPS=false`); day-granularity last_seen; padding; retention purge; no typing/online indicators in v1; push opt-in; TURN relay-only.
+- Metadata minimisation: no IP/UA access logs by default (`LOG_IPS=false`); `devices.last_seen_day` (day, admin screen) plus, since ADR-003, `devices.last_seen_at` (minute precision) which is shown ONLY to the peers of an active direct chat who both keep `users.show_presence` on (default on, reciprocal opt-out, enforced on the server; no typing indicators); padding; retention purge; push opt-in; TURN relay-only. See `docs/decisions/ADR-003-presence.md`.
 - Crypto: correctness gate; key-change blocking banner; every message signed; AAD binds server columns.
 - Ops: pg_dump + media tar backup recipe (ciphertext+metadata only, still store encrypted); explicit volume names; never `down -v`; pin image digests in releases; nonroot; Postgres unexposed; coturn denies private peer ranges.
 - Residual risks (documented): malicious server can serve malicious JS (web-app trust model); unlocked device seizure without app-lock; traffic analysis; domain blocking out of scope.
@@ -130,7 +130,7 @@ Adversaries: state actor seizing/compelling server, passive/active network obser
 2. Server keeps ciphertext until all members received it + 30 days (configurable). ACCEPTED.
 3. Domain name required for HTTPS; "behind own proxy" mode also documented. ACCEPTED.
 4. UI languages at launch: English, Russian, Ukrainian (user writes ru/uk). RTL-ready CSS only.
-Also decided: Android 7+ / iOS 16.4+ floor; groups <=50; push opt-in; relay-only calls default; no typing/online indicators.
+Also decided: Android 7+ / iOS 16.4+ floor; groups <=50; push opt-in; relay-only calls default; no typing indicators (online / last seen for direct-chat peers was added later: ADR-003).
 
 ## 10. Researcher checks needed before dependent stage
 - S1: real moneyfly files via `gh api`; current Go/Node/Postgres/Caddy/coturn tags.

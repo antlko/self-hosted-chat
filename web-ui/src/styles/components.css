@@ -862,3 +862,183 @@
   min-block-size: 64px;
   font-size: 20px;
 }
+
+/* ---- switch (night mode row, presence setting) ---- */
+.switch {
+  position: relative;
+  flex: none;
+  inline-size: 46px;
+  block-size: 28px;
+  border-radius: 14px;
+  background: var(--line);
+  transition: background-color var(--dur-fast);
+}
+.switch::after {
+  content: '';
+  position: absolute;
+  inset-block-start: 3px;
+  inset-inline-start: 3px;
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: var(--shadow);
+  transition: transform var(--dur-fast) var(--ease);
+}
+[aria-checked='true'] > .switch {
+  background: var(--accent);
+}
+[aria-checked='true'] > .switch::after {
+  transform: translateX(18px);
+}
+html[dir='rtl'] [aria-checked='true'] > .switch::after {
+  transform: translateX(-18px);
+}
+.switch-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  inline-size: 100%;
+  min-block-size: 56px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--input-bg);
+  text-align: start;
+  font-weight: 600;
+}
+.switch-row > span:first-child {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+/* ---- side menu (drawer) ---- */
+.drawer {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  outline: none;
+}
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  animation: drawer-fade var(--dur) var(--ease) both;
+}
+.drawer-panel {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: min(86%, 320px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  box-shadow: 6px 0 24px rgba(0, 0, 0, 0.2);
+  padding-block: var(--safe-t) var(--safe-b);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  animation: drawer-in var(--dur) var(--ease) both;
+}
+html[dir='rtl'] .drawer-panel {
+  animation-name: drawer-in-rtl;
+}
+.drawer-profile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px 16px 16px;
+  border: 0;
+  border-block-end: 1px solid var(--line);
+  background: var(--panel);
+  text-align: start;
+  min-block-size: 56px;
+}
+.drawer-name {
+  font-size: 18px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.drawer-items {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+}
+.drawer-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  inline-size: 100%;
+  min-block-size: 56px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  font-size: 17px;
+  text-align: start;
+}
+.drawer-item > .icon {
+  color: var(--text-2);
+}
+.drawer-item > span:not(.switch) {
+  flex: 1;
+  min-inline-size: 0;
+}
+@media (hover: hover) {
+  .drawer-item:hover,
+  .drawer-profile:hover {
+    background: var(--hover);
+  }
+}
+@keyframes drawer-in {
+  from {
+    transform: translateX(-100%);
+  }
+}
+@keyframes drawer-in-rtl {
+  from {
+    transform: translateX(100%);
+  }
+}
+@keyframes drawer-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---- Settings: active invite links ---- */
+.link-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.link-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--input-bg);
+}
+.link-what {
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.link-meta {
+  color: var(--text-2);
+  font-size: 14px;
+}
+.link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.link-actions .invite-actions {
+  display: contents;
+}

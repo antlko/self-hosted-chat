@@ -116,3 +116,28 @@ func TestOnOfflineOnlyWhenUserHasNoConnection(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 }
+
+func TestFirstAndLastConnHooksFireOncePerOnlineSpan(t *testing.T) {
+	h := New()
+	var first, last int
+	h.OnFirstConn = func(string) { first++ }
+	h.OnLastConn = func(string) { last++ }
+	a, b := NewClient("u", "d", 4, nil), NewClient("u", "d", 4, nil)
+	h.Register(a)
+	h.Register(b)
+	if first != 1 || last != 0 {
+		t.Fatalf("first=%d last=%d", first, last)
+	}
+	h.Unregister(a)
+	h.Unregister(a) // idempotent
+	if last != 0 || h.Online("u") != 1 {
+		t.Fatalf("last=%d", last)
+	}
+	h.Unregister(b)
+	if last != 1 || h.Online("u") != 0 {
+		t.Fatalf("last=%d", last)
+	}
+	if n := h.SendLive("u", []byte("x")); n != 0 {
+		t.Fatal(n)
+	}
+}

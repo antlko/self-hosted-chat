@@ -17,7 +17,7 @@ beforeEach(() => {
   erase.eraseThisDevice.mockClear();
   erase.deleteAccountAndErase.mockReset();
   erase.deleteAccountAndErase.mockResolvedValue(undefined);
-  setEngineForTests({ me: { userId: 'u', deviceId: 'd', role: 'user', fingerprint: 'ab'.repeat(16) }, getProfile: async () => ({ name: '' }), appLockEnabled: false } as unknown as Engine);
+  setEngineForTests({ me: { userId: 'u', deviceId: 'd', role: 'user', fingerprint: 'ab'.repeat(16) }, getProfile: async () => ({ name: '' }), getShowPresence: async () => true, listInvites: async () => [], appLockEnabled: false } as unknown as Engine);
 });
 afterEach(() => {
   overlays.value = [];

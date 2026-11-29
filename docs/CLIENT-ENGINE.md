@@ -88,6 +88,7 @@ Profile / calls: `getProfile`, `setProfile({name, avatar?})` (sent encrypted int
 | `accountGone` | `{reason: 'missing'\|'disabled'\|null}` | the server refuses this device for good: show the recovery screen (`null` = fine again) |
 | `rotation` | `{chatId, reason, skId}` | diagnostics |
 | `call` | `{fromUser, fromDevice, callId, blob}` | S7 signalling (opaque) |
+| `presence` | `{userIds}` | presence of direct-chat peers changed, or the connection dropped (`presenceOf` then answers `undefined`); re-read with `presenceOf(userId)` |
 | `error` | `{code, message, chatId?, ref?}` | non-fatal; never contains secrets |
 | `deleted` | `{chatId, mode: 'me'\|'all', seqs, clientMsgIds, mediaIds}` | rows were turned into tombstones (local delete, or a valid received delete): forget their search entries and cached media, patch lists. Only for rows that really changed. (`messages` `updated` is emitted as well.) |
 
@@ -231,6 +232,17 @@ Features never reach into the engine. `engine.internals` (the raw context) is a 
 | `accountGone` (getter) + event | `'missing'` \| `'disabled'` \| `null`. Set when the server no longer accepts this device: `403 disabled` at once (the answer comes only after a valid signature), or `401 invalid_credentials` on **3 consecutive silent logins, each with a fresh challenge**. A single 401 can be benign (the server restarted and lost the in-memory nonce, a replayed or expired nonce), so one or two never count. Network errors, 5xx, 429, `origin_denied`, a proxy's own 401 (no `invalid_credentials` body), a login in a locked app (none is tried) and any success reset the streak (`missing` clears itself on the next successful login). All silent logins go through one single-flight path (`ensureSession` and the REST re-auth). The UI (`App.tsx`, `features/onboarding/AccountGone.tsx`) shows one sentence and one button that runs the erase. |
 | `deleteAccount()` -> `'deleted'` \| `'no-session'` \| `'last-admin'` \| `'offline'` | `DELETE /api/me` with the session cookie only, so it works WHILE LOCKED (no keys). Never throws. 401: when unlocked one silent login is tried and the call repeated, when locked none (no keys) -> `'no-session'`. `400 last_admin` -> `'last-admin'` (nothing changes). Network error or any other server answer -> `'offline'`. On `'deleted'` the engine stops (the server closed the socket; no "disabled" is announced). It does not erase the device: `src/app/erase.ts::deleteAccountAndErase()` does that afterwards (also for `'no-session'`/`'offline'`, with a one-time note on the first-run screen that the server account could not be removed). |
 | `onWipe(hook)` -> unsubscribe | Runs inside `logoutAndWipe()` after `stop()` and BEFORE the server session is closed and the local store is cleared; hooks run in registration order, a throwing hook never blocks the logout. Used by search (index deletion) and notifications (push unsubscribe). |
+
+### Presence and active invite links
+| Method | Semantics |
+|---|---|
+| `presenceOf(userId)` -> `{online, lastSeenAt (ms, minute precision) \| null}` \| `undefined` | In-memory, never stored. `undefined` = show nothing: peer hides it, never connected, we hide ours, or this client is not connected right now (nothing stale-looking is shown while offline or passive). Event `presence`. |
+| `getPresence()` | `GET /api/presence`, replaces the map (also done on every connect, and shortly after the set of direct-chat peers changes). Empty when we hide ours. |
+| `getShowPresence()` / `setShowPresence(bool)` | Own setting (`GET /api/me` / `PUT /api/me/presence`). Off: map cleared, frames ignored; on: reloaded. |
+| `createInvite(chatId, expiresInSec = 30 d)` | Unchanged API; now also keeps the link, sealed, in the `secrets` table under `link:<idHex>` (same session sealing as `invite:<idHex>`). |
+| `createRegistrationInvite({expiresInSec = 30 d, maxUses = 1})` | Admin only (`POST /api/admin/invites`); the Admin screen uses it; the link is kept like chat invites. |
+| `listInvites()` -> `InviteLinkView[]` | `GET /api/invites` joined with the stored codes (`code` is `null` when this device has no stored link). Stored links of invites the server no longer lists (expired, used up, revoked) are removed here (not when the list is full at 200). |
+| `revokeInvite(idOrCode)` | `DELETE /api/invites/{id}` (404 = already gone = success) and removes the `link:` and `invite:` records. Accepts the 22-char invite id or the 64-char code. `leaveChat` and the `removed` event forget the stored links of that chat. Sign-out / erase clears the whole store. |
 
 ### Deleting messages
 | Method | Semantics |

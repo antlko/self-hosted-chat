@@ -37,19 +37,27 @@ Checks: `identityPub` on curve; `spk.sig` = ECDSA-P256-SHA256 (r||s) over `"spk-
 
 ## Chats and invites
 - `POST /api/chats` `{"kind":"direct"|"group"}` -> `201 {"chatId","kind"}`; creator is member with role `admin`.
-- `POST /api/invites` `{"id":"<16B>","chatId","expiresInSec"?}` -> `201 {"id","chatId","expiresAt"}`. Client picks the id (the secret stays in the URL fragment). Only an `admin` member (the creator) may invite: direct = single use, group = up to 50 uses. Default TTL 7 d, max 30 d. 404 if not a member, 403 if not admin, 409 id exists.
+- `POST /api/invites` `{"id":"<16B>","chatId","expiresInSec"?}` -> `201 {"id","chatId","expiresAt"}`. Client picks the id (the secret stays in the URL fragment). Only an `admin` member (the creator) may invite: direct = single use, group = up to 50 uses. Default TTL 30 d (the client always asks for 30 d), max 30 d. 404 if not a member, 403 if not admin, 409 id exists.
 - `GET /api/invites/{id}` (no auth, per-IP limited + circuit) -> `{"id","kind","chatId","createdBy","expiresAt","maxUses","uses","chatKind","inviter":<bundle>}` or `404 invite_invalid` (expired, revoked, exhausted and unknown are indistinguishable).
 - `POST /api/invites/{id}/join` (auth) `{"proof":"<32B>"}` -> `200 {"chat":<chat_state>,"inviter":<bundle>}`. Atomic: consumes one use (race-safe single-use), enforces capacity (direct 2, group 50), sets `joined_seq = chat.last_seq` and `delivered_seq = read_seq = joined_seq` (so a new member never blocks retention for messages it can never see). The invite's creator must still be an active member (else `invite_invalid`); rejoining resets the role to `member`. `join_proof` is stored as-is (the server cannot verify it; the inviter does). Errors: 404 `invite_invalid`, 409 `chat_full|already_member`. Side effects: `member{op:"join"}` to the other active members, `chat_state` to the joiner's connections.
-- `DELETE /api/invites/{id}` -> 204; creator, the chat's admin, or a server admin; else 404.
+- `GET /api/invites` (auth, per-device REST limit) -> `{"invites":[{"id","kind":"chat"|"registration","chatId"|null,"createdAt","expiresAt","maxUses","uses"}]}`: the caller's OWN live invites only (not revoked, not expired, `uses < maxUses`), newest first, hard cap 200. Registration invites appear for the admin who created them. Never other users' invites and never a secret (the server does not have it).
+- `DELETE /api/invites/{id}` -> 204; creator (also for registration invites), the chat's admin, or a server admin; else 404.
 - `DELETE /api/chats/{id}/members/me` -> 204 (404 if not an active member). Sets `left_at`; revokes the invites the leaver created for the chat and forgets their redemptions (a rejoin must consume a use again); if the last group admin leaves, the longest-standing active member is promoted (`member{op:"promoted",userId}`). `member{op:"leave"}` goes to remaining members and the leaver's connections.
 - `DELETE /api/chats/{id}/members/{userId}` (remove member) -> 204. Chat admin only (403), group chats only (400 `not_group`), not self (400, use `me`), target must be an active member (404). Same effects as leave on the target (left_at, invites revoked); pushes `member{op:"removed",userId}` to the remaining members and `removed{chatId}` to the removed user's connections. Delivery stops immediately (fan-out is computed from the DB); the removed user gets `not_member` on send/sync/ack and no longer holds back retention. Senders must rotate sender keys client-side. A left member can no longer send, read, ack or receive. An empty chat is deleted by the retention job after the retention window. Re-joining via a new invite resets `joined_seq`.
 - `GET /api/turn` (auth) -> `{"username":"<expiry>:<rand>","password":"base64(HMAC-SHA1(TURN_SECRET,username))","ttl":3600,"urls":[...]}`; `404 turn_disabled` without `TURN_SECRET` and without `STUN_URLS`. With `STUN_URLS` set and `TURN_SECRET` empty (STUN-only) it answers `{"urls":[<stun urls>],"username":"","password":"","ttl":3600,"direct":true}`; with `TURN_SECRET` set `STUN_URLS` is ignored (no `direct` field). Same auth and rate limits; nothing is logged.
+
+## Presence (ADR-003)
+- `GET /api/me` also returns `"showPresence":bool` (the caller's own setting).
+- `PUT /api/me/presence` `{"show":bool}` -> 204 (same Origin check and per-device rate limit as other mutations; `400` without `show`). Changing it pushes a `presence` frame to the caller's direct-chat peers who show presence (hide -> `online:false,lastSeenAt:null`).
+- `GET /api/presence` (auth, per-device REST limit) -> `{"peers":[{"userId","online":bool,"lastSeenAt":<RFC3339, minute precision>|null}]}`: every ACTIVE direct-chat peer (both active members, both enabled) who shows presence, provided the caller shows presence too. A caller with `show_presence=false` always gets `{"peers":[]}`; peers who hide are omitted. Group co-members, strangers, admins and left/removed peers never appear. `online` = the user has at least one live WebSocket (hub, memory only).
+- WS `presence` frame (S -> C): `{"t":"presence","userId","online":bool,"lastSeenAt":<RFC3339>|null}`. Sent only to ONLINE direct-chat peers who may see the subject and show presence themselves (never to a viewer who hides, never broadcast, never as Web Push): when the subject's first connection opens, 5 s after the last one closed (a reconnect inside that window cancels it), and when the subject toggles the setting. Frames about one user are coalesced to at most one burst per 3 s (the latest state wins). Fan-out is capped at 1000 peers. `devices.last_seen_at` is written when a connection closes and at most once per 60 s per device while connected (in-memory throttle). Nothing here is logged.
+- Migration `0032_presence.sql`: `users.show_presence boolean not null default true`, `devices.last_seen_at timestamptz null`.
 
 ## Admin (`role=admin` only, else 403)
 - `GET /api/admin/users` -> `{"users":[{"id","role","deviceId","label","disabledAt","deletedAt","createdAt","lastSeenDay"}]}`
 - `PUT /api/admin/users/{id}` `{"disabled":bool}` -> 204. Disabling deletes sessions and drops live WS; an admin cannot disable self (400). Disabling the last enabled admin is refused: `400 last_admin` (admin removals, this and `DELETE /api/me`, serialise on one advisory lock). Re-enabling a self-deleted account (`deletedAt` set) is refused: `409 deleted`.
 - `GET|PUT /api/admin/registration` `{"mode":"invite|open|closed"}` -> `{"mode"}`
-- `POST /api/admin/invites` `{"id":"<16B>","expiresInSec"?,"maxUses"?(1..100, default 1)}` -> 201: registration invite.
+- `POST /api/admin/invites` `{"id":"<16B>","expiresInSec"?(default and max 30 d),"maxUses"?(1..100, default 1)}` -> 201: registration invite.
 
 ## WebSocket `GET /ws`
 Auth by cookie + Origin before upgrade (`401`/`403` as plain HTTP). Text frames only, JSON, `t` = frame type; max frame **256 KiB** (larger: close 1009). Decoded limits: envelope 74 B..64 KiB (first byte must be `0x01`), DM payload 64 KiB, call blob 32 KiB. Every client frame may carry `ref` (echoed in `error`; for `send`, `ref` defaults to `clientMsgId`). The server drops a connection silent for 60 s (close 1008 `idle`); any frame, e.g. `ping`, resets the timer. Binary frames: close 1003.
@@ -80,6 +88,7 @@ Client frames must be preceded by `hello` (otherwise `error not_ready`), except 
 | `removed` | `chatId` (you were removed by the admin) |
 | `member` | `chatId, op:"join"\|"leave"\|"removed"\|"promoted", userId, deviceBundle?, joinProof?, invitedBy?` |
 | `call` | `fromUser, fromDevice, callId, blob` |
+| `presence` | `userId, online, lastSeenAt\|null` (see Presence above) |
 | `error` | `code, ref?` : `bad_frame, bad_request, not_ready, unknown_frame, not_member, conflict, too_large, invalid_cursor, queue_full, forbidden, rate_limited, internal` |
 | `pong` | |
 
@@ -93,7 +102,7 @@ Client frames must be preceded by `hello` (otherwise `error not_ready`), except 
 Deletes messages with `seq <= min(delivered_seq of active members)` **and** `created_at < now - MESSAGE_RETENTION_DAYS`; undelivered messages are never deleted. Also: chats with no active member (after the window), `device_messages` older than the window, expired sessions, dead invites (>30 d), superseded prekeys (>30 d). A deleted account is just a disabled user to the purge (its chats have no active member, so they go after the window). Media purge is added with the media tables in S5 (not part of S3).
 
 ## Schema
-Migrations `0002_accounts` (settings, users, devices, signed_prekeys, sessions), `0003_chats`, `0004_invites` (+`invite_redemptions`), `0005_messages` (+`device_messages`). `media` and `push_subscriptions` are created by S5/S8 migrations (0010+). 0006-0009 are unused.
+Migrations `0002_accounts` (settings, users, devices, signed_prekeys, sessions), `0003_chats`, `0004_invites` (+`invite_redemptions`), `0005_messages` (+`device_messages`). `media` and `push_subscriptions` are created by S5/S8 migrations (0010+). 0006-0009 are unused. `0032_presence` adds `users.show_presence` and `devices.last_seen_at`.
 
 ## Load tool
 `go run ./cmd/loadgen -dsn postgres://.../postgres -messages 100000 -rate 200 -secs 10` creates and drops its own database, seeds N messages, times a full WS catch-up, then measures send->`sent` latency.

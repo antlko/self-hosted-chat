@@ -59,9 +59,10 @@ Derived from the database schema (`backend/internal/db/migrations`) and the live
 | Data | Where | What it reveals |
 |---|---|---|
 | User id (random UUID), role, admin label (free text the admin may set), disabled flag, created time | `users` | That an account exists. Do not put real names in the label. |
-| Device id, identity public key, created time, **last seen as a date** | `devices` | The account's key; coarse activity (day). |
+| Device id, identity public key, created time, **last seen as a date** and **last activity time to the minute** (`last_seen_at`, see ADR-003) | `devices` | The account's key; activity (day for the admin screen; minute precision for presence: written when a connection closes and at most once a minute while connected). Readable by anyone with database access whatever the user's presence setting. |
 | Signed prekeys (public) | `signed_prekeys` | Key rotation times. |
 | SHA-256 of the session token, created and expiry time | `sessions` | A login exists (90 days, sliding). |
+| User id, role, **presence setting** (`show_presence`, default on) | `users` | Whether the user shares online / last seen with their direct-chat peers. |
 | Chat id, kind (direct/group), created time, **message count** (`last_seq`) | `chats` | That a conversation exists and how many messages it has had. |
 | Who is in which chat, role, who invited whom (`invited_by`), join proof, join/leave times, **delivered and read positions** | `chat_members` | The social graph, who joined when, and how far each member has received and read (read receipts are visible to the server and to other members). |
 | Invites: creator, chat, expiry, uses, revocation; who redeemed which invite and when | `invites`, `invite_redemptions` | How people were connected. The invite secret is not stored (it is in the link fragment). |
@@ -70,9 +71,11 @@ Derived from the database schema (`backend/internal/db/migrations`) and the live
 | For each upload: id, chat, uploader, **ciphertext size**, completion times; the blob itself | `media`, `chat_media` volume | That a file of about this size was shared in this chat. Content, type and name are encrypted. |
 | Push subscription: endpoint URL, public keys, creation, failures, last error, last success time | `push_subscriptions` | Which push vendor a device uses; when a push last succeeded (only if notifications are enabled). |
 | Settings: registration mode, hash of the setup token, VAPID key pair | `settings` | Server configuration. |
-| Live connections (memory only): which users are online, from which socket | hub | Presence of an account at a given time. There are no typing or presence indicators to other users. |
+| Live connections (memory only): which users are online, from which socket | hub | Presence of an account at a given time. Since ADR-003 this is also pushed (`presence` frame, `GET /api/presence`) to the **direct-chat peers** of a user who keeps "Show when I was online" on and who keep it on themselves: only users who share an ACTIVE one-to-one chat, never group members, strangers or admins (enforced in the server's queries). Turning the setting off hides you and, reciprocally, stops the server from telling you about others. There are still no typing indicators. |
 | Call signalling: caller, callee, call id, time of each relay frame (the content is sealed) | WebSocket relay | That user A called user B at time T. |
 | IP addresses | network layer | The server process and Caddy see client IPs. The app logs no IPs at all (`LOG_IPS` is parsed but has no effect), Caddy's access log is discarded, and rate limiting keeps them in memory only. Your host, firewall or hypervisor may log them. |
+
+**Presence (ADR-003).** A contact who shares a direct chat with you (and has the setting on) learns when you are online and when you were last online, to the minute; turn "Show when I was online" off in Settings to stop that. The server operator can always see `last_seen_at`. Presence frames never trigger push notifications and nothing about them is logged.
 
 The server also learns, from TLS, that clients connected to your domain (SNI) and their timing and volume.
 

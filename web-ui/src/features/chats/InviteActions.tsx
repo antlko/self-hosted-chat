@@ -28,7 +28,8 @@ export async function copyText(text: string): Promise<boolean> {
 }
 
 /** Share (native sheet, else copies the link) and Copy (brief "Copied" feedback). */
-export function InviteActions({ link, title }: { link: string; title?: string }) {
+/** `shareIfSupported`: no Share button where the Web Share API does not exist (the list in Settings offers Copy there). */
+export function InviteActions({ link, title, shareIfSupported }: { link: string; title?: string; shareIfSupported?: boolean }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef(0);
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -53,10 +54,12 @@ export function InviteActions({ link, title }: { link: string; title?: string })
   };
   return (
     <div class="invite-actions" data-link={link}>
-      <button type="button" class="btn primary" onClick={() => void share()}>
-        <IconShare />
-        {t('invite.share')}
-      </button>
+      {(!shareIfSupported || typeof navigator.share === 'function') && (
+        <button type="button" class="btn primary" onClick={() => void share()}>
+          <IconShare />
+          {t('invite.share')}
+        </button>
+      )}
       <button type="button" class="btn secondary" onClick={() => void copy()} aria-live="polite">
         <IconCopy />
         {copied ? t('common.copied') : t('invite.copy')}

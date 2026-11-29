@@ -8,18 +8,21 @@ import type { ClientFrame, ServerFrame } from '../api/types';
 import { type WebSocketFactory, WsClient } from '../api/ws';
 import { Session, type SessionState } from '../session/session';
 import { sign } from '../crypto/identity';
+import { encodeInvite } from '../crypto';
 import { inlineDecryptBackend } from '../sync/decrypt';
 import { SealedStore } from '../store/sealed';
 import { type StoreOp } from '../store/types';
 import { ApiError, EngineError } from './errors';
 import { ChatService } from './chats';
 import type { Ctx } from './ctx';
+import { InviteLinks } from './invitelinks';
 import { KeyService } from './keys';
+import { PresenceService, type PresenceInfo } from './presence';
 import { MessageService } from './messages';
 import type { MessageBody } from './body';
-import type { ChatSummary, ConnectionState, DeleteResult, EngineEvents, EngineOptions, InvitePreview, MessagePage, SafetyInfo } from './types';
+import type { ChatSummary, ConnectionState, DeleteResult, EngineEvents, EngineOptions, InviteLinkView, InvitePreview, MessagePage, SafetyInfo } from './types';
 import { type LockHandle, type LockProvider, defaultLocks, noLocks } from './locks';
-import { Emitter, KeyedMutex, Pacer, type Unsubscribe, b64, realTimers, unb64 } from './util';
+import { Emitter, KeyedMutex, Pacer, type Unsubscribe, b64, randomBytes, realTimers, unb64 } from './util';
 
 export interface OnboardInput {
   /** First-run admin setup token (from `/setup#<token>`). Exactly one of setupToken / inviteCode. */
@@ -35,6 +38,8 @@ export interface OnboardInput {
 /** Longest we wait for the server to revoke the session during logoutAndWipe (the local wipe happens regardless). */
 const LOGOUT_TIMEOUT_MS = 4000;
 const REQUEUE_MS = 500;
+/** Every invite this client creates lives 30 days (the server maximum). */
+export const INVITE_TTL_SEC = 30 * 24 * 3600;
 /** Consecutive `401 invalid_credentials` logins (fresh challenge each) before the account counts as gone. */
 const ACCOUNT_GONE_AFTER = 3;
 const FEATURE_RE = /^[a-z][a-z0-9-]{1,23}$/;
@@ -49,6 +54,8 @@ export class Engine {
   private readonly ctx: Ctx;
   private readonly ws: WsClient;
   private readonly session: Session;
+  private readonly links: InviteLinks;
+  private readonly presence: PresenceService;
   private readonly frameMu = new KeyedMutex();
   private loaded = false;
   private gone: 'missing' | 'disabled' | null = null;
@@ -142,6 +149,10 @@ export class Engine {
     ctx.chatsvc = new ChatService(ctx);
     ctx.msgs = new MessageService(ctx);
     this.ctx = ctx;
+    this.links = new InviteLinks(ctx);
+    this.presence = new PresenceService(ctx);
+    events.on('chats', () => this.presence.onChats());
+    events.on('removed', ({ chatId }) => void this.links.forgetChat(chatId));
     const env = opts.env ?? browserEnv();
     ctx.o = { ...opts, env };
     this.ws = new WsClient({
@@ -157,6 +168,7 @@ export class Engine {
       },
       onClosed: () => {
         ctx.msgs.onDisconnected();
+        this.presence.onDisconnected();
       },
       beforeConnect: () => this.ensureSession(),
       dropIncoming: opts.testHooks?.dropIncoming ? (f) => opts.testHooks!.dropIncoming!(f as unknown as { t: string }) : undefined,
@@ -275,6 +287,7 @@ export class Engine {
     c.drafts.clear();
     c.keys.reset();
     c.msgs.reset();
+    this.presence.reset();
     this.loaded = false;
     this.session.lock();
     this.setSessionState();
@@ -614,6 +627,10 @@ export class Engine {
             return;
           }
           c.msgs.onConnected();
+          this.presence.onConnected();
+          return;
+        case 'presence':
+          this.presence.onFrame(f);
           return;
         case 'pong':
           c.msgs.onPong();
@@ -687,13 +704,37 @@ export class Engine {
     return this.ctx.chatsvc.createChat(kind, name);
   }
   /** New invite (admin only). The code goes into the link fragment: `https://host/j#<code>`. */
-  createInvite(chatId: string, expiresInSec?: number): Promise<{ code: string; inviteId: string; expiresAt: number }> {
+  async createInvite(chatId: string, expiresInSec: number = INVITE_TTL_SEC): Promise<{ code: string; inviteId: string; expiresAt: number }> {
     this.guard();
-    return this.ctx.chatsvc.createInvite(chatId, expiresInSec);
+    const r = await this.ctx.chatsvc.createInvite(chatId, expiresInSec);
+    await this.links.remember(r.inviteId, r.code, 'chat', chatId); // so Settings can list it with Copy/Share
+    return r;
   }
-  revokeInvite(code: string): Promise<void> {
+  /** Admin only: a registration invite (default 30 days, single use). The link is stored like chat invites. */
+  async createRegistrationInvite(opts: { expiresInSec?: number; maxUses?: number } = {}): Promise<{ code: string; inviteId: string; expiresAt: number }> {
     this.guard();
-    return this.ctx.chatsvc.revokeInvite(code);
+    const c = this.ctx;
+    const id = randomBytes(16);
+    const secret = randomBytes(16);
+    let resp: { expiresAt: string | number };
+    try {
+      resp = await c.api.createRegistrationInvite(b64(id), opts.expiresInSec ?? INVITE_TTL_SEC, opts.maxUses ?? 1);
+    } catch (e) {
+      if (e instanceof ApiError) throw new EngineError(e.isNetwork ? 'OFFLINE' : e.status === 403 ? 'NOT_ADMIN' : 'SERVER', `request failed (${e.code})`);
+      throw e;
+    }
+    const code = encodeInvite({ inviteId: id, secret, fpPrefix: c.session.fingerprint.slice(0, 16) });
+    await this.links.remember(b64(id), code, 'registration', null);
+    return { code, inviteId: b64(id), expiresAt: typeof resp.expiresAt === 'number' ? resp.expiresAt : Date.parse(resp.expiresAt) };
+  }
+  /** Deletes an invite (by invite id or by full code). Already gone on the server (404) counts as success. Also forgets its stored link. */
+  revokeInvite(idOrCode: string): Promise<void> {
+    this.guard();
+    return this.links.revoke(idOrCode);
+  }
+  /** This account's live invites (chat and registration), newest first, with the stored link code when this device has it. Prunes stored links of dead invites. */
+  listInvites(): Promise<InviteLinkView[]> {
+    return this.links.list();
   }
   /** Fingerprint-checked lookup (throws INVITE_FP_MISMATCH on mismatch). Safe before registration. */
   async previewInvite(code: string): Promise<InvitePreview> {
@@ -706,9 +747,10 @@ export class Engine {
     this.guard();
     return this.ctx.chatsvc.joinWithInvite(code);
   }
-  leaveChat(chatId: string): Promise<void> {
+  async leaveChat(chatId: string): Promise<void> {
     this.guard();
-    return this.ctx.chatsvc.leaveChat(chatId);
+    await this.ctx.chatsvc.leaveChat(chatId);
+    await this.links.forgetChat(chatId); // the server revoked our invites for this chat
   }
   /** Group admin only: removes the member, rotates our sender key and redistributes it to the remaining members. */
   removeMember(chatId: string, userId: string): Promise<void> {
@@ -815,6 +857,27 @@ export class Engine {
   sendCallSignal(toUser: string, callId: string, blob: Uint8Array): boolean {
     if (this.tab !== 'active') return false;
     return this.ctx.send({ t: 'call', toUser, callId, blob: b64(blob) });
+  }
+
+  // ---- presence (docs/decisions/ADR-003-presence.md) ---------------------------------------------------------
+
+  /**
+   * Presence of a direct-chat peer as the server last told us: undefined = show nothing (hidden by the peer, never connected, we hide
+   * ours, or this client is not connected right now: nothing stale is ever shown). Updates arrive as the `presence` event.
+   */
+  presenceOf(userId: string): PresenceInfo | undefined {
+    return this.presence.of(userId);
+  }
+  /** Fetches presence of all visible direct-chat peers from the server (also done automatically on every connect). Empty when we hide ours. */
+  getPresence(): Promise<(PresenceInfo & { userId: string })[]> {
+    return this.presence.refresh();
+  }
+  /** Own setting "show when I was online" (default true). Reciprocal: when off, the server also tells us nothing about others. */
+  getShowPresence(): Promise<boolean> {
+    return this.presence.loadSetting();
+  }
+  setShowPresence(show: boolean): Promise<void> {
+    return this.presence.setShow(show);
   }
 
   // ---- public facade for features (S9): replaces `internals` ------------------------------------------------------

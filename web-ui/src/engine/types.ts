@@ -107,6 +107,8 @@ export interface EngineEvents {
   rotation: { chatId: string; reason: RotationReason; skId: number };
   /** Ephemeral call signalling relayed by the server (opaque, sealed by the calls stage). */
   call: { fromUser: string; fromDevice: string; callId: string; blob: Uint8Array };
+  /** Presence of direct-chat peers changed (or the connection dropped: `Engine.presenceOf` then answers undefined). Re-read with presenceOf(userId). */
+  presence: { userIds: string[] };
   /** Non-fatal problem worth surfacing or logging (never contains secrets). */
   error: { code: EngineErrorCode | string; message: string; chatId?: string; ref?: string };
 }
@@ -211,3 +213,19 @@ export interface InvitePreview {
   /** Hex fingerprint of the inviter's identity key (already checked against the code). */
   inviterFingerprint: string;
 }
+
+/** One live invite of this account (Engine.listInvites). `code` is null for invites whose link was not stored (created before the feature, or on another device). */
+export interface InviteLinkView {
+  /** base64url invite id. */
+  id: string;
+  kind: 'chat' | 'registration';
+  chatId: string | null;
+  createdAt: number;
+  expiresAt: number;
+  maxUses: number;
+  uses: number;
+  /** The invite code: link = `${origin}/j#${code}`. */
+  code: string | null;
+}
+
+export type { PresenceInfo } from './presence';

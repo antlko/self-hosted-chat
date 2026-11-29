@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { settingsTarget } from '../../app/drawer';
 import { appLock, engine } from '../../app/state';
 import { chooseLang, chooseTheme, theme, type Theme } from '../../app/prefs';
 import { toast } from '../../app/toast';
@@ -10,6 +11,8 @@ import { copyText } from '../chats/InviteActions';
 import { DirectToggle } from '../calls/DirectToggle';
 import { openOverlay } from '../../ui/overlays';
 import { deleteAccountAndErase, eraseThisDevice, signOutKeepingAccount } from '../../app/erase';
+import { ActiveInvites } from './ActiveInvites';
+import { PresenceToggle } from './PresenceToggle';
 import { settingsItems } from './slots';
 
 const LANG_NAMES: Record<Lang, string> = { en: 'English', ru: 'Русский', uk: 'Українська' };
@@ -30,11 +33,18 @@ function Segmented<T extends string>({ value, options, label, onPick }: { value:
 function NameField() {
   const [name, setName] = useState('');
   const [orig, setOrig] = useState('');
+  const input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     void engine.getProfile().then((p) => {
       setName(p?.name ?? '');
       setOrig(p?.name ?? '');
     });
+    if (settingsTarget.peek() === 'name') {
+      // opened from the menu's profile card: land on the name field (after the screen took the focus itself)
+      settingsTarget.value = null;
+      const id = setTimeout(() => input.current?.focus(), 0);
+      return () => clearTimeout(id);
+    }
   }, []);
   const dirty = name.trim() !== orig && name.trim().length > 0;
   return (
@@ -52,7 +62,7 @@ function NameField() {
         );
       }}
     >
-      <input class="input" type="text" maxLength={60} aria-label={t('settings.name')} value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+      <input ref={input} class="input" type="text" maxLength={60} aria-label={t('settings.name')} value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
       {dirty && (
         <button type="submit" class="btn primary small">
           {t('common.save')}
@@ -224,6 +234,8 @@ export function Settings() {
           <h4 class="section">{t('settings.theme')}</h4>
           <Segmented value={theme.value} label={t('settings.theme')} options={THEMES.map((id) => ({ id, text: t(`settings.theme.${id}`) }))} onPick={chooseTheme} />
         </section>
+        <PresenceToggle />
+        <ActiveInvites />
         <section>
           <h4 class="section">{t('lock.title')}</h4>
           <p class="set-hint">{t('lock.desc')}</p>

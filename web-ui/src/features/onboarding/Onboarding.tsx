@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { boot, clearEntry, engine, entry, onboarded, type Entry } from '../../app/state';
 import { navigate, chatPath } from '../../app/router';
 import { EngineError } from '../../engine';
 import { t } from '../../i18n';
+import { Lazy } from '../../ui/Lazy';
+import { sc } from './scanStrings';
 
 /** Accepts a full invite/setup link or a bare invite code. */
 export function parseLinkInput(raw: string): Entry | null {
@@ -19,6 +21,14 @@ export function parseLinkInput(raw: string): Entry | null {
   if (/^[A-Za-z0-9_-]{64}$/.test(s)) return { kind: 'invite', value: s };
   return null;
 }
+
+/** Camera + QR button icon (kept here: the button is in the first chunk, the scanner itself is lazy). */
+const IconScan = () => (
+  <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false" class="icon">
+    <path d="M4 8V6a2 2 0 012-2h2M16 4h2a2 2 0 012 2v2M20 16v2a2 2 0 01-2 2h-2M8 20H6a2 2 0 01-2-2v-2M4 12h16" />
+  </svg>
+);
+const cameraSupported = (): boolean => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
 
 type Err = { msg: string; action: 'another' | 'reset' | 'retry' } | null;
 
@@ -57,6 +67,8 @@ export function Onboarding() {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<Err>(null);
   const [linkErr, setLinkErr] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  const scanBtn = useRef<HTMLButtonElement>(null);
 
   // Early check of an invite link: bad / expired / forged links fail before asking for a name.
   useEffect(() => {
@@ -150,10 +162,31 @@ export function Onboarding() {
               {t('on.err.link')}
             </p>
           )}
+          {cameraSupported() && (
+            <button type="button" class="btn secondary" ref={scanBtn} onClick={() => setScanning(true)}>
+              <IconScan />
+              {sc('btn')}
+            </button>
+          )}
           <button type="submit" class="btn primary" disabled={!link.trim()}>
             {t('common.continue')}
           </button>
         </form>
+        {scanning && (
+          <Lazy
+            load={() => import('./Scan')}
+            pick={(m) => m.Scan}
+            onEntry={(p: Entry) => {
+              setScanning(false);
+              setLinkErr(false);
+              entry.value = p;
+            }}
+            onClose={() => {
+              setScanning(false);
+              scanBtn.current?.focus();
+            }}
+          />
+        )}
       </main>
     );
   }

@@ -19,6 +19,7 @@ import (
 	"self-hosted-chat/internal/auth"
 	"self-hosted-chat/internal/hub"
 	"self-hosted-chat/internal/media"
+	"self-hosted-chat/internal/presence"
 	"self-hosted-chat/internal/push"
 	"self-hosted-chat/internal/ratelimit"
 	"self-hosted-chat/internal/store"
@@ -70,6 +71,8 @@ type Config struct {
 	Media *media.Service
 	// Push is the Web Push service (nil = push endpoints disabled).
 	Push *push.Service
+	// Presence (nil = built with default timings) drives last-seen writes and presence frames (ADR-003).
+	Presence *presence.Service
 }
 
 // Server is the REST + WS surface.
@@ -89,7 +92,10 @@ func New(c Config) *Server {
 	if c.RegistrationDefault == "" {
 		c.RegistrationDefault = "invite"
 	}
-	c.WS.Store, c.WS.Hub, c.WS.Auth = c.Store, c.Hub, c.Auth
+	if c.Presence == nil {
+		c.Presence = presence.New(c.Store, c.Hub, presence.Options{})
+	}
+	c.WS.Store, c.WS.Hub, c.WS.Auth, c.WS.Presence = c.Store, c.Hub, c.Auth, c.Presence
 	return &Server{c: c, ws: ws.New(c.WS)}
 }
 
@@ -110,6 +116,9 @@ func (s *Server) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/logout", s.guard(s.logout))
 	mux.Handle("GET /api/me", s.guard(s.me))
 	mux.Handle("DELETE /api/me", s.guard(s.deleteMe))
+	mux.Handle("GET /api/presence", s.guard(s.presence))
+	mux.Handle("PUT /api/me/presence", s.guard(s.putPresence))
+	mux.Handle("GET /api/invites", s.guard(s.listInvites))
 	mux.Handle("GET /api/devices/{id}/bundle", s.guard(s.bundle))
 	mux.Handle("PUT /api/prekeys", s.guard(s.putPrekeys))
 	mux.Handle("POST /api/chats", s.guard(s.createChat))

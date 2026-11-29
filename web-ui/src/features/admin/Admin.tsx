@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'preact/hooks';
 import { engine } from '../../app/state';
 import { toast } from '../../app/toast';
-import { encodeInvite, fromHex, toBase64Url } from '../../crypto';
 import { t } from '../../i18n';
 import { Avatar } from '../../ui/Avatar';
 import { Qr } from '../../ui/Qr';
@@ -49,10 +48,7 @@ export function Admin() {
   };
   const invite = async () => {
     try {
-      const id = crypto.getRandomValues(new Uint8Array(16));
-      const secret = crypto.getRandomValues(new Uint8Array(16));
-      await api('POST', '/api/admin/invites', { id: toBase64Url(id), expiresInSec: 7 * 86400, maxUses: 1 });
-      const code = encodeInvite({ inviteId: id, secret, fpPrefix: fromHex(engine.me.fingerprint).slice(0, 16) });
+      const { code } = await engine.createRegistrationInvite({ maxUses: 1 }); // 30 days; the link is kept sealed so Settings can list it
       setLink(`${location.origin}/j#${code}`);
     } catch {
       toast(t('admin.failed'));

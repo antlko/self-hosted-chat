@@ -44,3 +44,6 @@ export function dayLabel(ts: number, now = Date.now()): string {
   const sameYear = new Date(ts).getFullYear() === new Date(now).getFullYear();
   return sameYear ? fmt('dm', { day: 'numeric', month: 'long' }).format(ts) : fmt('dmy', { day: 'numeric', month: 'long', year: 'numeric' }).format(ts);
 }
+
+/** "12 March 2026": a calendar date in the app language (invite expiry). */
+export const dateOf = (ts: number): string => fmt('dmy', { day: 'numeric', month: 'long', year: 'numeric' }).format(ts);

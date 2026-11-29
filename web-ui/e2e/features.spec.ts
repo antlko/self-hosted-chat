@@ -1,7 +1,7 @@
-import { bubbles, createInvite, expect, joinViaLink, newUser, pair, send, settled, test, watchPage } from './fixtures';
+import { bubbles, createInvite, openSettingsFromMenu, expect, joinViaLink, newUser, pair, send, settled, test, watchPage } from './fixtures';
 
 const openSettings = async (p: import('@playwright/test').Page) => {
-  await p.getByRole('button', { name: /^(Settings|Настройки|Налаштування)$/ }).click();
+  await openSettingsFromMenu(p);
   await expect(p.locator('.screen .settings')).toBeVisible();
 };
 

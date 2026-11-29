@@ -64,6 +64,16 @@ export class FakeBackend {
   deleteMePlan: { status: number; error?: string }[] = [];
   deleteMeCalls = 0;
   intercept?: (s: FakeSocket, f: ClientFrame) => boolean;
+  /** Presence: what GET /api/presence lists (when `showPresence`), the own setting, and every PUT /api/me/presence value. */
+  presencePeers: { userId: string; online: boolean; lastSeenAt: string | null }[] = [];
+  showPresence = true;
+  presenceGets = 0;
+  presencePuts: boolean[] = [];
+  /** Live invites served by GET /api/invites; POST /api/invites and /api/admin/invites add to it, DELETE removes. */
+  invites: { id: string; kind: 'chat' | 'registration'; chatId: string | null; createdAt: string; expiresAt: string; maxUses: number; uses: number }[] = [];
+  inviteRequests: { path: string; body: Record<string, unknown> }[] = [];
+  /** What DELETE /api/invites/{id} answers (404 = already gone). */
+  deleteInviteStatus = 204;
 
   fetch: FetchLike = async (url, init) => {
     const path = url.replace(/^https?:\/\/[^/]+/, '');
@@ -93,7 +103,31 @@ export class FakeBackend {
       return ok(r.status, { error: r.error });
     }
     if (path === '/api/me' && this.meStatus !== 200) return ok(this.meStatus, { error: 'unauthorized' });
-    if (path === '/api/me') return ok(200, { userId: this.userId, deviceId: this.deviceId, role: 'admin' });
+    if (path === '/api/me') return ok(200, { userId: this.userId, deviceId: this.deviceId, role: 'admin', showPresence: this.showPresence });
+    if (path === '/api/presence') {
+      this.presenceGets++;
+      return ok(200, { peers: this.showPresence ? this.presencePeers : [] });
+    }
+    if (path === '/api/me/presence' && init?.method === 'PUT') {
+      this.showPresence = body.show as boolean;
+      this.presencePuts.push(this.showPresence);
+      return { ok: true, status: 204, text: async () => '' };
+    }
+    if (path === '/api/invites' && (init?.method ?? 'GET') === 'GET') return ok(200, { invites: this.invites });
+    if ((path === '/api/invites' || path === '/api/admin/invites') && init?.method === 'POST') {
+      this.inviteRequests.push({ path, body });
+      const ttl = (body.expiresInSec as number | undefined) ?? 30 * 86400;
+      const now = Date.now();
+      const kind = path === '/api/invites' ? 'chat' : 'registration';
+      this.invites.unshift({ id: body.id as string, kind, chatId: kind === 'chat' ? (body.chatId as string) : null, createdAt: new Date(now).toISOString(), expiresAt: new Date(now + ttl * 1000).toISOString(), maxUses: (body.maxUses as number | undefined) ?? 1, uses: 0 });
+      return ok(201, { id: body.id, chatId: body.chatId, expiresAt: new Date(now + ttl * 1000).toISOString() });
+    }
+    const di = /^\/api\/invites\/([^/]+)$/.exec(path);
+    if (di && init?.method === 'DELETE') {
+      if (this.deleteInviteStatus === 204) this.invites = this.invites.filter((i) => i.id !== di[1]);
+      return this.deleteInviteStatus === 204 ? { ok: true, status: 204, text: async () => '' } : ok(this.deleteInviteStatus, { error: 'not_found' });
+    }
+    if (/^\/api\/chats\/[^/]+\/members\/me$/.test(path) && init?.method === 'DELETE') return { ok: true, status: 204, text: async () => '' };
     if (path === '/api/chats' && init?.method === 'POST') return ok(201, { chatId: newUuid(), kind: body.kind });
     const m = /^\/api\/devices\/([^/]+)\/bundle$/.exec(path);
     if (m && this.bundles.has(m[1]!)) return ok(200, this.bundles.get(m[1]!));

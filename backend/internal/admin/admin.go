@@ -111,7 +111,7 @@ func Mount(mux *http.ServeMux, d Deps) {
 			return
 		}
 		if body.ExpiresIn <= 0 {
-			body.ExpiresIn = 7 * 24 * 3600
+			body.ExpiresIn = 30 * 24 * 3600
 		}
 		if body.ExpiresIn > 30*24*3600 {
 			body.ExpiresIn = 30 * 24 * 3600

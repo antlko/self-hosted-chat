@@ -1,0 +1,58 @@
+/* Camera view for scanning an invite QR code. */
+.scan {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 16px;
+  padding: 24px;
+  padding-block-end: calc(24px + var(--safe-b));
+  background: #000;
+  color: #fff;
+  animation: fade-in var(--dur) var(--ease) both;
+}
+.scan-video {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  background: #000;
+}
+.scan-frame {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 50%;
+  margin-inline: auto;
+  inline-size: min(64vmin, 320px);
+  aspect-ratio: 1;
+  transform: translateY(-60%);
+  border: 3px solid #fff;
+  border-radius: 20px;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.scan-msg {
+  position: relative;
+  max-inline-size: 360px;
+  padding: 10px 16px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.6);
+  font-size: 17px;
+  text-align: center;
+}
+.scan-msg.warn {
+  background: rgba(120, 20, 20, 0.85);
+}
+.scan-close {
+  position: relative;
+  min-inline-size: 160px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .scan {
+    animation: none;
+  }
+}

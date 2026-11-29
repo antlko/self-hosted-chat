@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { dateOf } from '../../app/format';
 import { chats, engine } from '../../app/state';
 import { chatPath, navigate } from '../../app/router';
 import { t } from '../../i18n';
@@ -11,6 +12,7 @@ export const inviteLink = (code: string): string => `${location.origin}/j#${code
 /** QR + Share + Copy for a chat invite. Switches to the chat when the (direct) partner joins. */
 export function InviteScreen({ chatId }: { chatId: string }) {
   const [link, setLink] = useState<string | null>(null);
+  const [until, setUntil] = useState<number | null>(null);
   const [failed, setFailed] = useState(false);
   const chat = chats.value.find((c) => c.chatId === chatId);
   const group = chat?.kind === 'group';
@@ -18,7 +20,11 @@ export function InviteScreen({ chatId }: { chatId: string }) {
   useEffect(() => {
     let live = true;
     engine.createInvite(chatId).then(
-      (r) => live && setLink(inviteLink(r.code)),
+      (r) => {
+        if (!live) return;
+        setLink(inviteLink(r.code));
+        setUntil(r.expiresAt);
+      },
       () => live && setFailed(true),
     );
     return () => {
@@ -41,6 +47,7 @@ export function InviteScreen({ chatId }: { chatId: string }) {
           <>
             <Qr text={link ?? ''} />
             {link ? <InviteActions link={link} /> : <div class="invite-actions placeholder" />}
+            {until !== null && <p class="set-hint">{t('invite.validUntil', { date: dateOf(until) })}</p>}
             {group && (
               <button type="button" class="btn text" onClick={() => navigate(chatPath(chatId), { replace: true })}>
                 {t('common.done')}

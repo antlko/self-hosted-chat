@@ -75,6 +75,10 @@ type Hub struct {
 	// OnOffline (optional, set before serving) is called, without locks held, when SendUser finds the user has no live connection
 	// at all. It must not block (Web Push notifier, docs/PUSH.md).
 	OnOffline func(userID string, frame []byte)
+	// OnFirstConn / OnLastConn (optional, set before serving) are called, without locks held, when a user gets their first live
+	// connection / loses their last one (presence, docs/decisions/ADR-003-presence.md). They must not block.
+	OnFirstConn func(userID string)
+	OnLastConn  func(userID string)
 }
 
 // DefaultMaxPerUser is the default per-user connection cap.
@@ -88,6 +92,7 @@ func (h *Hub) Register(c *Client) {
 	var evict []*Client
 	h.mu.Lock()
 	s := h.users[c.UserID]
+	first := s == nil
 	if s == nil {
 		s = map[*Client]struct{}{}
 		h.users[c.UserID] = s
@@ -109,17 +114,27 @@ func (h *Hub) Register(c *Client) {
 	for _, x := range evict {
 		x.Close()
 	}
+	if first && h.OnFirstConn != nil {
+		h.OnFirstConn(c.UserID)
+	}
 }
 
 // Unregister removes a client.
 func (h *Hub) Unregister(c *Client) {
+	last := false
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if s := h.users[c.UserID]; s != nil {
-		delete(s, c)
-		if len(s) == 0 {
-			delete(h.users, c.UserID)
+		if _, ok := s[c]; ok {
+			delete(s, c)
+			if len(s) == 0 {
+				delete(h.users, c.UserID)
+				last = true
+			}
 		}
+	}
+	h.mu.Unlock()
+	if last && h.OnLastConn != nil {
+		h.OnLastConn(c.UserID)
 	}
 }
 
@@ -143,6 +158,18 @@ func (h *Hub) SendUser(userID string, b []byte, except *Client) int {
 	}
 	for _, c := range cs {
 		if c != except && c.Send(b) {
+			n++
+		}
+	}
+	return n
+}
+
+// SendLive enqueues b to the live connections of userID only: unlike SendUser it never triggers OnOffline (no Web Push for
+// ephemeral frames such as presence).
+func (h *Hub) SendLive(userID string, b []byte) int {
+	n := 0
+	for _, c := range h.snapshot(userID) {
+		if c.Send(b) {
 			n++
 		}
 	}

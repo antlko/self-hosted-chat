@@ -31,6 +31,26 @@ export interface MeResponse {
   userId: string;
   deviceId: string;
   role: 'admin' | 'user';
+  /** Presence opt-out (docs/decisions/ADR-003-presence.md); absent on older servers = on. */
+  showPresence?: boolean;
+}
+
+/** One peer in GET /api/presence. */
+export interface WirePresence {
+  userId: string;
+  online: boolean;
+  lastSeenAt: string | null;
+}
+
+/** One live invite of the caller (GET /api/invites). */
+export interface WireInviteListItem {
+  id: string;
+  kind: 'chat' | 'registration';
+  chatId: string | null;
+  createdAt: string;
+  expiresAt: string;
+  maxUses: number;
+  uses: number;
 }
 
 export type ChatKind = 'direct' | 'group';
@@ -95,6 +115,7 @@ export type ServerFrame =
   | ChatStateFrame
   | { t: 'removed'; chatId: string }
   | { t: 'member'; chatId: string; op: 'join' | 'leave' | 'removed' | 'promoted'; userId: string; deviceBundle?: WireBundle; joinProof?: string; invitedBy?: string }
+  | { t: 'presence'; userId: string; online: boolean; lastSeenAt: string | null }
   | { t: 'call'; fromUser: string; fromDevice: string; callId: string; blob: string }
   | { t: 'error'; code: string; ref?: string }
   | { t: 'pong' };

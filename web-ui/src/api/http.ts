@@ -1,5 +1,5 @@
 import { ApiError } from '../engine/errors';
-import type { ChatKind, InviteInfo, JoinResponse, MeResponse, RegisterRequest, RegisterResponse, WireBundle, WireSpk } from './types';
+import type { ChatKind, InviteInfo, JoinResponse, MeResponse, RegisterRequest, RegisterResponse, WireBundle, WireInviteListItem, WirePresence, WireSpk } from './types';
 
 export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal; credentials?: 'same-origin' | 'include' | 'omit' }) => Promise<{
   ok: boolean;
@@ -102,6 +102,19 @@ export class ApiClient {
   }
   joinInvite(id: string, proof: string): Promise<JoinResponse> {
     return this.authed('POST', `/api/invites/${id}/join`, { proof });
+  }
+  /** Admin-only: a registration invite (id = 16 random bytes, base64url). */
+  createRegistrationInvite(id: string, expiresInSec: number, maxUses: number): Promise<{ id: string; expiresAt: string | number; maxUses: number }> {
+    return this.authed('POST', '/api/admin/invites', { id, expiresInSec, maxUses });
+  }
+  listInvites(): Promise<{ invites: WireInviteListItem[] }> {
+    return this.authed('GET', '/api/invites');
+  }
+  presence(): Promise<{ peers: WirePresence[] }> {
+    return this.authed('GET', '/api/presence');
+  }
+  setShowPresence(show: boolean): Promise<void> {
+    return this.authed('PUT', '/api/me/presence', { show });
   }
   deleteInvite(id: string): Promise<void> {
     return this.authed('DELETE', `/api/invites/${id}`);

@@ -1,8 +1,8 @@
 import type { Page } from '@playwright/test';
-import { type User, createInvite, expect, joinViaLink, newUser, pair, send, setupAdmin, test } from './fixtures';
+import { type User, createInvite, openSettingsFromMenu, expect, joinViaLink, newUser, pair, send, setupAdmin, test } from './fixtures';
 
 const openSettings = async (p: Page) => {
-  await p.getByRole('button', { name: /^(Settings|Настройки|Налаштування)$/ }).click();
+  await openSettingsFromMenu(p);
   await expect(p.locator('.screen .settings')).toBeVisible();
 };
 const sid = async (u: User) => {
