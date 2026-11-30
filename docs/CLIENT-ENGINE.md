@@ -73,11 +73,13 @@ Profile / calls: `getProfile`, `setProfile({name, avatar?})` (sent encrypted int
 
 `subscribe((type, payload) => ...)` / `engine.events.on(type, cb)`.
 
+Lock and the UI layer: lock clears UI-layer plaintext (decrypted media, previews, replies, search results, avatars cache, overlays) through `app/lockCleanup.ts` hooks (`onLock(fn)`; `lockGeneration()` lets async work that began before the lock drop its result). New UI caches that hold plaintext must register a hook. A tab that turns passive (another tab took over) runs the same cleanup.
+
 ## 4. Events (`EngineEvents`)
 
 | Event | Payload | Use |
 |---|---|---|
-| `connection` | `{state: 'stopped'\|'connecting'\|'connected'\|'waiting', attempt, retryInMs?}` | offline banner |
+| `connection` | `{state: 'stopped'\|'connecting'\|'connected'\|'waiting', attempt, retryInMs?, failures, lastFailure}` | offline banner; `failures` / `lastFailure` are the connection diagnostic (section 15) |
 | `session` | `{state}` | lock screen |
 | `chats` | `{chatIds}` | re-read `listChats()`/`getChat()` (order, title, unread, preview, members, trust, blocked, draft) |
 | `messages` | `{chatId, change: 'added'\|'updated'\|'status', seqs, clientMsgIds}` | refresh the open chat; `status` = ticks only |
@@ -90,6 +92,7 @@ Profile / calls: `getProfile`, `setProfile({name, avatar?})` (sent encrypted int
 | `call` | `{fromUser, fromDevice, callId, blob}` | S7 signalling (opaque) |
 | `presence` | `{userIds}` | presence of direct-chat peers changed, or the connection dropped (`presenceOf` then answers `undefined`); re-read with `presenceOf(userId)` |
 | `error` | `{code, message, chatId?, ref?}` | non-fatal; never contains secrets |
+| `profile` | `{userIds}` | a profile photo changed: a contact's (also reflected in `chats`) or the own one (`userIds` contains our userId; re-read `getProfile()`) |
 | `deleted` | `{chatId, mode: 'me'\|'all', seqs, clientMsgIds, mediaIds}` | rows were turned into tombstones (local delete, or a valid received delete): forget their search entries and cached media, patch lists. Only for rows that really changed. (`messages` `updated` is emitted as well.) |
 
 Events are coarse invalidations: re-query the engine (it keeps chat/member/contact/outbox state in memory; messages come from the store).
@@ -246,6 +249,17 @@ Features never reach into the engine. `engine.internals` (the raw context) is a 
 | `deleteAccount()` -> `'deleted'` \| `'no-session'` \| `'last-admin'` \| `'offline'` | `DELETE /api/me` with the session cookie only, so it works WHILE LOCKED (no keys). Never throws. 401: when unlocked one silent login is tried and the call repeated, when locked none (no keys) -> `'no-session'`. `400 last_admin` -> `'last-admin'` (nothing changes). Network error or any other server answer -> `'offline'`. On `'deleted'` the engine stops (the server closed the socket; no "disabled" is announced). It does not erase the device: `src/app/erase.ts::deleteAccountAndErase()` does that afterwards (also for `'no-session'`/`'offline'`, with a one-time note on the first-run screen that the server account could not be removed). |
 | `onWipe(hook)` -> unsubscribe | Runs inside `logoutAndWipe()` after `stop()` and BEFORE the server session is closed and the local store is cleared; hooks run in registration order, a throwing hook never blocks the logout. Used by search (index deletion) and notifications (push unsubscribe). |
 
+### Profile photo
+| Method | Semantics |
+|---|---|
+| `getProfile()` -> `{name, avatar?}` | Own profile; `avatar` is raw base64 of a 128x128 JPEG (no `data:` prefix), absent = none. |
+| `setProfile({name, avatar?})` | `avatar` undefined = keep the current photo (a rename never drops it), `''` = remove, else a base64 JPEG that passes `isValidAvatar` (else `BAD_ARGUMENT`). Stores the profile (sealed settings key `profile`) and sends it into every active chat. Calls made while a send is running are coalesced into one more send of the latest stored profile. Emits `profile` when the photo changed. |
+| `contactAvatar(userId)` -> `string \| undefined` | Synchronous, in memory: a contact's validated photo (what the UI renders; re-read on the `profile` event; the chat summaries' change detection in `app/state.ts` does not look at photos). |
+| `MemberView.avatar`, `ChatSummary.avatar` | Same string for other members; `ChatSummary.avatar` is the peer's photo of a DIRECT chat (groups: always undefined, initials). |
+| `isValidAvatar(s)`, `AVATAR_MAX_B64` (24,000) | The strict validator (see PROTOCOL.md 5c). |
+
+The picture is processed in `features/profile/avatarImage.ts` (lazy chunk with the editor): decode with `createImageBitmap(..., {imageOrientation:'from-image'})`, crop, 128x128 canvas, JPEG with quality lowered until the base64 fits, metadata segments stripped (APP1..APP15 and comments dropped).
+
 ### Presence and active invite links
 | Method | Semantics |
 |---|---|
@@ -256,6 +270,15 @@ Features never reach into the engine. `engine.internals` (the raw context) is a 
 | `createRegistrationInvite({expiresInSec = 30 d, maxUses = 1})` | Admin only (`POST /api/admin/invites`); the Admin screen uses it; the link is kept like chat invites. |
 | `listInvites()` -> `InviteLinkView[]` | `GET /api/invites` joined with the stored codes (`code` is `null` when this device has no stored link). Stored links of invites the server no longer lists (expired, used up, revoked) are removed here (not when the list is full at 200). |
 | `revokeInvite(idOrCode)` | `DELETE /api/invites/{id}` (404 = already gone = success) and removes the `link:` and `invite:` records. Accepts the 22-char invite id or the 64-char code. `leaveChat` and the `removed` event forget the stored links of that chat. Sign-out / erase clears the whole store. |
+
+### Replies and forwards
+| Method | Semantics |
+|---|---|
+| `sendText(chatId, text, opts?: {reply?: ReplyRef; fwd?: FwdInfo})` | `opts` is optional and additive. `reply = {id, from, seq?}` quotes a message of THIS chat (id = its `clientMsgId`, from = its sender's userId); `fwd = {name}` marks the text as forwarded (the name is trimmed, stripped of control/bidi characters and cut to 64). Both are validated with the receiver's own rules; anything invalid throws `EngineError('BAD_ARGUMENT')` and nothing is queued. Wire format and rules: PROTOCOL.md 5b. |
+| `findMessage(chatId, clientMsgId)` -> `MessageView \| null` | One stored or still-queued message of that chat, for resolving a quote at render time. A message deleted for everyone is returned as a tombstone (`deleted: true`, body null, sender kept); `null` for unknown ids, messages deleted only for me and control messages. It never looks in other chats. The UI shows the quote only when `msg.senderUserId === reply.from`. Unknown chat -> `NOT_FOUND`. |
+| `enqueueBody` (media) | `engine/media.ts::sendMedia` also validates `reply`/`fwd` on photo/file/voice bodies with the decoder and rejects (`BAD_ARGUMENT`) a body whose extras would be dropped by a receiver. |
+
+`MessageView.body` of text/photo/file/voice carries the validated `reply` / `fwd` when present. The chat-list preview and the search index use the message's own text only (never the quote or the forward name). The UI side lives in `features/messages/{reply,Quote,ReplyBar,forward,forwardMedia}`: pending reply per chat in memory (a signal above the Composer), swipe-right and menu "Reply", jump-to-original in `MessageList` (loads the older gap in pages of 500, at most 12 pages, then scrolls and flashes), forward picker (full-screen overlay, archived chats last, closed chats not offered, chats waiting for a key-change decision disabled) and `forwardMedia` (download+decrypt once, re-encrypt per target with a new key through `media/send.ts::Sender`, attachments over 64 MiB are not forwardable).
 
 ### Deleting messages
 | Method | Semantics |
@@ -278,5 +301,13 @@ Chat preview and unread after a delete: the preview falls back to the newest rem
 **No resurrection.** `deletedChats` is bounded (500) and pruned after 30 days (the server retention window: no frame can name the chat after that). While a marker exists: `applyChatState` (`chat_state` frames) returns without creating anything; `msgs` / `msg` / `member` / `removed` / `sent` / `receipt` frames already ignore unknown chats; `dm` frames for it are dropped AND acked (`KeyService.handleDm` returns `'drop'`, so the server frees them); the `hello` cursors list only chats we hold, so no sync is requested or acknowledged. The server sends `chat_state` only for chats we are an active member of, so the only way a marker is ever consulted is a race with a rejoin. An explicit `joinWithInvite` (fresh invite; a group invite carries the same chat id) lifts the marker for that chat (`allowRejoin`), a new direct invite creates a new chat id anyway.
 
 Jump-to-message needs no engine support: search results open the chat window around a seq with the existing `loadBefore(chatId, seq + 1, n)`.
+
+### Connection diagnostic and "Try again"
+| Member | Semantics |
+|---|---|
+| `connectionDiagnostic` (getter) + `failures` / `lastFailure` on the `connection` event | Read-only. `failures`: connection attempts that failed in a row since the last `welcome` (0 once connected); `lastFailure`: `'api'` (the REST pre-flight: session check / silent login), `'socket'` (the WebSocket never opened or closed before it did) or `'welcome'` (it opened but the server's `welcome` never came) or `null`. A drop of an established connection is not a failed attempt. |
+| `retryConnection()` | "Try again": abandons a stuck or backing-off attempt and connects now (no back-off wait). A live connection is left alone. `reconnect()` still means "drop the socket and go through the back-off". |
+
+Why: there used to be no timer on the handshake, so a path where the socket never answered left the UI at "Connecting" for ever. `WsClient` (`api/ws.ts`) now has a **connect watchdog** over the whole attempt (pre-flight + handshake + `welcome`): 10 s, growing by 5 s per failure in a row (capped at 30 s) so a slow-but-working link is not starved. On expiry the socket is closed, the attempt is abandoned (generation bump: a late REST answer or frame of the old attempt is ignored), the failed phase is recorded and the normal back-off (0.5 s doubling to 30 s) schedules the next attempt. A `welcome` resets the counters and the back-off. UI: from 2 failures in a row the chat list shows "Can't reach the server. Check the network." with a "Try again" button (`features/chats/ConnBar.tsx`), the chat header says "Can't reach the server" instead of "Connecting". There is deliberately no long-poll fallback transport (see `docs/research/2026-11-29-connect-failure.md`). Tests: `api/ws.test.ts` ("connect watchdog", fake timers), `features/chats/connbar.test.tsx`.
 
 The calls feature uses this facade too; the legacy allowlist is gone (eslint rule and `internals-usage.test.ts` have no exceptions).

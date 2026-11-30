@@ -4,7 +4,10 @@ import { toast } from '../../app/toast';
 import { t } from '../../i18n';
 import { composerLeft, composerRight } from '../../ui/extensions';
 import { IconSend } from '../../ui/Icons';
+import { ReplyBar } from '../messages/ReplyBar';
+import { clearReply, replyOf, replies } from '../messages/reply';
 import { autogrow, hasFinePointer, isEnterSend, maxHeightPx, supportsFieldSizing } from './autogrow';
+import { EmojiButton } from './EmojiButton';
 
 /** Message input pill. Per-chat drafts live in the engine. Slots: `composerLeft` (attach) and `composerRight` (mic, shown only while empty); an empty slot renders nothing. */
 export function Composer({ chatId, initialDraft, onSent }: { chatId: string; initialDraft: string; onSent: () => void }) {
@@ -70,18 +73,30 @@ export function Composer({ chatId, initialDraft, onSent }: { chatId: string; ini
     draftTimer.current = window.setTimeout(() => void attempt(() => engine.setDraft(chatId, el.value)).catch(() => undefined), 500);
   };
 
+  /** Emoji at the caret (replacing a selection), same bookkeeping as typing: send button, autogrow, draft. The field keeps its focus. */
+  const insertAtCaret = (s: string) => {
+    const el = ta.current!;
+    const a = el.selectionStart ?? el.value.length;
+    const b = el.selectionEnd ?? a;
+    el.setRangeText(s, a, b, 'end');
+    onInput();
+  };
+
   const send = () => {
     const el = ta.current!;
     const text = el.value.trim();
     if (!text) return;
+    const reply = replyOf(chatId);
     el.value = '';
     setHasText(false);
     if (!fieldSizing.current) autogrow(el, maxHeightPx());
     el.focus(); // inside the user gesture: the on-screen keyboard stays open
     clearTimeout(draftTimer.current);
     void attempt(() => engine.setDraft(chatId, '')).catch(() => undefined);
+    clearReply(chatId);
     onSent();
-    attempt(() => engine.sendText(chatId, text)).catch(() => {
+    attempt(() => (reply ? engine.sendText(chatId, text, { reply: reply.ref }) : engine.sendText(chatId, text))).catch(() => {
+      if (reply && !replyOf(chatId)) replies.value = { ...replies.peek(), [chatId]: reply };
       if (!el.value) {
         el.value = text;
         setHasText(true);
@@ -92,6 +107,11 @@ export function Composer({ chatId, initialDraft, onSent }: { chatId: string; ini
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (e.key === 'Escape' && !e.defaultPrevented && replyOf(chatId)) {
+      e.preventDefault();
+      clearReply(chatId);
+      return;
+    }
     if (isEnterSend(e, hasFinePointer(), composing.current)) {
       e.preventDefault();
       send();
@@ -106,6 +126,7 @@ export function Composer({ chatId, initialDraft, onSent }: { chatId: string; ini
         send();
       }}
     >
+      <ReplyBar chatId={chatId} />
       <div class="field">
         {composerLeft.list().map((e) => (
           <e.component key={e.id} chatId={chatId} hasText={hasText} />
@@ -123,6 +144,7 @@ export function Composer({ chatId, initialDraft, onSent }: { chatId: string; ini
           onCompositionStart={() => (composing.current = true)}
           onCompositionEnd={() => setTimeout(() => (composing.current = false), 0)}
         />
+        <EmojiButton field={ta} onInsert={insertAtCaret} />
         {btn === 'hidden' && !hasText && composerRight.list().map((e) => <e.component key={e.id} chatId={chatId} />)}
         {btn !== 'hidden' && (
           <button

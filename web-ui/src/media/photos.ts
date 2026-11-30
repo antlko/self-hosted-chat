@@ -11,6 +11,11 @@ let worker: Worker | null = null;
 let workerBroken = false;
 let seq = 0;
 let idleTimer = 0;
+/** Jobs that were posted to the worker and have not answered yet. The idle timer only runs while this is 0. */
+let inflight = 0;
+/** Settles (rejects) every job that waits for the current worker: it is gone. */
+const pending = new Set<() => void>();
+const IDLE_MS = 20_000;
 
 /** The page enforces Trusted Types for scripts: a same-origin bundled worker URL goes through a pass-through policy. */
 function workerUrl(u: URL): string {
@@ -18,6 +23,22 @@ function workerUrl(u: URL): string {
   if (!tt) return u.href;
   const policy = tt.createPolicy('media-worker', { createScriptURL: (s) => (new URL(s, location.href).origin === location.origin ? s : '') });
   return policy.createScriptURL(u.href);
+}
+
+function killWorker(): void {
+  clearTimeout(idleTimer);
+  worker?.terminate();
+  worker = null;
+  for (const fail of [...pending]) fail(); // a job must never wait for a worker that no longer exists
+}
+
+/** Give the memory back between photo sessions: only when nothing is in flight (a slow photo must not lose its worker). */
+function armIdle(): void {
+  clearTimeout(idleTimer);
+  if (!worker || inflight > 0) return;
+  idleTimer = window.setTimeout(() => {
+    if (inflight === 0) killWorker();
+  }, IDLE_MS);
 }
 
 function getWorker(): Worker | null {
@@ -31,19 +52,24 @@ function getWorker(): Worker | null {
     }
   }
   clearTimeout(idleTimer);
-  idleTimer = window.setTimeout(() => {
-    worker?.terminate(); // give the memory back between photo sessions
-    worker = null;
-  }, 20_000);
   return worker;
 }
 
 function viaWorker(w: Worker, file: Blob): Promise<PhotoResult> {
   const id = ++seq;
+  inflight++;
+  clearTimeout(idleTimer);
   return new Promise((resolve, reject) => {
     const done = () => {
       w.removeEventListener('message', on);
       w.removeEventListener('error', onErr);
+      pending.delete(fail);
+      inflight--;
+      armIdle();
+    };
+    const fail = () => {
+      done();
+      reject(new Error('worker'));
     };
     const on = (e: MessageEvent<{ id: number; ok?: PhotoResult; err?: string }>) => {
       if (e.data.id !== id) return;
@@ -52,15 +78,17 @@ function viaWorker(w: Worker, file: Blob): Promise<PhotoResult> {
       else reject(new ImageError(e.data.err === 'too_large' ? 'too_large' : 'undecodable'));
     };
     const onErr = () => {
-      done();
       workerBroken = true;
-      worker?.terminate();
-      worker = null;
-      reject(new Error('worker'));
+      killWorker(); // rejects this job and every other one waiting for the same worker
     };
+    pending.add(fail);
     w.addEventListener('message', on);
     w.addEventListener('error', onErr);
-    w.postMessage({ id, file });
+    try {
+      w.postMessage({ id, file });
+    } catch {
+      fail(); // e.g. DataCloneError: nothing is in flight, the idle timer must still run; the caller falls back to the main thread
+    }
   });
 }
 

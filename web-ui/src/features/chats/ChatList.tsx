@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { drawerOpen, initDrawer, openDrawer } from '../../app/drawer';
-import { connection } from '../../app/state';
 import { navigate, parse, path } from '../../app/router';
 import { lang, t } from '../../i18n';
 import { createFlip } from '../../ui/flip';
@@ -9,6 +8,7 @@ import { IconMenu, IconPlus } from '../../ui/Icons';
 import { Drawer } from './Drawer';
 import { mainChats } from './archive';
 import { ChatRow, onRowClick } from './ChatRow';
+import { ConnBar } from './ConnBar';
 
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -23,7 +23,6 @@ export function ChatList() {
   useEffect(() => initDrawer(), []);
   const order = list.map((c) => c.chatId).join(',');
   const locale = lang.value;
-  const offline = connection.value === 'waiting' || (typeof navigator !== 'undefined' && navigator.onLine === false);
 
   useLayoutEffect(() => {
     const el = ul.current;
@@ -43,11 +42,7 @@ export function ChatList() {
       {listHeaderExtras.list().map((e) => (
         <e.component key={e.id} />
       ))}
-      {offline && (
-        <div class="netbar" role="status">
-          {t('conn.offline')}
-        </div>
-      )}
+      <ConnBar offline />
       {listOverride.value ? (
         <div class="list-override">{listOverride.value}</div>
       ) : list.length === 0 ? (

@@ -53,7 +53,7 @@ describe('vouch by an ordinary (non-admin) member', () => {
     const b = await addPeer(e, chatId, { trust: 'verified' }); // A (us, admin) invited B: verified through the join proof
     const c = await ghost(be, b.userId); // C joined through B's invite
     be.inject(state(chatId, [peerMember(b), c.member]));
-    await until('announced', () => ctx.members.get(chatId)!.has(c.userId));
+    await until('announced', () => ctx.members.get(chatId)!.has(c.userId) && ctx.contacts.has(c.userId));
     expect(ctx.contacts.get(c.userId)!.trust).toBe('awaiting');
     await ctx.chatsvc.handleVouch(chatId, b.userId, vouch(c));
     expect(ctx.contacts.get(c.userId)!.trust).toBe('vouched');
@@ -73,7 +73,7 @@ describe('vouch by an ordinary (non-admin) member', () => {
     // the server later announces it, but as invited by somebody else (or by nobody): the early vouch is not usable
     const other = await addPeer(e, chatId, { trust: 'verified' });
     be.inject(state(chatId, [peerMember(b), peerMember(other), { ...forged.member, invitedBy: other.userId }]));
-    await until('announced', () => ctx.members.get(chatId)!.has(forged.userId));
+    await until('announced', () => ctx.members.get(chatId)!.has(forged.userId) && ctx.contacts.has(forged.userId));
     await sleep(40);
     expect(ctx.contacts.get(forged.userId)!.trust).toBe('awaiting');
     expect(ctx.chatsvc.isChatTrusted(chatId, forged.userId)).toBe(false);
@@ -87,7 +87,7 @@ describe('vouch by an ordinary (non-admin) member', () => {
     const d = await addPeer(e, chatId, { trust: 'unverified' });
     const x = await ghost(be, d.userId); // invited by D, not by B
     be.inject(state(chatId, [peerMember(b), peerMember(d), x.member]));
-    await until('announced', () => ctx.members.get(chatId)!.has(x.userId));
+    await until('announced', () => ctx.members.get(chatId)!.has(x.userId) && ctx.contacts.has(x.userId));
     await ctx.chatsvc.handleVouch(chatId, b.userId, vouch(x));
     expect(ctx.contacts.get(x.userId)!.trust).toBe('awaiting');
     await ctx.chatsvc.handleVouch(chatId, b.userId, vouch({ userId: b.userId, deviceId: b.deviceId, fp: b.fpHex })); // self
@@ -102,7 +102,7 @@ describe('vouch by an ordinary (non-admin) member', () => {
     const b = await addPeer(e, chatId, { trust: 'verified' });
     const c = await ghost(be, b.userId);
     be.inject(state(chatId, [peerMember(b, { left: true }), c.member]));
-    await until('announced', () => ctx.members.get(chatId)!.has(c.userId));
+    await until('announced', () => ctx.members.get(chatId)!.has(c.userId) && ctx.contacts.has(c.userId));
     await ctx.chatsvc.handleVouch(chatId, b.userId, vouch(c));
     expect(ctx.contacts.get(c.userId)!.trust).toBe('awaiting');
     expect(ctx.chatsvc.isChatTrusted(chatId, c.userId)).toBe(false);
@@ -123,7 +123,7 @@ describe('vouch by an ordinary (non-admin) member', () => {
     const b = await addPeer(e, chatId, { trust: 'verified' });
     const c = await ghost(be, b.userId);
     be.inject(state(chatId, [peerMember(b), c.member]));
-    await until('announced', () => ctx.members.get(chatId)!.has(c.userId));
+    await until('announced', () => ctx.members.get(chatId)!.has(c.userId) && ctx.contacts.has(c.userId));
     await ctx.chatsvc.handleVouch(chatId, b.userId, vouch({ ...c, fp: 'ab'.repeat(32) }));
     expect(ctx.contacts.get(c.userId)!.trust).toBe('rejected');
     expect(errors).toContain('VOUCH_MISMATCH');
@@ -132,7 +132,7 @@ describe('vouch by an ordinary (non-admin) member', () => {
     const d = await addPeer(e, chatId, { trust: 'verified' });
     const x = await ghost(be, d.userId);
     be.inject(state(chatId, [peerMember(b), peerMember(d), c.member, x.member]));
-    await until('x announced', () => ctx.members.get(chatId)!.has(x.userId));
+    await until('x announced', () => ctx.members.get(chatId)!.has(x.userId) && ctx.contacts.has(x.userId));
     await ctx.chatsvc.handleVouch(chatId, b.userId, vouch({ ...x, fp: 'cd'.repeat(32) }));
     expect(ctx.contacts.get(x.userId)!.trust).toBe('awaiting');
     await e.stop();
@@ -146,7 +146,7 @@ describe('vouch by an ordinary (non-admin) member', () => {
     const c = await ghost(be, b.userId);
     await ctx.chatsvc.handleVouch(chatId, b.userId, vouch(c)); // early vouch, naming chat 1
     be.inject(state(other, [peerMember(b), c.member])); // the server announces C in chat 2 (also invited by B)
-    await until('announced in other', () => ctx.members.get(other)?.has(c.userId));
+    await until('announced in other', () => ctx.members.get(other)?.has(c.userId) && ctx.contacts.has(c.userId));
     await sleep(40);
     expect(ctx.chatsvc.isChatTrusted(other, c.userId)).toBe(false);
     expect(ctx.contacts.get(c.userId)!.trust).toBe('awaiting');
@@ -179,7 +179,7 @@ describe('vouch by an ordinary (non-admin) member', () => {
     const selfRec = { userId: be.userId, deviceId: be.deviceId, identityPub: b64(ctx.session.identityPub), role: 'member' as const, joinedSeq: 0, deliveredSeq: 0, readSeq: 0, left: false };
     const mk = (invitedBy?: string) => ({ ...state(chatId, [peerMember(b), a.member, d.member]), members: [{ ...selfRec, ...(invitedBy ? { invitedBy } : {}) }, peerMember(b), a.member, d.member] as never });
     be.inject(mk(d.userId)); // we were invited by D, not B
-    await until('members', () => ctx.members.get(chatId)!.has(a.userId));
+    await until('members', () => ctx.members.get(chatId)!.has(a.userId) && ctx.contacts.has(a.userId));
     await ctx.chatsvc.handleVouch(chatId, b.userId, vouch({ userId: newUuid(), deviceId: newUuid(), fp: 'ee'.repeat(32) }, { others: [{ userId: a.userId, deviceId: a.deviceId, fp: a.fp }] }));
     expect(ctx.chatsvc.isChatTrusted(chatId, a.userId)).toBe(false);
     be.inject(mk(b.userId)); // now B is our inviter

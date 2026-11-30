@@ -12,7 +12,12 @@ export function parseLinkInput(raw: string): Entry | null {
   if (!s) return null;
   const hashAt = s.indexOf('#');
   if (hashAt >= 0) {
-    const frag = decodeURIComponent(s.slice(hashAt + 1)).trim();
+    let frag: string;
+    try {
+      frag = decodeURIComponent(s.slice(hashAt + 1)).trim();
+    } catch {
+      return null; // garbled percent-encoding (a damaged QR / link): "not an invite link", never an exception
+    }
     if (!frag) return null;
     const before = s.slice(0, hashAt);
     if (/\/setup\/?$/.test(before)) return { kind: 'setup', value: frag };

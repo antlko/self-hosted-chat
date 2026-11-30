@@ -1,4 +1,5 @@
 import { signal } from '@preact/signals';
+import { onLock } from '../app/lockCleanup';
 
 /** What the composer tray shows for a message that is still being uploaded (the real bubble appears once the upload is complete). */
 export interface SendView {
@@ -18,3 +19,9 @@ export interface SendView {
 }
 
 export const sendViews = signal<SendView[]>([]);
+
+// App lock: the engine is stopped, a finished upload could not be queued any more. Cancel what is in flight (drops the plaintext blobs) and hide the tray.
+onLock(() => {
+  for (const v of [...sendViews.peek()]) v.cancel();
+  sendViews.value = [];
+});

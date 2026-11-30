@@ -73,13 +73,14 @@ type InviteInfo struct {
 	Inviter  *Bundle `json:"inviter,omitempty"`
 }
 
-// GetInvite returns a live (unexpired, unrevoked, unexhausted) invite or ErrInviteInvalid.
+// GetInvite returns a live (unexpired, unrevoked, unexhausted, creator not disabled) invite or ErrInviteInvalid.
 func (s *Store) GetInvite(ctx context.Context, id []byte) (InviteInfo, error) {
 	var in InviteInfo
 	var chat *string
 	err := s.Pool.QueryRow(ctx, `SELECT i.kind, i.chat_id, i.created_by, i.expires_at, i.max_uses, i.uses, COALESCE(c.kind,'')
 		FROM invites i LEFT JOIN chats c ON c.id=i.chat_id
-		WHERE i.id=$1 AND i.revoked_at IS NULL AND i.expires_at>now() AND i.uses<i.max_uses`, id).
+		WHERE i.id=$1 AND i.revoked_at IS NULL AND i.expires_at>now() AND i.uses<i.max_uses
+			AND NOT EXISTS(SELECT 1 FROM users cu WHERE cu.id=i.created_by AND cu.disabled_at IS NOT NULL)`, id).
 		Scan(&in.Kind, &chat, &in.CreatedBy, &in.ExpiresAt, &in.MaxUses, &in.Uses, &in.ChatKind)
 	if isNoRows(err) {
 		return in, ErrInviteInvalid

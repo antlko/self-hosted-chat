@@ -4,15 +4,20 @@ interface Sentinel {
 }
 let lock: Sentinel | null = null;
 let want = false;
+/** A request that has not answered yet: a second one must not start (its sentinel would overwrite the first, which then never gets released). */
+let requesting = false;
 
 async function acquire(): Promise<void> {
   const wl = (navigator as { wakeLock?: { request(t: 'screen'): Promise<Sentinel> } }).wakeLock;
-  if (!wl || lock || !want || document.visibilityState !== 'visible') return;
+  if (!wl || lock || requesting || !want || document.visibilityState !== 'visible') return;
+  requesting = true;
   try {
     lock = await wl.request('screen');
     if (!want) await release();
   } catch {
     lock = null;
+  } finally {
+    requesting = false;
   }
 }
 async function release(): Promise<void> {

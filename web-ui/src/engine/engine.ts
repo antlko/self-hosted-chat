@@ -5,7 +5,7 @@
 import { ApiClient, type FetchLike } from '../api/http';
 import { browserEnv } from '../api/env';
 import type { ClientFrame, ServerFrame } from '../api/types';
-import { type WebSocketFactory, WsClient } from '../api/ws';
+import { type ConnectionDiagnostic, type WebSocketFactory, WsClient } from '../api/ws';
 import { Session, type SessionState } from '../session/session';
 import { sign } from '../crypto/identity';
 import { encodeInvite } from '../crypto';
@@ -20,8 +20,8 @@ import { InviteLinks } from './invitelinks';
 import { KeyService } from './keys';
 import { PresenceService, type PresenceInfo } from './presence';
 import { MessageService } from './messages';
-import type { MessageBody } from './body';
-import type { ChatSummary, ConnectionState, DeleteChatResult, DeleteResult, EngineEvents, EngineOptions, InviteLinkView, InvitePreview, MessagePage, SafetyInfo } from './types';
+import { type FwdInfo, type MessageBody, type ReplyRef, isValidAvatar, normalizeExtras } from './body';
+import type { ChatSummary, ConnectionState, DeleteChatResult, DeleteResult, EngineEvents, EngineOptions, InviteLinkView, InvitePreview, MessagePage, MessageView, SafetyInfo } from './types';
 import { type LockHandle, type LockProvider, defaultLocks, noLocks } from './locks';
 import { Emitter, KeyedMutex, Pacer, type Unsubscribe, b64, randomBytes, realTimers, unb64 } from './util';
 
@@ -166,7 +166,7 @@ export class Engine {
       cursors: () => [...ctx.chats.values()].filter((c) => c.state === 'active').map((c) => [c.chatId, c.cursor] as [string, number]),
       onFrame: (f) => void this.frameMu.run('frames', () => this.handleFrame(f)),
       onState: (state, info) => {
-        events.emit('connection', { state, attempt: info.attempt, retryInMs: info.retryInMs });
+        events.emit('connection', { state, attempt: info.attempt, retryInMs: info.retryInMs, failures: info.failures, lastFailure: info.lastFailure });
       },
       onClosed: () => {
         ctx.msgs.onDisconnected();
@@ -521,6 +521,16 @@ export class Engine {
     this.ws.forceReconnect();
   }
 
+  /** "Try again" from the UI: retry the connection now (skips the backoff wait; no-op while connected). */
+  retryConnection(): void {
+    this.ws.manualRetry();
+  }
+
+  /** Consecutive failed connection attempts and the phase of the last failure. */
+  get connectionDiagnostic(): ConnectionDiagnostic {
+    return this.ws.diagnostic;
+  }
+
   private checkSpk(): void {
     if (this.session.state !== 'ready') return;
     void this.session.rotateSpkIfDue(this.ctx.api).catch(() => undefined);
@@ -823,11 +833,20 @@ export class Engine {
 
   // ---- messages -----------------------------------------------------------------------------------------------
 
-  /** Queues a text message; resolves with its clientMsgId once it is sealed and persisted in the outbox. */
-  sendText(chatId: string, text: string): Promise<string> {
+  /** Queues a text message (optionally a reply and/or a forward header); resolves with its clientMsgId once it is sealed and persisted in the outbox. */
+  sendText(chatId: string, text: string, opts?: { reply?: ReplyRef; fwd?: FwdInfo }): Promise<string> {
     this.guard();
     if (typeof text !== 'string' || text.length === 0) throw new EngineError('BAD_ARGUMENT', 'empty message');
-    return this.ctx.msgs.enqueue(chatId, { v: 1, t: 'text', text });
+    const extras = normalizeExtras(opts);
+    if (!extras) throw new EngineError('BAD_ARGUMENT', 'invalid reply or forward info');
+    return this.ctx.msgs.enqueue(chatId, { v: 1, t: 'text', text, ...extras });
+  }
+  /**
+   * One stored (or still queued) message of a chat, for resolving a reply quote at render time. `null` when unknown, deleted only for me, or a
+   * control message. A message deleted for everyone IS returned (`deleted: true`, body null): the quote then shows "Message deleted".
+   */
+  findMessage(chatId: string, clientMsgId: string): Promise<MessageView | null> {
+    return this.ctx.msgs.findView(chatId, clientMsgId);
   }
   retrySend(clientMsgId: string): Promise<void> {
     this.guard();
@@ -890,12 +909,51 @@ export class Engine {
   async getProfile(): Promise<{ name: string; avatar?: string } | undefined> {
     return this.ctx.store.getSetting('profile');
   }
-  /** Stores the profile and sends it (encrypted) into every active chat. */
+  /** A contact's profile photo (raw base64 JPEG, validated when received), or undefined. Synchronous and cheap: use it for rendering (re-read on the `profile` event). */
+  contactAvatar(userId: string): string | undefined {
+    return this.ctx.contacts.get(userId)?.avatar;
+  }
+  /**
+   * Stores the profile and sends it (encrypted) into every active chat.
+   * `avatar`: undefined = keep the current photo, '' = remove it, else a raw base64 JPEG (see isValidAvatar; <= 24,000 characters).
+   * Calls made while a send is running are coalesced: the chats receive the latest stored profile once more, not one message per call.
+   */
   async setProfile(p: { name: string; avatar?: string }): Promise<void> {
     this.guard();
     if (!p.name || p.name.length > 200) throw new EngineError('BAD_ARGUMENT', 'bad name');
-    await this.ctx.apply([{ op: 'put', table: 'settings', value: { key: 'profile', value: p } }]);
-    for (const c of this.ctx.chats.values()) if (c.state === 'active') await this.ctx.msgs.sendProfile(c.chatId);
+    if (p.avatar !== undefined && p.avatar !== '' && !isValidAvatar(p.avatar)) throw new EngineError('BAD_ARGUMENT', 'bad avatar');
+    // read-modify-write under a chain: a name-only call that overlaps a photo save must read the photo, never write the old one back
+    const write = this.profileWrites.then(async () => {
+      const cur = await this.ctx.store.getSetting<{ name: string; avatar?: string }>('profile');
+      const avatar = p.avatar === undefined ? cur?.avatar : p.avatar === '' ? undefined : p.avatar;
+      const value = avatar === undefined ? { name: p.name } : { name: p.name, avatar };
+      await this.ctx.apply([{ op: 'put', table: 'settings', value: { key: 'profile', value } }]);
+      if (avatar !== cur?.avatar) this.ctx.events.emit('profile', { userIds: [this.ctx.session.userId] });
+    });
+    this.profileWrites = write.catch(() => undefined);
+    await write;
+    return this.flushProfile();
+  }
+  private profileWrites: Promise<void> = Promise.resolve();
+  private profileFlight: Promise<void> | null = null;
+  private profileDirty = false;
+  private flushProfile(): Promise<void> {
+    if (this.profileFlight) {
+      this.profileDirty = true;
+      return this.profileFlight;
+    }
+    const run = async (): Promise<void> => {
+      await null; // `profileFlight` is assigned before anything below can finish
+      try {
+        do {
+          this.profileDirty = false;
+          for (const c of [...this.ctx.chats.values()]) if (c.state === 'active') await this.ctx.msgs.sendProfile(c.chatId);
+        } while (this.profileDirty);
+      } finally {
+        this.profileFlight = null;
+      }
+    };
+    return (this.profileFlight = run());
   }
   /** Ephemeral call relay (opaque blob, <= 32 KiB). Returns false when offline. */
   sendCallSignal(toUser: string, callId: string, blob: Uint8Array): boolean {

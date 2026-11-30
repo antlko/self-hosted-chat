@@ -1,5 +1,7 @@
 /** One shared <audio> for all voice bubbles: only one plays at a time; iOS gesture unlock; speed cycle; scrub maths. */
 import { signal } from '@preact/signals';
+import { onLock } from '../app/lockCleanup';
+import { purgeHooks } from './cache';
 
 export const RATES = [1, 1.5, 2] as const;
 export const nextRate = (r: number): number => RATES[(RATES.findIndex((x) => x === r) + 1) % RATES.length]!;
@@ -76,7 +78,7 @@ export class Player {
       });
       a.addEventListener('timeupdate', () => this.sync());
       a.addEventListener('durationchange', () => this.sync());
-      a.addEventListener('error', () => this.patch({ playing: false, error: 'decode' }));
+      a.addEventListener('error', () => this.a === a && this.patch({ playing: false, error: 'decode' })); // a dropped element (reset) may still report
     }
   }
 
@@ -188,10 +190,21 @@ export class Player {
     this.patch({ rate });
   }
 
-  /** Stop and forget (chat closed / media evicted). */
+  /** Stop and forget (chat closed / media evicted / app locked): pauses, lets go of the media (the element's blob: URL, decoded PCM) and drops the element. */
   reset(): void {
-    this.a?.pause();
+    const a = this.a;
+    this.a = undefined; // before touching it: its late 'error' (empty src) must not reach the state
+    this.pcm = false;
     this.stopTick();
+    if (a) {
+      a.pause();
+      try {
+        a.src = '';
+        a.load?.();
+      } catch {
+        /* a fake / already torn down element */
+      }
+    }
     this.state.value = { ...initial, rate: this.state.peek().rate };
   }
 }
@@ -222,3 +235,10 @@ export function player(): Player {
   shared ??= new Player(() => new Audio() as unknown as AudioLike, undefined, silentWavUrl);
   return shared;
 }
+
+/** Stops the shared player if it exists (and, with an id, only when it plays that media). Never creates it. */
+export function resetPlayer(id?: string): void {
+  if (shared && (id === undefined || shared.isCurrent(id))) shared.reset();
+}
+onLock(() => resetPlayer());
+purgeHooks.add((id) => resetPlayer(id)); // delete-for-everyone of the playing voice message stops it

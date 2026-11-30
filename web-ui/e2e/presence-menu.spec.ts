@@ -61,6 +61,34 @@ test('drawer fits a 320 px wide screen', async ({ browser, stack }) => {
   await expect(a.page.getByRole('dialog', { name: 'Menu' })).toHaveCount(0);
 });
 
+test('drawer on a wide screen: a click on the main pane (outside the sidebar) closes it, and so does Escape without focus in the menu', async ({ browser, stack }) => {
+  const a = await newUser(browser, stack, 'Alice', { viewport: { width: 1280, height: 800 } });
+  await setupAdmin(a, stack);
+  const p = a.page;
+  const menu = p.getByRole('dialog', { name: 'Menu' });
+  await p.getByRole('button', { name: 'Open menu' }).click();
+  await expect(menu).toBeVisible();
+  await settled(p);
+  const scrim = (await p.locator('.drawer-scrim').boundingBox())!;
+  expect(scrim.width).toBeGreaterThanOrEqual(1270); // covers the main pane too, not only the sidebar column
+  await p.mouse.click(900, 400);
+  await expect(menu).toHaveCount(0);
+  await expect(p.getByRole('button', { name: 'Open menu' })).toBeFocused();
+  await expect(p).toHaveURL(/\/$/);
+  // Escape while the focus is elsewhere
+  await p.getByRole('button', { name: 'Open menu' }).click();
+  await expect(menu).toBeVisible();
+  await settled(p);
+  await p.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await p.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  // a click inside the panel still does not close it
+  await p.getByRole('button', { name: 'Open menu' }).click();
+  await settled(p);
+  await p.locator('.drawer-panel').click({ position: { x: 200, y: 600 } });
+  await expect(menu).toBeVisible();
+});
+
 test('presence: the peer sees "online" in the header, "last seen" after leaving, and nothing once presence is switched off', async ({ browser, stack }) => {
   const { a, b } = await pair(browser, stack);
   const status = (u: typeof a) => u.page.locator('.chat-bar .who-status');

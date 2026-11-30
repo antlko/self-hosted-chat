@@ -2,8 +2,8 @@
 .app {
   position: fixed;
   inset-inline: 0;
-  inset-block-start: var(--app-top, 0px);
-  block-size: var(--app-h, 100dvh);
+  inset-block-start: calc(var(--app-top, 0px) + var(--banner-h, 0px));
+  block-size: calc(var(--app-h, 100dvh) - var(--banner-h, 0px));
   display: grid;
   grid-template-columns: var(--sidebar-w, 340px) 0 minmax(0, 1fr);
   overflow: hidden;

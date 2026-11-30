@@ -3,54 +3,113 @@ import { effect } from '@preact/signals';
 import { engine } from '../../app/state';
 import { toast } from '../../app/toast';
 import type { CallMessage } from '../../calls/manager';
+import type { CallState } from '../../calls/types';
 import { openOverlay } from '../../ui/overlays';
-import { CallScreen } from './CallScreen';
+import { attachRemote, prepareAudio, releaseAudio, setCallActive } from './audio';
+import { bannerAction, callBanner, type BannerInfo } from './banner';
+import { CallScreen, END_TEXT } from './CallScreen';
 import { callState, manager, resetManager } from './core';
 import { inCall } from './host';
 import { ct } from './strings';
 import { startTone, stopTone, unlock } from './ringtone';
+import { screenOff } from './screenoff';
 import { keepAwake } from './wakelock';
 
 let closeOverlay: (() => void) | null = null;
 let wired = false;
 let dismissTimer: ReturnType<typeof setTimeout> | null = null;
+/** The call is running but its screen is closed (back / swipe / Escape): a green banner brings it back. Only the red button ends a call. */
+let minimized = false;
+/** The call whose screen was opened automatically (a minimized call must not reopen itself on every state change). */
+let shownFor: string | null = null;
+
+const alive = (p: string): boolean => p !== 'idle' && p !== 'ended';
+
+function bannerFor(p: CallState): BannerInfo | null {
+  if (!minimized || !alive(p.phase)) return null;
+  const kind = p.phase === 'incoming' ? 'incoming' : p.phase === 'outgoing' ? 'outgoing' : p.phase === 'reconnecting' ? 'reconnecting' : p.phase === 'connecting' ? 'connecting' : 'live';
+  return { kind, startedAt: p.startedAt, video: p.video };
+}
+function syncBanner(p: CallState): void {
+  const b = bannerFor(p);
+  const cur = callBanner.peek();
+  if (!b || !cur || b.kind !== cur.kind || b.startedAt !== cur.startedAt || b.video !== cur.video) callBanner.value = b;
+}
+function setMinimized(v: boolean): void {
+  minimized = v;
+  syncBanner(callState.peek());
+}
+
+function openScreen(): void {
+  if (closeOverlay) return;
+  const s = callState.peek();
+  closeOverlay = openOverlay({
+    id: 'call',
+    label: ct(s.video ? 'video' : 'audio'),
+    render: () => <CallScreen />,
+    onClose: () => {
+      closeOverlay = null;
+      const m = manager();
+      const p = m.state.phase;
+      if (p === 'ended') m.dismiss();
+      else if (alive(p)) {
+        // Back / swipe / Escape: minimize, never hang up or decline. (While the black screen-off layer is up the press was an accident
+        // of a cheek or a pocket: bring the call screen straight back, it stays black.)
+        if (screenOff.peek()) setTimeout(() => alive(manager().state.phase) && !minimized && openScreen(), 0);
+        else setMinimized(true);
+      }
+    },
+  });
+  setMinimized(false);
+}
+
+/** The banner was tapped. */
+function reopen(): void {
+  if (!alive(callState.peek().phase)) return;
+  openScreen();
+}
 
 function wire(): void {
   if (wired) return;
   wired = true;
+  bannerAction.open = reopen;
   addEventListener('online', () => manager().networkChanged());
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') manager().networkChanged();
   });
   effect(() => {
     const s = callState.value;
-    const active = s.phase !== 'idle' && s.phase !== 'ended';
+    const active = alive(s.phase);
     inCall.value = active || s.phase === 'ended';
     keepAwake(active);
     if (s.phase === 'incoming') startTone('incoming');
     else if (s.phase === 'outgoing') startTone('outgoing');
     else stopTone();
-    if (active && !closeOverlay) {
-      const close = openOverlay({
-        id: 'call',
-        label: ct(s.video ? 'video' : 'audio'),
-        render: () => <CallScreen />,
-        onClose: () => {
-          closeOverlay = null;
-          const m = manager();
-          const p = m.state.phase;
-          if (p === 'incoming') m.decline();
-          else if (p !== 'idle' && p !== 'ended') m.hangup();
-          m.dismiss();
-        },
-      });
-      closeOverlay = close;
+    // remote sound is owned here, not by the call screen: it keeps playing while the screen is closed
+    setCallActive(active);
+    if (!active) releaseAudio();
+    else if (s.remoteStream) attachRemote(s.remoteStream);
+    if (!active) screenOff.value = false;
+    if (active && !closeOverlay && !minimized && shownFor !== s.callId) {
+      shownFor = s.callId;
+      openScreen();
     }
-    if (s.phase === 'idle' && closeOverlay) {
-      const c = closeOverlay;
-      closeOverlay = null;
-      c();
+    if (s.phase === 'idle') {
+      shownFor = null;
+      minimized = false;
+      if (closeOverlay) {
+        const c = closeOverlay;
+        closeOverlay = null;
+        c();
+      }
     }
+    if (s.phase === 'ended' && minimized) {
+      // the screen is closed: say how it ended in one calm line, then the banner goes
+      const txt = s.endReason ? END_TEXT[s.endReason] : undefined;
+      if (txt) toast(ct(txt));
+      minimized = false;
+    }
+    syncBanner(s);
     if (dismissTimer) clearTimeout(dismissTimer);
     dismissTimer = null;
     if (s.phase === 'ended') {
@@ -64,6 +123,7 @@ function wire(): void {
 export function startCall(chatId: string, peerUserId: string, video: boolean): Promise<void> {
   wire();
   unlock();
+  prepareAudio();
   if (!engine) {
     toast(ct('unavailable'));
     return Promise.resolve();
@@ -80,6 +140,7 @@ export function onCallMessage(m: CallMessage): void {
 }
 export function unlockAudio(): void {
   unlock();
+  prepareAudio();
 }
 export function shutdown(): void {
   resetManager();

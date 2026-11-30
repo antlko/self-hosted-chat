@@ -29,7 +29,8 @@ effect(() => {
   } else {
     clearTimeout(startTimer);
     const s = serviceIfLoaded();
-    if (s && s.state.peek() === 'ready') void s.lock();
+    const st = s?.state.peek();
+    if (s && (st === 'ready' || st === 'starting')) void s.lock(); // 'starting' too: the index key must not stay alive behind a lock
   }
 });
 

@@ -3,6 +3,7 @@
  * and turns hits into verified results / snippets using the plaintext the ENGINE decrypts on demand. The index itself never holds text.
  */
 import { signal } from '@preact/signals';
+import { CryptoError } from '../crypto/errors';
 import type { IndexDoc, SearchResult } from './core';
 import type { IndexClient } from './protocol';
 import { type ParsedQuery, parseQuery } from './query';
@@ -121,9 +122,13 @@ export class SearchService {
 
   start(): Promise<void> {
     if (this.state.value === 'ready') return Promise.resolve();
-    this.starting ??= this.doStart().finally(() => {
-      this.starting = null;
-    });
+    if (!this.starting) {
+      // only the start that is still the current one clears the slot (a start cut off by lock() must not clear its successor)
+      const p: Promise<void> = this.doStart().finally(() => {
+        if (this.starting === p) this.starting = null;
+      });
+      this.starting = p;
+    }
     return this.starting;
   }
 
@@ -136,8 +141,13 @@ export class SearchService {
       try {
         const blob = await meta.getMeta('master');
         if (blob) master = await this.d.openMaster(blob);
-      } catch {
-        // sealed under an older account key (wiped/recreated account): the whole index is unreadable -> start over
+      } catch (e) {
+        // Sealed under an older account key (wiped/recreated account): the whole index is unreadable -> start over.
+        // Only a failed authentication / unreadable blob means that. Anything else (LOCKED, a storage error) must NOT erase the index.
+        if (!(e instanceof CryptoError && (e.code === 'AUTH_FAILED' || e.code === 'MALFORMED'))) {
+          meta.close();
+          throw e;
+        }
         await meta.clear();
         master = undefined;
       }
@@ -177,7 +187,7 @@ export class SearchService {
       this.state.value = 'ready';
       void this.backfill(gen);
     } catch (e) {
-      this.state.value = 'failed';
+      if (gen === this.gen) this.state.value = 'failed'; // locked / wiped meanwhile: keep that state
       throw e;
     }
   }
@@ -277,8 +287,10 @@ export class SearchService {
 
   /** App locked / tab passive: flush, drop the key, terminate the worker. The persisted index stays sealed. */
   async lock(): Promise<void> {
-    await this.teardown();
-    this.state.value = 'locked';
+    this.starting = null; // a start() after this (a quick unlock) must begin afresh, not join the cut-off one
+    const done = this.teardown();
+    this.state.value = 'locked'; // set before the flush is awaited: a start() that follows must not be overwritten by this
+    await done;
   }
 
   /** Logout / wipe: erase every byte of the index. */

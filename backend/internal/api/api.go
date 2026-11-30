@@ -186,8 +186,14 @@ func writeErr(w http.ResponseWriter, status int, code string) {
 
 const maxBody = 16 << 10
 
+// bodyReadTimeout bounds reading a JSON request body.
+var bodyReadTimeout = 15 * time.Second
+
 // readJSON decodes a capped JSON body; on failure it writes the error response and returns false.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	// A body that trickles in must not hold the goroutine and socket forever (only ReadHeaderTimeout is set server-wide).
+	// Unsupported writers (tests with httptest.ResponseRecorder) just skip the deadline.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyReadTimeout))
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		var mbe *http.MaxBytesError
@@ -201,8 +207,30 @@ func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	return true
 }
 
+// ip is the rate-limit key of the request's client: the address chosen by ClientIPCF, validated (a header value that is not
+// an IP falls back to the peer address) and, for IPv6, reduced to its /64 so that one customer prefix is one bucket.
 func (s *Server) ip(r *http.Request) string {
-	return ClientIPCF(r.RemoteAddr, r.Header.Get("X-Forwarded-For"), r.Header.Get("CF-Connecting-IP"), s.c.TrustProxy, s.c.TrustCFConnectingIP)
+	c := ClientIPCF(r.RemoteAddr, r.Header.Get("X-Forwarded-For"), r.Header.Get("CF-Connecting-IP"), s.c.TrustProxy, s.c.TrustCFConnectingIP)
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		peer = r.RemoteAddr
+	}
+	return limitKey(c, peer)
+}
+
+// limitKey canonicalises an address for rate limiting: IPv4 (and IPv4-mapped IPv6) as dotted quad, IPv6 masked to /64; an
+// unparsable chosen address is replaced by the peer address (itself kept verbatim if unparsable).
+func limitKey(chosen, peer string) string {
+	ip := net.ParseIP(chosen)
+	if ip == nil {
+		if ip = net.ParseIP(peer); ip == nil {
+			return peer
+		}
+	}
+	if v4 := ip.To4(); v4 != nil {
+		return v4.String()
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String()
 }
 
 // ClientIP returns the client address for rate limiting (no CF-Connecting-IP support; see ClientIPCF).

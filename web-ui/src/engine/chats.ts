@@ -96,7 +96,7 @@ export class ChatService {
     const self = c.session.userId;
     const views: MemberView[] = members.map((m) => {
       const ct = c.contacts.get(m.userId);
-      return { userId: m.userId, deviceId: m.deviceId, name: m.userId === self ? undefined : ct?.name, role: m.role, left: m.left, self: m.userId === self, trust: m.userId === self ? 'self' : (ct?.trust ?? 'unverified'), keyChanged: !!ct?.pendingChange, newMemberPending: m.userId !== self && !m.left && (ct?.trust === 'awaiting' || !this.isChatTrusted(chatId, m.userId)) };
+      return { userId: m.userId, deviceId: m.deviceId, name: m.userId === self ? undefined : ct?.name, avatar: m.userId === self ? undefined : ct?.avatar, role: m.role, left: m.left, self: m.userId === self, trust: m.userId === self ? 'self' : (ct?.trust ?? 'unverified'), keyChanged: !!ct?.pendingChange, newMemberPending: m.userId !== self && !m.left && (ct?.trust === 'awaiting' || !this.isChatTrusted(chatId, m.userId)) };
     });
     const others = views.filter((v) => !v.self && !v.left);
     let title: string | null;
@@ -109,6 +109,7 @@ export class ChatService {
       state: chat.state,
       name: chat.name ?? null,
       title,
+      avatar: chat.kind === 'direct' ? others[0]?.avatar : undefined,
       role: chat.role,
       unread: chat.unread,
       lastActivityTs: chat.lastActivityTs,
@@ -735,11 +736,21 @@ export class ChatService {
     });
   }
 
-  async applyProfile(userId: string, name: string): Promise<void> {
+  /**
+   * `userId` is the AUTHENTICATED sender (resolved from the verified envelope's device), never a field of the body.
+   * `avatar`: undefined = not announced / dropped as invalid (keep the stored one), '' = removed, else a validated base64 JPEG.
+   */
+  async applyProfile(userId: string, name: string, avatar?: string): Promise<void> {
     const ct = this.c.contacts.get(userId);
-    if (!ct || ct.name === name) return;
-    await this.setContact({ ...ct, name });
+    if (!ct) return;
+    const nextAvatar = avatar === undefined ? ct.avatar : avatar === '' ? undefined : avatar;
+    if (ct.name === name && ct.avatar === nextAvatar) return;
+    const next = { ...ct, name };
+    if (nextAvatar === undefined) delete next.avatar;
+    else next.avatar = nextAvatar;
+    await this.setContact(next);
     this.c.emitChats(...this.chatsWithUser(userId));
+    if (ct.avatar !== nextAvatar) this.c.events.emit('profile', { userIds: [userId] });
   }
 
   /** Accept the announced key: it becomes the pinned key at level 'unverified'; our sender keys rotate and are redistributed. */
@@ -749,7 +760,7 @@ export class ChatService {
     if (!ct?.pendingChange) throw new EngineError('BAD_ARGUMENT', 'no pending key change');
     const p = ct.pendingChange;
     const chatIds = this.chatsWithUser(userId);
-    await this.setContact({ userId, deviceId: p.deviceId, identityPub: p.identityPub, trust: 'unverified', name: ct.name, firstSeenAt: ct.firstSeenAt });
+    await this.setContact({ userId, deviceId: p.deviceId, identityPub: p.identityPub, trust: 'unverified', name: ct.name, avatar: ct.avatar, firstSeenAt: ct.firstSeenAt });
     await c.keys.ensureBundle(userId, true);
     for (const chatId of chatIds) {
       await c.keys.rotateNow(chatId, 'key-change');

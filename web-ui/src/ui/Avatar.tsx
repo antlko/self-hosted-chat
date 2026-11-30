@@ -1,3 +1,5 @@
+import { useState } from 'preact/hooks';
+
 const COLORS = ['#e17076', '#eda86c', '#a695e7', '#7bc862', '#6ec9cb', '#65aadd', '#ee7aae'];
 
 export function hash(s: string): number {
@@ -18,10 +20,16 @@ export function initials(name: string | null | undefined): string {
   return (first + second).toUpperCase();
 }
 
-export function Avatar({ id, name, size = 48 }: { id: string; name: string | null | undefined; size?: number }) {
+/**
+ * Round avatar: initials on a colour by default; `src` (a `data:image/jpeg;base64,...` URL built by app/profile.avatarSrc from an engine-validated
+ * string) shows the photo instead. The image is decorative (alt=""), not draggable, and falls back to the initials if it cannot be decoded.
+ */
+export function Avatar({ id, name, size = 48, src }: { id: string; name: string | null | undefined; size?: number; src?: string }) {
+  const [bad, setBad] = useState<string | undefined>(undefined);
+  const photo = src && bad !== src ? src : undefined;
   return (
-    <span class="avatar" aria-hidden="true" style={{ '--c': avatarColor(id), '--s': `${size}px` }}>
-      {initials(name)}
+    <span class={photo ? 'avatar has-photo' : 'avatar'} aria-hidden="true" style={{ '--c': avatarColor(id), '--s': `${size}px` }}>
+      {photo ? <img class="avatar-img" src={photo} alt="" draggable={false} decoding="async" onError={() => setBad(photo)} /> : initials(name)}
     </span>
   );
 }

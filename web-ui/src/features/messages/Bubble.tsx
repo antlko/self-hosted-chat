@@ -5,6 +5,7 @@ import { avatarColor } from '../../ui/Avatar';
 import { bubbleKinds } from '../../ui/extensions';
 import { IconMore } from '../../ui/Icons';
 import { memo } from '../../ui/memo';
+import { FwdHeader, QuoteBlock, extrasOf } from './Quote';
 import { Ticks } from './Ticks';
 import { canAct, closeMenu, menu, openMenu, useBubbleGestures } from './actions';
 import { linkify } from './linkify';
@@ -75,14 +76,17 @@ function BubbleView({ msg, first, last, fresh, sender }: BubbleProps) {
   const failed = !!msg.outgoing && (msg.status === 'failed' || !!msg.failure);
   const status = failed ? 'failed' : msg.outgoing ? (msg.status ?? 'sent') : null;
   const cls = `msg ${msg.outgoing ? 'out' : 'in'}${first ? ' first' : ''}${last ? ' last' : ''}${fresh ? ' fresh' : ''}${failed ? ' failed' : ''}${open ? ' selected' : ''}`;
+  const ex = msg.state === 'ok' ? extrasOf(msg) : {};
   return (
-    <div class={cls} data-state={msg.state} data-seq={msg.seq ?? ''}>
+    <div class={cls} data-state={msg.state} data-seq={msg.seq ?? ''} data-cmid={msg.clientMsgId}>
       <div class={act ? 'bubble can-act' : 'bubble'} {...gestures} {...(failed ? { 'data-retry': msg.clientMsgId, role: 'button', tabIndex: 0, 'aria-label': t('tick.failed') } : {})}>
         {sender && (
           <div class="sender" style={{ color: avatarColor(msg.senderUserId) }}>
             <bdi>{sender}</bdi>
           </div>
         )}
+        {ex.fwd && <FwdHeader name={ex.fwd.name} />}
+        {ex.reply && <QuoteBlock chatId={msg.chatId} reply={ex.reply} />}
         <span class="text">{body(msg)}</span>
         <span class="meta">
           <time dateTime={new Date(msg.ts).toISOString()}>{timeOf(msg.ts)}</time>
@@ -115,6 +119,9 @@ export function sameMessage(a: MessageView, b: MessageView): boolean {
   if (a.key !== b.key || a.state !== b.state || a.status !== b.status || a.failure !== b.failure || a.ts !== b.ts || a.reason !== b.reason || a.deleted !== b.deleted) return false;
   const ta = (a.body as { text?: string } | null)?.text;
   const tb = (b.body as { text?: string } | null)?.text;
+  const ea = extrasOf(a);
+  const eb = extrasOf(b);
+  if (ea.reply?.id !== eb.reply?.id || ea.reply?.from !== eb.reply?.from || ea.fwd?.name !== eb.fwd?.name) return false;
   return ta === tb && a.kind === b.kind;
 }
 

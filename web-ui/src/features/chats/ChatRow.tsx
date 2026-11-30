@@ -1,5 +1,6 @@
 import { chatPath, navigate } from '../../app/router';
 import { listTime } from '../../app/format';
+import { peerAvatarSrc } from '../../app/profile';
 import type { ChatSummary } from '../../engine';
 import { t } from '../../i18n';
 import { Avatar } from '../../ui/Avatar';
@@ -25,13 +26,14 @@ export function previewOf(c: ChatSummary): string {
 
 function RowView({ chat, selected }: RowProps) {
   const title = chat.title ?? t('chats.untitled');
+  const peer = chat.kind === 'direct' ? chat.members.find((m) => !m.self && !m.left) : undefined;
   const lm = chat.lastMessage;
   const preview = previewOf(chat);
   const showDraft = !!chat.draft && !selected && !chat.waitingForJoin;
   const gestures = useRowGestures(chat);
   return (
     <a class={`row${selected ? ' selected' : ''}`} href={chatPath(chat.chatId)} aria-current={selected ? 'page' : undefined} data-chat={chat.chatId} {...gestures}>
-      <Avatar id={chat.chatId} name={title} />
+      <Avatar id={chat.chatId} name={title} src={peerAvatarSrc(peer?.userId)} />
       <span class="row-main">
         <span class="row-top">
           <span class="row-title"><bdi>{title}</bdi></span>

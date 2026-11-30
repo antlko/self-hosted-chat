@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
+import { peerAvatarSrc } from '../../app/profile';
 import { chats, engine } from '../../app/state';
 import { chatPath } from '../../app/router';
 import { toast } from '../../app/toast';
@@ -32,7 +33,7 @@ export function SafetyScreen({ chatId, userId }: { chatId: string; userId: strin
     <Screen title={t('safety.title')} back={chatPath(chatId)}>
       <div class="safety">
         <div class="info-head">
-          <Avatar id={userId} name={name} size={64} />
+          <Avatar id={userId} name={name} size={64} src={peerAvatarSrc(userId)} />
           <h3>{name}</h3>
         </div>
         {info?.forPendingKey && <p class="error">{t('safety.changed')}</p>}

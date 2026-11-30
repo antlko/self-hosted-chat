@@ -3,6 +3,9 @@
  * skipped while the cache is only slightly over budget; a hard cap of 2x still evicts them (the element keeps its already decoded image).
  * Loads are deduplicated per id. Only decrypted blobs live here, in memory; nothing is persisted.
  */
+import { onLock } from '../app/lockCleanup';
+import { MediaError } from './errors';
+
 export interface CacheEnv {
   makeUrl(b: Blob): string;
   revoke(url: string): void;
@@ -18,6 +21,10 @@ export class MediaCache {
   private m = new Map<string, Entry>(); // insertion order = recency (oldest first)
   private inflight = new Map<string, Promise<string>>();
   private bytes = 0;
+  /** Bumped by clear(): a download that started before it must not put its blob back. */
+  private epoch = 0;
+  /** Ids of deleted messages' media: a download that finishes after the purge is dropped instead of re-inserted. */
+  private purged = new Set<string>();
   constructor(
     private readonly o: { maxBytes: number; maxEntries: number; env?: CacheEnv },
   ) {}
@@ -62,13 +69,20 @@ export class MediaCache {
   }
   /** Cached URL, or runs `loader` once for concurrent callers. */
   load(id: string, loader: () => Promise<Blob>): Promise<string> {
+    if (this.purged.has(id)) return Promise.reject(new MediaError('canceled'));
     const hit = this.get(id);
     if (hit) return Promise.resolve(hit);
     let p = this.inflight.get(id);
     if (!p) {
+      const epoch = this.epoch;
       p = loader()
-        .then((b) => this.put(id, b))
-        .finally(() => this.inflight.delete(id));
+        .then((b) => {
+          if (epoch !== this.epoch || this.purged.has(id)) throw new MediaError('canceled'); // locked / deleted while downloading
+          return this.put(id, b);
+        })
+        .finally(() => {
+          if (this.inflight.get(id) === p) this.inflight.delete(id);
+        });
       this.inflight.set(id, p);
     }
     return p;
@@ -80,7 +94,19 @@ export class MediaCache {
     this.bytes -= e.bytes;
     this.m.delete(id);
   }
+  /** The media of a deleted message: drop it now and refuse (or discard) any download of it. Bounded: the oldest ids are forgotten. */
+  purge(id: string): void {
+    this.delete(id);
+    this.purged.delete(id);
+    this.purged.add(id);
+    if (this.purged.size > 1000) this.purged.delete(this.purged.values().next().value as string);
+  }
+  isPurged(id: string): boolean {
+    return this.purged.has(id);
+  }
   clear(): void {
+    this.epoch++;
+    this.inflight.clear();
     for (const id of [...this.m.keys()]) this.delete(id);
   }
 
@@ -110,6 +136,8 @@ export const mediaCache = new MediaCache(defaultBudget());
 export const purgeHooks = new Set<(mediaId: string) => void>();
 /** The message that referenced `mediaId` was deleted: drop the decrypted blob / object URL and every derived cache. */
 export function purgeMedia(mediaId: string): void {
-  mediaCache.delete(mediaId);
+  mediaCache.purge(mediaId);
   for (const h of purgeHooks) h(mediaId);
 }
+
+onLock(() => mediaCache.clear()); // revokes every object URL

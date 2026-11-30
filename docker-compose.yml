@@ -27,6 +27,8 @@ services:
       MAX_USERS: ${MAX_USERS:-0}
       MESSAGE_RETENTION_DAYS: ${MESSAGE_RETENTION_DAYS:-30}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+      SEND_MB_PER_HOUR: ${SEND_MB_PER_HOUR:-32}
+      SEND_BURST_MB: ${SEND_BURST_MB:-16}
       # Calls: TURN_SECRET is shared with the coturn service (empty = /api/turn answers turn_disabled).
       TURN_SECRET: ${TURN_SECRET:-}
       # Calls without TURN (no ports to open): a public STUN server, e.g. stun:stun.cloudflare.com:3478. Used only while TURN_SECRET is empty.

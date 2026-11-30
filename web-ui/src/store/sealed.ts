@@ -1,7 +1,7 @@
 /**
  * SealedStore: field-level encryption at the LocalStore boundary (ADR-001).
  * Sensitive fields are replaced by one sealed blob `_s` per record (AES-256-GCM, HKDF(LDK, table) subkey, AAD = table + primary key):
- *   messages.body, outbox.body, chats.name + chats.lastPreview.text, drafts.text, settings.value, contacts.name.
+ *   messages.body, outbox.body, chats.name + chats.lastPreview.text, drafts.text, settings.value, contacts.name + contacts.avatar.
  * Metadata (ids, seq, ts, kind, state, cursors, key material blobs that are already ciphertext) stays readable by the store.
  */
 import { keyOf } from './keys';
@@ -56,7 +56,10 @@ export class SealedStore implements LocalStore {
       }
       case 'contacts': {
         const ct = v as unknown as ContactRecord;
-        return ct.name === undefined ? op : ({ ...op, value: { ...ct, name: undefined, _s: await this.sealJson('contacts', ct, ct.name) } } as unknown as StoreOp);
+        if (ct.name === undefined && ct.avatar === undefined) return op;
+        // Name-only records keep the original format (a JSON string); with a photo the payload is {n, a}. Both open to the same fields.
+        const payload = ct.avatar === undefined ? ct.name : { n: ct.name, a: ct.avatar };
+        return { ...op, value: { ...ct, name: undefined, avatar: undefined, _s: await this.sealJson('contacts', ct, payload) } } as unknown as StoreOp;
       }
       default:
         return op;
@@ -97,7 +100,9 @@ export class SealedStore implements LocalStore {
     const r = ct as unknown as Rec;
     if (!r._s) return ct;
     const { _s, ...rest } = r;
-    return { ...(rest as unknown as ContactRecord), name: await this.openJson('contacts', ct, _s) };
+    const v = await this.openJson<string | { n?: string; a?: string } | undefined>('contacts', ct, _s);
+    if (v && typeof v === 'object') return { ...(rest as unknown as ContactRecord), name: v.n, avatar: v.a };
+    return { ...(rest as unknown as ContactRecord), name: v };
   }
 
   async getMeta<T>(key: string): Promise<T | undefined> {

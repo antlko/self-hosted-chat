@@ -23,3 +23,6 @@ export const listOverride = signal<ComponentChildren | null>(null);
 export const setListOverride = (node: ComponentChildren | null): void => {
   listOverride.value = node;
 };
+
+/** Full-width strips at the very top of the app (the green "call in progress" bar). Every component renders null when it does not apply; the host measures the strips and pushes the app content down (--banner-h). */
+export const appBanners = createRegistry<object>();

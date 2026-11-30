@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
 import { decodeBody, encodeBody, type FileBody, type PhotoBody, type VoiceBody } from '../engine/body';
+import { runLockCleanup } from '../app/lockCleanup';
 import { MediaCache } from './cache';
 import { Sender } from './send';
 import { sendViews } from './sendstate';
@@ -134,5 +135,22 @@ describe('send orchestration', () => {
     for (let i = 0; i < 5; i++) t.sender.photos('c1', [photo(10)]);
     await until(() => t.enq.mock.calls.length === 5);
     expect(t.s.log.maxActive).toBe(2);
+  });
+
+  it('a lock that arrives while the message is being queued keeps the own photo out of the cache', async () => {
+    let release!: () => void;
+    const t = setup({ enqueue: () => new Promise((r) => (release = () => r('id'))) });
+    t.sender.photos('c1', [photo(100)]);
+    await until(() => typeof release === 'function');
+    runLockCleanup();
+    release();
+    await until(() => sendViews.value.length === 0);
+    console.log('SIZE', t.cache.size, sendViews.value.length);
+    expect(t.cache.size).toBe(0);
+    // control: without a lock the photo is cached
+    const u = setup();
+    u.sender.photos('c1', [photo(100)]);
+    await until(() => u.enq.mock.calls.length === 1 && sendViews.value.length === 0);
+    expect(u.cache.size).toBe(1);
   });
 });

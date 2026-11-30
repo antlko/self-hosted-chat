@@ -7,6 +7,7 @@ import { type Processed, processOne } from '../../media/photos';
 import { openOverlay } from '../../ui/overlays';
 import { IconClose, IconPlus, IconSend } from '../../ui/Icons';
 import { IconAlert, IconFileKind } from './icons';
+import { takeReply } from '../messages/reply';
 import { sender } from './sender';
 
 export interface PreviewArgs {
@@ -95,8 +96,22 @@ function Preview({ chatId, files, mode, close }: PreviewArgs & { close: () => vo
     if (busy || !sendable.length) return;
     const s = sender();
     const photos = sendable.filter((i) => i.state === 'ready');
-    if (photos.length) s.photos(chatId, photos.map((i) => ({ blob: i.res!.blob, w: i.res!.w, h: i.res!.h, thumb: i.res!.thumb, bg: i.res!.bg })), caption);
-    for (const i of sendable.filter((x) => x.state === 'asfile')) s.file(chatId, i.file, sanitizeFileName(i.file.name));
+    // the pending reply (if any) goes with the FIRST message of this batch only, and the bar is cleared like after a text
+    const { extras, restore } = takeReply(chatId);
+    let queued = 0;
+    try {
+      if (photos.length) {
+        s.photos(chatId, photos.map((i) => ({ blob: i.res!.blob, w: i.res!.w, h: i.res!.h, thumb: i.res!.thumb, bg: i.res!.bg })), caption, extras);
+        queued++;
+      }
+      for (const i of sendable.filter((x) => x.state === 'asfile')) {
+        s.file(chatId, i.file, sanitizeFileName(i.file.name), queued ? {} : extras);
+        queued++;
+      }
+    } catch (e) {
+      if (!queued) restore();
+      throw e;
+    }
     if (items.some((i) => i.state === 'error')) toast(t('media.skipped'));
     close();
   };

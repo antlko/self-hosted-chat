@@ -219,4 +219,200 @@ describe('WsClient', () => {
     expect(client.connectionState).toBe('stopped');
     expect(client.send({ t: 'ping' })).toBe(false);
   });
+
+  describe('connect watchdog', () => {
+    it('a socket that never opens: closed after 10 s, failure recorded as "socket", retry with the normal back-off', async () => {
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.connectionState).toBe('connecting');
+      await vi.advanceTimersByTimeAsync(9_999);
+      expect(client.connectionState).toBe('connecting');
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sockets[0]!.closed).toBe(true);
+      expect(client.connectionState).toBe('waiting');
+      expect(client.diagnostic).toEqual({ failures: 1, lastFailure: 'socket' });
+      await vi.advanceTimersByTimeAsync(499);
+      expect(sockets.length).toBe(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(sockets.length).toBe(2);
+      expect(client.connectionState).toBe('connecting');
+    });
+
+    it('a socket that opens but never sends welcome: failure recorded as "welcome"', async () => {
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      sockets[0]!.open();
+      expect(sockets[0]!.sent).toEqual([{ t: 'hello', cursors: [['chat-1', 7]] }]);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sockets[0]!.closed).toBe(true);
+      expect(client.diagnostic).toEqual({ failures: 1, lastFailure: 'welcome' });
+      expect(client.connectionState).toBe('waiting');
+    });
+
+    it('a REST pre-flight that never answers: failure "api", no socket; its late answer opens nothing', async () => {
+      let release!: () => void;
+      beforeConnect = () => new Promise<void>((r) => (release = r));
+      client.start();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sockets.length).toBe(0);
+      expect(client.diagnostic).toEqual({ failures: 1, lastFailure: 'api' });
+      expect(client.connectionState).toBe('waiting');
+      release(); // the stuck request finally answers
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sockets.length).toBe(0);
+      expect(client.connectionState).toBe('waiting');
+    });
+
+    it('a REST failure counts too, and the failures are reported in the state callback', async () => {
+      const infos: { failures: number; lastFailure: string | null }[] = [];
+      client.stop();
+      beforeConnect = () => Promise.reject(new Error('down'));
+      make({ onState: (_s, info) => infos.push({ failures: info.failures, lastFailure: info.lastFailure }) });
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.diagnostic).toEqual({ failures: 1, lastFailure: 'api' });
+      expect(infos.at(-1)).toEqual({ failures: 1, lastFailure: 'api' });
+    });
+
+    it('frames and events of an abandoned socket are ignored', async () => {
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const old = sockets[0]!;
+      old.open();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(client.connectionState).toBe('waiting');
+      old.recv(welcome); // late
+      old.onclose?.({ code: 1006 });
+      expect(frames).toEqual([]);
+      expect(client.connectionState).toBe('waiting');
+      expect(closed).toBe(0);
+      expect(client.diagnostic.failures).toBe(1);
+      // the new attempt is unaffected
+      await vi.advanceTimersByTimeAsync(500);
+      const s = sockets[1]!;
+      s.open();
+      s.recv(welcome);
+      expect(client.connectionState).toBe('connected');
+      expect(frames).toEqual([welcome]);
+    });
+
+    it('the back-off keeps growing across watchdog failures; each attempt gets a little longer (10, 15, 20 s)', async () => {
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const waits = [500, 1000, 2000];
+      const budgets = [10_000, 15_000, 20_000];
+      for (let i = 0; i < 3; i++) {
+        await vi.advanceTimersByTimeAsync(budgets[i]! - 1);
+        expect(client.connectionState).toBe('connecting');
+        await vi.advanceTimersByTimeAsync(1);
+        expect(client.connectionState).toBe('waiting');
+        expect(client.diagnostic.failures).toBe(i + 1);
+        const n = sockets.length;
+        await vi.advanceTimersByTimeAsync(waits[i]! - 1);
+        expect(sockets.length).toBe(n);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(sockets.length).toBe(n + 1);
+      }
+    });
+
+    it('a welcome resets the failure count, the diagnostic and the back-off', async () => {
+      client.start();
+      await vi.advanceTimersByTimeAsync(10_000 + 500);
+      await vi.advanceTimersByTimeAsync(15_000 + 1000);
+      expect(client.diagnostic.failures).toBe(2);
+      const s = sockets.at(-1)!;
+      s.open();
+      s.recv(welcome);
+      expect(client.diagnostic).toEqual({ failures: 0, lastFailure: null });
+      // the watchdog is gone: a quiet connection is not torn down
+      await vi.advanceTimersByTimeAsync(24_000);
+      expect(client.connectionState).toBe('connected');
+      s.drop();
+      const n = sockets.length;
+      await vi.advanceTimersByTimeAsync(500);
+      expect(sockets.length).toBe(n + 1); // back to 0.5 s
+    });
+
+    it('a close before welcome (refused upgrade) counts as a failure too', async () => {
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      sockets[0]!.drop();
+      expect(client.diagnostic).toEqual({ failures: 1, lastFailure: 'socket' });
+      await vi.advanceTimersByTimeAsync(500);
+      sockets[1]!.open();
+      sockets[1]!.drop();
+      expect(client.diagnostic).toEqual({ failures: 2, lastFailure: 'welcome' });
+    });
+
+    it('manualRetry connects at once, even while a stuck attempt or a back-off is running; a connected socket is untouched', async () => {
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      const stuck = sockets[0]!;
+      client.manualRetry();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stuck.closed).toBe(true);
+      expect(sockets.length).toBe(2);
+      sockets[1]!.drop(); // waiting 0.5 s
+      client.manualRetry();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sockets.length).toBe(3);
+      await vi.advanceTimersByTimeAsync(5000 - 1); // the old retry timer is gone: no extra socket
+      expect(sockets.length).toBe(3);
+      const s = sockets[2]!;
+      s.open();
+      s.recv(welcome);
+      client.manualRetry();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sockets.length).toBe(3);
+      expect(s.closed).toBe(false);
+    });
+
+    it('forceReconnect while an attempt is still in its pre-flight abandons it: no second socket next to the retry\'s', async () => {
+      let release!: () => void;
+      beforeConnect = () => new Promise<void>((r) => (release = r));
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.connectionState).toBe('connecting');
+      client.forceReconnect();
+      beforeConnect = undefined;
+      release(); // the abandoned pre-flight answers late
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sockets.length).toBe(0);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(sockets.length).toBe(1);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(sockets.length).toBeGreaterThanOrEqual(1);
+      expect(sockets.slice(0, -1).every((s) => s.closed)).toBe(true); // never two live sockets
+    });
+
+    it('stop() ends the failure streak: a restart (unlock) does not start as "unreachable"', async () => {
+      client.start();
+      await vi.advanceTimersByTimeAsync(10_000);
+      await vi.advanceTimersByTimeAsync(500);
+      await vi.advanceTimersByTimeAsync(15_000); // the second attempt gets 15 s
+      expect(client.diagnostic.failures).toBe(2);
+      client.stop();
+      expect(client.diagnostic).toEqual({ failures: 0, lastFailure: null });
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(client.diagnostic.failures).toBe(0);
+    });
+
+    it('leaves no timers behind: only the ping timer while connected, none after stop()', async () => {
+      client.start();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(vi.getTimerCount()).toBe(1); // the watchdog
+      sockets[0]!.open();
+      sockets[0]!.recv(welcome);
+      expect(vi.getTimerCount()).toBe(1); // the ping interval
+      client.stop();
+      expect(vi.getTimerCount()).toBe(0);
+      client.start();
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect(client.connectionState).toBe('waiting');
+      expect(vi.getTimerCount()).toBe(1); // the retry timer
+      client.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    });
+  });
 });

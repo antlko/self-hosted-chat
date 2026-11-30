@@ -61,7 +61,7 @@ describe('composer slots', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
     mk();
     const { container, unmount } = render(<Composer chatId="c" initialDraft="" onSent={() => undefined} />);
-    expect(container.querySelectorAll('button').length).toBe(0);
+    expect([...container.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))).toEqual(['Emoji']); // the built-in emoji toggle is the only control without slot entries
     unmount();
     composerLeft.register('attach', 1, () => <button type="button">attach</button>);
     composerRight.register('mic', 1, () => <button type="button">mic</button>);

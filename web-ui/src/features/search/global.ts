@@ -1,5 +1,6 @@
+import { onLock } from '../../app/lockCleanup';
 import { setListOverride } from '../../ui/extensions';
-import { getService, output, phase, query } from './state';
+import { getService, jump, output, phase, query } from './state';
 import { createElement } from 'preact';
 import { Lazy } from '../../ui/Lazy';
 
@@ -53,3 +54,9 @@ export function clearSearch(): void {
   query.value = '';
   void runSearch('');
 }
+
+// App lock: the query, the result rows and a pending jump are message content; a search still running is dropped (runId moves on).
+onLock(() => {
+  clearSearch();
+  jump.value = null;
+});

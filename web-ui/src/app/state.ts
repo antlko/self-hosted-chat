@@ -2,9 +2,10 @@ import { signal } from '@preact/signals';
 import { Engine, EngineError, openIdbStore, type ChatSummary, type ConnectionState } from '../engine';
 import { t } from '../i18n';
 import { loadEraseNote } from './eraseNote';
+import { runLockCleanup } from './lockCleanup';
 import { presenceVersion } from './presence';
 import { navigate, parse, path } from './router';
-import { toast } from './toast';
+import { toast, toasts } from './toast';
 
 export type Boot = 'loading' | 'busy' | 'onboarding' | 'locked' | 'ready' | 'failed';
 
@@ -13,6 +14,18 @@ export const chats = signal<ChatSummary[]>([]);
 /** 'passive': another tab owns this account; this one is read-only (engine-level lock). */
 export const tabState = signal<'active' | 'passive' | 'unsupported'>('active');
 export const connection = signal<ConnectionState>('stopped');
+/** Read-only connection diagnostic from the `connection` event: failed attempts in a row since the last `welcome`, and the step the latest one failed at. */
+export interface ConnDiag {
+  failures: number;
+  lastFailure: 'api' | 'socket' | 'welcome' | null;
+}
+export const connectionDiag = signal<ConnDiag>({ failures: 0, lastFailure: null });
+/** "Try again": connect now instead of waiting for the back-off (falls back to the normal reconnect path on an engine without `retryConnection`). */
+export function retryConnection(): void {
+  const e = engine as typeof engine & { retryConnection?: () => void };
+  if (typeof e.retryConnection === 'function') e.retryConnection();
+  else e.reconnect();
+}
 /** Chats erased on this device during this session: the shell leaves their screens at once (see Shell). */
 export const goneChats = new Set<string>();
 /** The server refuses this device for good (see Engine.accountGone): the app shows the recovery screen. */
@@ -43,10 +56,20 @@ export function readEntry(loc: Pick<Location, 'pathname' | 'hash'> = location): 
   return { kind: loc.pathname === '/setup' ? 'setup' : 'invite', value: hash };
 }
 export const entry = signal<Entry>({ kind: 'none', value: '' });
+/** The invite code this page load was opened with by a link (not pasted/scanned in New chat): joining it needs the user's tap. */
+export const urlInvite = signal<string | null>(null);
 /** The link this page load was opened with, kept even after `entry` is cleared: "Start over" re-opens it after the wipe. */
 export let openedWith: Entry = { kind: 'none', value: '' };
+/** A registered user dismissed the invite (Cancel / refused): the invite secret must not stay in memory for a later "Start over". */
+export function setOpenedWithForTests(e: Entry): void {
+  openedWith = e;
+}
+export function forgetOpenedWith(): void {
+  openedWith = { kind: 'none', value: '' };
+}
 export function clearEntry(to?: string): void {
   entry.value = { kind: 'none', value: '' };
+  urlInvite.value = null;
   if (to) openedWith = entry.value; // an invite that was joined (it navigates to the chat) is consumed: "Start over" must not reopen it
   const p = to ?? (location.pathname === '/setup' || location.pathname === '/j' ? '/' : location.pathname);
   history.replaceState({ depth: 0 }, '', p);
@@ -74,13 +97,19 @@ function schedule(): void {
   raf = requestAnimationFrame(flush);
 }
 
+/** Cheap fingerprint of a profile photo: length plus a sample from the middle (a changed photo changes both). */
+function avatarSig(a: string | undefined): string {
+  return a ? `${a.length}.${a.slice(200, 216)}` : '';
+}
+
 /** Keeps the previous object when nothing visible changed, so memoized rows skip rendering. */
 function chatSig(c: ChatSummary): string {
   const lm = c.lastMessage;
   return [
     c.state, c.archived, c.title, c.name, c.unread, c.lastActivityTs, c.waitingForJoin, c.blockedBy.join(','), c.draft, c.syncStalled, c.role,
     lm ? `${lm.kind}|${lm.preview}|${lm.ts}|${lm.outgoing}|${lm.status ?? ''}` : '',
-    c.members.map((m) => `${m.userId}:${m.name ?? ''}:${m.trust}:${m.left}:${m.keyChanged}:${m.newMemberPending}:${m.role}`).join(';'),
+    avatarSig(c.avatar),
+    c.members.map((m) => `${m.userId}:${m.name ?? ''}:${m.trust}:${m.left}:${m.keyChanged}:${m.newMemberPending}:${m.role}:${avatarSig(m.avatar)}`).join(';'),
   ].join('~');
 }
 const sigs = new Map<string, string>();
@@ -137,7 +166,20 @@ function flush(): void {
   }
 }
 
-function wire(e: Engine): void {
+/** The app lock was engaged: the Unlock screen shows, so nothing decrypted may stay in the UI layer (titles, names, previews, drafts, media). */
+export function lockCleanup(): void {
+  sigs.clear();
+  joinedAt.clear();
+  waitingBefore = new Set();
+  initialFlushDone = false;
+  chatsDirty = false;
+  dirtyMsgs.clear();
+  chats.value = [];
+  toasts.value = [];
+  runLockCleanup();
+}
+
+export function wire(e: Engine): void {
   e.subscribe((type, p) => {
     switch (type) {
       case 'chats':
@@ -155,15 +197,23 @@ function wire(e: Engine): void {
         schedule();
         break;
       }
-      case 'connection':
-        connection.value = (p as { state: ConnectionState }).state;
+      case 'connection': {
+        const c = p as { state: ConnectionState; failures?: number; lastFailure?: ConnDiag['lastFailure'] };
+        connection.value = c.state;
+        const f = c.failures ?? 0;
+        const l = c.lastFailure ?? null;
+        if (f !== connectionDiag.peek().failures || l !== connectionDiag.peek().lastFailure) connectionDiag.value = { failures: f, lastFailure: l };
         presenceVersion.value++;
         break;
+      }
       case 'presence':
         presenceVersion.value++;
         break;
       case 'tabState':
         tabState.value = (p as { state: 'active' | 'passive' | 'unsupported' }).state;
+        // another tab took over: this tab's Shell is gone, so decrypted media, audio, chat titles and previews must not stay behind
+        // (a later takeover back reloads the state from the store and rebuilds the list)
+        if (tabState.value !== 'active') lockCleanup();
         chatsDirty = true; // promoted: state was reloaded from the store
         schedule();
         break;
@@ -171,7 +221,10 @@ function wire(e: Engine): void {
         accountGone.value = (p as { reason: 'missing' | 'disabled' | null }).reason;
         break;
       case 'session':
-        if ((p as { state: string }).state === 'locked') boot.value = 'locked';
+        if ((p as { state: string }).state === 'locked') {
+          boot.value = 'locked';
+          lockCleanup();
+        }
         break;
       case 'chatDeleted':
         goneChats.add((p as { chatId: string }).chatId);
@@ -207,6 +260,7 @@ export async function bootstrap(): Promise<void> {
   loadEraseNote();
   entry.value = readEntry();
   openedWith = entry.value;
+  urlInvite.value = entry.value.kind === 'invite' ? entry.value.value : null;
   // the secret fragment must not linger in the address bar / history
   if (location.hash) history.replaceState({ depth: 0 }, '', location.pathname);
   const store = await openIdbStore('chat');

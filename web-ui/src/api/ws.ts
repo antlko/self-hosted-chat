@@ -21,6 +21,14 @@ export type WebSocketFactory = (url: string) => WebSocketLike;
  */
 export type ConnectionState = 'stopped' | 'connecting' | 'connected' | 'waiting';
 
+/** Which step of a connection attempt failed: the REST pre-flight (session check / silent login), the WebSocket handshake, or the server's `welcome`. */
+export type ConnectPhase = 'api' | 'socket' | 'welcome';
+/** Read-only diagnostic: attempts that failed in a row since the last `welcome`, and the step the latest one failed at. */
+export interface ConnectionDiagnostic {
+  failures: number;
+  lastFailure: ConnectPhase | null;
+}
+
 export interface WsClientOptions {
   url: string;
   factory: WebSocketFactory;
@@ -30,13 +38,15 @@ export interface WsClientOptions {
   /** Cursors for `hello`: [[chatId, lastContiguousStoredSeq]]. */
   cursors: () => [string, number][];
   onFrame: (f: ServerFrame) => void;
-  onState: (s: ConnectionState, info: { attempt: number; retryInMs?: number }) => void;
+  onState: (s: ConnectionState, info: { attempt: number; retryInMs?: number } & ConnectionDiagnostic) => void;
   /** Runs before every connection attempt (e.g. silent re-login). Throwing = attempt failed. */
   beforeConnect?: () => Promise<void>;
   /** Called when a connection that reached `welcome` closes. */
   onClosed?: () => void;
   pingMs?: number;
   pongTimeoutMs?: number;
+  /** Connect watchdog: one attempt (pre-flight + handshake + `welcome`) must finish within this; grows by 5 s per failure in a row, capped at 3x (default 10000). */
+  connectTimeoutMs?: number;
   /** Test hook: return true to silently drop an incoming frame (simulates network loss of one frame). */
   dropIncoming?: (f: ServerFrame) => boolean;
 }
@@ -44,6 +54,7 @@ export interface WsClientOptions {
 const OPEN = 1;
 export const PING_MS = 25_000;
 const PONG_TIMEOUT_MS = 10_000;
+export const CONNECT_TIMEOUT_MS = 10_000;
 
 /** WebSocket connection manager: hello, reconnect with backoff, app-level ping, immediate retry triggers. */
 export class WsClient {
@@ -54,6 +65,10 @@ export class WsClient {
   private retryTimer: unknown;
   private pingTimer: unknown;
   private pongTimer: unknown;
+  private connTimer: unknown;
+  private phase: ConnectPhase = 'api';
+  private failures = 0;
+  private lastFailure: ConnectPhase | null = null;
   private gen = 0; // bumps on every (re)start so stale async continuations die
   private unsubs: (() => void)[] = [];
   private retryAt = 0;
@@ -84,12 +99,15 @@ export class WsClient {
     this.unsubs = [];
     this.clearTimers();
     this.detach(1000);
+    this.failures = 0; // a deliberate stop (lock, logout) ends the streak: the next start must not begin as "unreachable"
+    this.lastFailure = null;
     this.setState('stopped');
   }
 
   /** Drop the current socket and reconnect (backoff applies). Used by tests and on liveness failure. */
   forceReconnect(): void {
     if (this.state === 'stopped') return;
+    this.gen++; // an attempt that is still in flight (pre-flight / handshake) is abandoned: it must not open a socket next to the retry's
     this.detach(4000);
     this.clearTimers();
     this.scheduleRetry();
@@ -116,6 +134,23 @@ export class WsClient {
     }
   }
 
+  /** Failures in a row since the last `welcome` and where the latest one happened. */
+  get diagnostic(): ConnectionDiagnostic {
+    return { failures: this.failures, lastFailure: this.lastFailure };
+  }
+
+  /**
+   * "Try again" from the UI: abandon whatever is going on (a stuck attempt included) and connect right now, without waiting for the back-off.
+   * A connected socket is left alone.
+   */
+  manualRetry(): void {
+    if (this.state === 'stopped' || this.state === 'connected') return;
+    this.gen++; // the abandoned attempt can neither open a socket nor deliver a late frame
+    this.clearTimers();
+    this.detach(4000);
+    void this.connect();
+  }
+
   /** Milliseconds until the next scheduled attempt (0 if none). */
   get retryInMs(): number {
     return this.state === 'waiting' ? Math.max(0, this.retryAt - Date.now()) : 0;
@@ -123,13 +158,14 @@ export class WsClient {
 
   private setState(s: ConnectionState, retryInMs?: number): void {
     this.state = s;
-    this.o.onState(s, { attempt: this.backoff.attempts, retryInMs });
+    this.o.onState(s, { attempt: this.backoff.attempts, retryInMs, failures: this.failures, lastFailure: this.lastFailure });
   }
 
   private clearTimers(): void {
     this.timers.clearTimeout(this.retryTimer);
     this.timers.clearInterval(this.pingTimer);
     this.timers.clearTimeout(this.pongTimer);
+    this.timers.clearTimeout(this.connTimer);
   }
 
   private detach(code: number): void {
@@ -146,25 +182,29 @@ export class WsClient {
 
   private async connect(): Promise<void> {
     const gen = this.gen;
+    this.phase = 'api';
     this.setState('connecting');
+    this.armWatchdog(gen);
     try {
       await this.o.beforeConnect?.();
     } catch {
-      if (gen === this.gen) this.scheduleRetry();
+      if (gen === this.gen) this.failAttempt('api');
       return;
     }
     if (gen !== this.gen) return;
+    this.phase = 'socket';
     let ws: WebSocketLike;
     try {
       ws = this.o.factory(this.o.url);
     } catch {
-      this.scheduleRetry();
+      this.failAttempt('socket');
       return;
     }
     this.ws = ws;
     let welcomed = false;
     ws.onopen = () => {
       if (gen !== this.gen || this.ws !== ws) return;
+      this.phase = 'welcome';
       this.send({ t: 'hello', cursors: this.o.cursors() });
     };
     ws.onmessage = (ev) => {
@@ -180,6 +220,9 @@ export class WsClient {
       if (this.o.dropIncoming?.(f)) return;
       if (f.t === 'welcome' && !welcomed) {
         welcomed = true;
+        this.timers.clearTimeout(this.connTimer);
+        this.failures = 0;
+        this.lastFailure = null;
         this.backoff.reset();
         this.setState('connected');
         this.timers.clearInterval(this.pingTimer);
@@ -191,13 +234,33 @@ export class WsClient {
       if (gen !== this.gen || this.ws !== ws) return;
       this.ws = null;
       this.clearTimers();
-      if (welcomed) this.o.onClosed?.();
-      this.scheduleRetry();
+      if (welcomed) {
+        this.o.onClosed?.();
+        this.scheduleRetry();
+      } else this.failAttempt(this.phase === 'welcome' ? 'welcome' : 'socket');
     };
     ws.onclose = closed;
     ws.onerror = () => {
       /* a close event always follows; nothing to do */
     };
+  }
+
+  /** One timer over the whole attempt: a socket (or a REST call) that never answers must not leave the UI at "Connecting" forever. */
+  private armWatchdog(gen: number): void {
+    const base = this.o.connectTimeoutMs ?? CONNECT_TIMEOUT_MS;
+    const ms = Math.min(base * 3, base + 5000 * this.failures);
+    this.timers.clearTimeout(this.connTimer);
+    this.connTimer = this.timers.setTimeout(() => {
+      if (gen !== this.gen || this.state !== 'connecting') return;
+      this.gen++; // a late answer of the abandoned attempt (REST result, socket event) is ignored from here on
+      this.failAttempt(this.phase);
+    }, ms);
+  }
+
+  private failAttempt(phase: ConnectPhase): void {
+    this.failures++;
+    this.lastFailure = phase;
+    this.scheduleRetry();
   }
 
   private sendPing(): void {
@@ -208,6 +271,7 @@ export class WsClient {
 
   private scheduleRetry(): void {
     if (this.state === 'stopped') return;
+    this.timers.clearTimeout(this.connTimer);
     this.detach(4000);
     const ms = this.backoff.next();
     this.retryAt = Date.now() + ms;

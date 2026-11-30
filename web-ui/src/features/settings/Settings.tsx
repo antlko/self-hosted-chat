@@ -11,6 +11,7 @@ import { copyText } from '../chats/InviteActions';
 import { DirectToggle } from '../calls/DirectToggle';
 import { openOverlay } from '../../ui/overlays';
 import { deleteAccountAndErase, eraseThisDevice, signOutKeepingAccount } from '../../app/erase';
+import { PhotoControl } from '../profile/PhotoControl';
 import { ActiveInvites } from './ActiveInvites';
 import { PresenceToggle } from './PresenceToggle';
 import { settingsItems } from './slots';
@@ -224,6 +225,7 @@ export function Settings() {
       <div class="settings">
         <section>
           <h4 class="section">{t('settings.name')}</h4>
+          <PhotoControl size={72} actions />
           <NameField />
         </section>
         <section>

@@ -18,6 +18,22 @@ class FakeAudio implements AudioLike {
 const raf = { request: () => 1, cancel: () => undefined };
 const mk = () => { const a = new FakeAudio(); return { a, p: new Player(() => a, raf) }; };
 
+describe('Player.reset (app lock / purged media)', () => {
+  it('pauses, empties the element source, forgets the track and ignores the element\'s late error', async () => {
+    const { a, p } = mk();
+    await p.play('A', 'blob:a', 10);
+    p.reset();
+    expect(a.paused).toBe(true);
+    expect(a.src).toBe('');
+    expect(p.state.value).toMatchObject({ id: null, playing: false, pos: 0, error: null });
+    a.emit('error'); // an empty src makes real browsers report an error asynchronously
+    expect(p.state.value.error).toBeNull();
+    // playback works again afterwards
+    await p.play('B', 'blob:b', 5);
+    expect(p.state.value).toMatchObject({ id: 'B', playing: true });
+  });
+});
+
 describe('voice playback logic', () => {
   it('only one plays at a time: starting B pauses A and resets A', async () => {
     const { a, p } = mk();

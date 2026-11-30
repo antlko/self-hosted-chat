@@ -163,6 +163,33 @@
   background: rgba(0, 0, 0, 0.55);
   font-size: 15px;
 }
+.call-screenoff {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  background: #000;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding-block-end: calc(var(--safe-b) + 18px);
+  touch-action: none;
+  outline: none;
+  cursor: default;
+}
+.call-screenoff-hint {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.28);
+  pointer-events: none;
+}
+@media (max-width: 420px) {
+  .call-bar {
+    gap: 10px;
+  }
+  .call-btn.small {
+    inline-size: 48px;
+    block-size: 48px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .call-btn.pulse,
   .call-status[data-reconnecting] {

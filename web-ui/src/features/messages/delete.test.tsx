@@ -47,13 +47,13 @@ afterEach(() => {
 });
 
 describe('message actions menu', () => {
-  it('opens on right-click, with one item, focused; Escape closes and returns focus to the "..." button', async () => {
+  it('opens on right-click, with Reply / Forward / Delete, first focused; Escape closes and returns focus to the "..." button', async () => {
     const { container } = mount(view());
     const bubble = container.querySelector('.bubble')!;
     fireEvent.contextMenu(bubble, { clientX: 40, clientY: 40 });
     const menuEl = await screen.findByRole('menu');
     const items = screen.getAllByRole('menuitem');
-    expect(items.map((i) => i.textContent)).toEqual(['Delete']);
+    expect(items.map((i) => i.textContent)).toEqual(['Reply', 'Forward', 'Delete']);
     expect(document.activeElement).toBe(items[0]);
     expect(menuEl.getAttribute('aria-label')).toBe('Message actions');
     fireEvent.keyDown(menuEl, { key: 'Escape' });
@@ -112,7 +112,7 @@ describe('delete confirmation', () => {
   const open = async (m: MessageView) => {
     const r = mount(m);
     fireEvent.contextMenu(r.container.querySelector('.bubble')!, { clientX: 5, clientY: 5 });
-    fireEvent.click(await screen.findByRole('menuitem'));
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete' }));
     await screen.findByRole('dialog');
     return r;
   };

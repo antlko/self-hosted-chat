@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { lockGeneration, onLock } from '../../app/lockCleanup';
 import { chats } from '../../app/state';
 import { listTime } from '../../app/format';
 import { chatPath, navigate } from '../../app/router';
@@ -23,6 +24,22 @@ function Marked({ s }: { s: Snippet }) {
 }
 
 const snipCache = new Map<string, Snippet | null>();
+onLock(() => snipCache.clear()); // snippets are message text
+/** For tests: how many snippets are cached. */
+export const snippetCacheSize = (): number => snipCache.size;
+
+/** Fetches a snippet and caches it, unless the app was locked while it was being read (then the text must not come back into the cache). */
+export function loadSnippet(k: string, ref: { chatId: string; seq: number }, q: NonNullable<typeof output.value>['query'], fuzzy: boolean): Promise<Snippet | null> | undefined {
+  const gen = lockGeneration();
+  return serviceIfLoaded()
+    ?.snippetOf(ref, q, fuzzy)
+    .then((s) => {
+      if (gen !== lockGeneration()) return null;
+      if (snipCache.size > 600) snipCache.clear();
+      snipCache.set(k, s);
+      return s;
+    });
+}
 
 function Row({ chatId, seq, ts: time, text, fuzzy, q }: { chatId: string; seq: number; ts: number; text: string; fuzzy: boolean; q: NonNullable<typeof output.value>['query'] }) {
   const [sn, setSn] = useState<Snippet | null | undefined>(() => snipCache.get(`${chatId}:${seq}:${text}`));
@@ -34,13 +51,8 @@ function Row({ chatId, seq, ts: time, text, fuzzy, q }: { chatId: string; seq: n
       return;
     }
     let live = true;
-    void serviceIfLoaded()
-      ?.snippetOf({ chatId, seq }, q, fuzzy)
-      .then((s) => {
-        if (snipCache.size > 600) snipCache.clear();
-        snipCache.set(k, s);
-        if (live) setSn(s);
-      })
+    void loadSnippet(k, { chatId, seq }, q, fuzzy)
+      ?.then((s) => live && setSn(s))
       .catch(() => live && setSn(null));
     return () => {
       live = false;

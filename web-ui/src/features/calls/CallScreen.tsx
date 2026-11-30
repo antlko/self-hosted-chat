@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { peerAvatarSrc } from '../../app/profile';
 import { chats } from '../../app/state';
 import type { EndReason } from '../../calls/types';
 import { Avatar } from '../../ui/Avatar';
 import { callState, manager } from './core';
-import { IconCamOff, IconFlip, IconHangup, IconMic, IconMicOff, IconPhone, IconSpeaker, IconVideo } from './icons';
+import { audioBlocked, canPickSink, loud, prepareAudio, retryAudio, setLoud, setSink } from './audio';
+import { IconCamOff, IconFlip, IconHangup, IconLoud, IconMic, IconMicOff, IconMoon, IconPhone, IconSpeaker, IconVideo } from './icons';
+import { ScreenOffLayer, coarsePointer, screenOff, useAutoScreenOff } from './screenoff';
 import { fmtDuration } from './log';
 import { type CallStr, ct } from './strings';
 import './calls.css';
 
-const END_TEXT: Partial<Record<EndReason, CallStr>> = {
+export const END_TEXT: Partial<Record<EndReason, CallStr>> = {
   declined: 'declined',
   busy: 'busy',
   noanswer: 'noanswer',
@@ -28,17 +31,18 @@ function useTick(on: boolean): number {
   return Date.now();
 }
 
-/** Attaches a MediaStream to a <video>; plays it, and reports when the browser wants a tap (autoplay policy). */
-function useStream(ref: { current: HTMLVideoElement | null }, stream: MediaStream | null, onBlocked?: (b: boolean) => void): void {
+/** Attaches a MediaStream to a (muted) <video>. Remote SOUND is not played here: the runtime owns the audio element (./audio), so closing this screen never cuts it. */
+function useStream(ref: { current: HTMLVideoElement | null }, stream: MediaStream | null): void {
   useEffect(() => {
     const v = ref.current;
     if (!v) return;
     if (v.srcObject !== stream) v.srcObject = stream;
     if (!stream) return;
-    v.play().then(
-      () => onBlocked?.(false),
-      () => onBlocked?.(true),
-    );
+    try {
+      void v.play()?.catch(() => undefined);
+    } catch {
+      /* not playable yet */
+    }
   }, [stream, stream?.getTracks().length]);
 }
 
@@ -48,9 +52,18 @@ export function CallScreen() {
   const now = useTick(s.phase === 'active' || s.phase === 'reconnecting');
   const remote = useRef<HTMLVideoElement>(null);
   const local = useRef<HTMLVideoElement>(null);
-  const [blocked, setBlocked] = useState(false);
-  useStream(remote, s.remoteStream, setBlocked);
+  const root = useRef<HTMLDivElement>(null);
+  const blocked = audioBlocked.value;
+  useStream(remote, s.remoteStream);
   useStream(local, s.localStream);
+  const canOff = !s.video && (s.phase === 'active' || s.phase === 'reconnecting');
+  const off = screenOff.value && canOff;
+  // the black layer only makes sense while an audio call runs; leave it when the call stops being one
+  useEffect(() => {
+    if (screenOff.value && !canOff) screenOff.value = false;
+  }, [canOff]);
+  // idle -> screen-off: audio call, connected, touch device, Loud off (the phone is not at the ear when Loud is on)
+  useAutoScreenOff(root, canOff && s.phase === 'active' && !loud.value && coarsePointer() && !screenOff.value);
 
   const chat = chats.value.find((c) => c.chatId === s.chatId);
   const name = chat?.members.find((m) => !m.self)?.name ?? chat?.title ?? '';
@@ -67,15 +80,15 @@ export function CallScreen() {
 
   const showVideo = s.video && !!s.remoteStream && (s.phase === 'active' || s.phase === 'reconnecting');
   const retryPlay = () => {
-    if (blocked) void remote.current?.play().then(() => setBlocked(false), () => undefined);
+    if (blocked) retryAudio();
   };
 
   return (
-    <div class={`call${showVideo ? ' has-video' : ''}`} data-phase={s.phase} onClick={retryPlay}>
-      <video ref={remote} class={showVideo ? 'call-remote' : 'call-remote off'} autoplay playsInline />
+    <div ref={root} class={`call${showVideo ? ' has-video' : ''}`} data-phase={s.phase} onClick={retryPlay}>
+      <video ref={remote} class={showVideo ? 'call-remote' : 'call-remote off'} muted autoplay playsInline />
       {!showVideo && (
         <div class="call-who">
-          <Avatar id={peerId} name={name} size={120} />
+          <Avatar id={peerId} name={name} size={120} src={peerAvatarSrc(chat?.members.find((m) => !m.self)?.userId)} />
         </div>
       )}
       <div class="call-top">
@@ -93,7 +106,7 @@ export function CallScreen() {
           <RoundButton cls="red" label={ct('decline')} onClick={() => mgr.decline()}>
             <IconHangup />
           </RoundButton>
-          <RoundButton cls="green pulse" label={ct('accept')} onClick={() => void mgr.accept()}>
+          <RoundButton cls="green pulse" label={ct('accept')} onClick={() => (prepareAudio(), void mgr.accept())}>
             {s.video ? <IconVideo /> : <IconPhone />}
           </RoundButton>
         </div>
@@ -114,12 +127,23 @@ export function CallScreen() {
               <IconFlip />
             </RoundButton>
           )}
-          <Speaker remote={remote} />
+          {s.phase !== 'outgoing' && (
+            <RoundButton cls={`small${loud.value ? ' on' : ''}`} label={ct('loud')} pressed={loud.value} onClick={() => setLoud(!loud.value)}>
+              <IconLoud />
+            </RoundButton>
+          )}
+          <Speaker />
+          {canOff && (
+            <RoundButton cls="small" label={ct('screenOff')} onClick={() => (screenOff.value = true)}>
+              <IconMoon />
+            </RoundButton>
+          )}
           <RoundButton cls="red" label={ct('hangup')} onClick={() => mgr.hangup()}>
             <IconHangup />
           </RoundButton>
         </div>
       ) : null}
+      {off && <ScreenOffLayer onWake={() => (screenOff.value = false)} />}
     </div>
   );
 }
@@ -137,19 +161,18 @@ function RoundButton(p: { cls: string; label: string; onClick: () => void; press
 }
 
 /** Output device cycling where the browser allows it (Chrome/desktop: setSinkId). Hidden on iOS and wherever there is a single output. */
-function Speaker({ remote }: { remote: { current: HTMLVideoElement | null } }) {
+function Speaker() {
   const [outs, setOuts] = useState<MediaDeviceInfo[]>([]);
   const [i, setI] = useState(0);
   useEffect(() => {
-    const el = remote.current as (HTMLVideoElement & { setSinkId?: (id: string) => Promise<void> }) | null;
-    if (!el || typeof el.setSinkId !== 'function' || !navigator.mediaDevices?.enumerateDevices) return;
+    if (!canPickSink() || !navigator.mediaDevices?.enumerateDevices) return;
     void navigator.mediaDevices.enumerateDevices().then((d) => setOuts(d.filter((x) => x.kind === 'audiooutput')), () => undefined);
   }, []);
   if (outs.length < 2) return null;
   const next = () => {
     const n = (i + 1) % outs.length;
     setI(n);
-    void (remote.current as unknown as { setSinkId(id: string): Promise<void> }).setSinkId(outs[n]!.deviceId).catch(() => undefined);
+    setSink(outs[n]!.deviceId);
   };
   return (
     <RoundButton cls="small" label={ct('speaker')} onClick={next}>

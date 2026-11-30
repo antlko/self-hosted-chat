@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/preact';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act } from '@testing-library/preact';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { IDLE, type CallState } from '../../calls/types';
 import type { ChatSummary, MessageView } from '../../engine';
 
@@ -24,6 +25,8 @@ import { DirectToggle } from './DirectToggle';
 import { iceMode } from '../../calls/rtc';
 import { recordOutcome, resetLogCache } from './log';
 import { setDict } from '../../i18n';
+import { loud } from './audio';
+import { HOLD_MS, IDLE_MS, screenOff } from './screenoff';
 
 const chat = (over: Partial<ChatSummary> = {}): ChatSummary =>
   ({
@@ -184,5 +187,123 @@ describe('STUN-only (direct) mode in the UI', () => {
     recordOutcome('cid', { reason: 'failed', outgoing: true, durationMs: 0 });
     render(<CallBubble msg={{ kind: 'call', outgoing: true, body: { v: 1, t: 'call', callId: 'cid', callKey: 'k', video: false } } as never} />);
     expect(screen.getByText('Voice call')).toBeTruthy();
+  });
+});
+
+describe('loudness and screen-off controls', () => {
+  const active = (p: Partial<CallState> = {}): void => st({ phase: 'active', callId: 'x', chatId: 'c1', peerUserId: 'peer', startedAt: Date.now(), ...p });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    screenOff.value = false;
+    loud.value = false;
+  });
+
+  it('Loud toggles, is pressed when on and is remembered', () => {
+    active();
+    render(<CallScreen />);
+    const b = screen.getByLabelText('Loud');
+    expect(b.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(b);
+    expect(screen.getByLabelText('Loud').getAttribute('aria-pressed')).toBe('true');
+    expect(localStorage.getItem('calls.loud')).toBe('1');
+    fireEvent.click(screen.getByLabelText('Loud'));
+    expect(localStorage.getItem('calls.loud')).toBeNull();
+  });
+
+  it('Loud is not offered while ringing out; the screen-off button only in running audio calls', () => {
+    st({ phase: 'outgoing', callId: 'x', chatId: 'c1', peerUserId: 'peer', outgoing: true });
+    const a = render(<CallScreen />);
+    expect(screen.queryByLabelText('Loud')).toBeNull();
+    expect(screen.queryByLabelText('Screen off')).toBeNull();
+    a.unmount();
+    active({ video: true });
+    const b = render(<CallScreen />);
+    expect(screen.queryByLabelText('Screen off')).toBeNull();
+    b.unmount();
+    active();
+    render(<CallScreen />);
+    expect(screen.getByLabelText('Screen off')).toBeTruthy();
+  });
+
+  it('the button shows the black layer; taps do nothing (no hang-up, no mute); press-and-hold wakes', () => {
+    vi.useFakeTimers();
+    active();
+    const r = render(<CallScreen />);
+    fireEvent.click(screen.getByLabelText('Screen off'));
+    const layer = r.container.querySelector('.call-screenoff')!;
+    expect(layer).toBeTruthy();
+    fireEvent.pointerDown(layer, { clientX: 5, clientY: 5, pointerId: 1 });
+    act(() => void vi.advanceTimersByTime(HOLD_MS - 50));
+    fireEvent.pointerUp(layer);
+    fireEvent.click(layer);
+    expect(r.container.querySelector('.call-screenoff')).toBeTruthy();
+    expect(h.mgr.hangup).not.toHaveBeenCalled();
+    expect(h.mgr.setMuted).not.toHaveBeenCalled();
+    fireEvent.pointerDown(layer, { clientX: 5, clientY: 5, pointerId: 1 });
+    act(() => void vi.advanceTimersByTime(HOLD_MS + 10));
+    expect(r.container.querySelector('.call-screenoff')).toBeNull();
+  });
+
+  it('leaves the black layer when the call stops running', () => {
+    active();
+    const r = render(<CallScreen />);
+    fireEvent.click(screen.getByLabelText('Screen off'));
+    expect(r.container.querySelector('.call-screenoff')).toBeTruthy();
+    act(() => void (h.state.value = { ...IDLE, phase: 'ended', endReason: 'hangup', chatId: 'c1', peerUserId: 'peer' }));
+    expect(r.container.querySelector('.call-screenoff')).toBeNull();
+    expect(screenOff.value).toBe(false);
+  });
+
+  describe('automatic entry after ~6 s idle', () => {
+    const coarse = (on: boolean) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: on && q.includes('coarse'), media: q, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    const idle = (): boolean => {
+      act(() => void vi.advanceTimersByTime(IDLE_MS + 100));
+      return !!document.querySelector('.call-screenoff');
+    };
+    beforeEach(() => vi.useFakeTimers());
+
+    it('audio call, active, touch device, Loud off: enters; a tap postpones it', () => {
+      coarse(true);
+      active();
+      render(<CallScreen />);
+      act(() => void vi.advanceTimersByTime(IDLE_MS - 1000));
+      fireEvent.pointerDown(screen.getByLabelText('Mute'));
+      act(() => void vi.advanceTimersByTime(IDLE_MS - 1000));
+      expect(document.querySelector('.call-screenoff')).toBeNull();
+      expect(idle()).toBe(true);
+    });
+    it('never in a video call, with Loud on, on a mouse device, or while connecting / ringing / reconnecting', () => {
+      coarse(true);
+      active({ video: true });
+      let r = render(<CallScreen />);
+      expect(idle()).toBe(false);
+      r.unmount();
+      active();
+      loud.value = true;
+      r = render(<CallScreen />);
+      expect(idle()).toBe(false);
+      r.unmount();
+      loud.value = false;
+      coarse(false);
+      r = render(<CallScreen />);
+      expect(idle()).toBe(false);
+      r.unmount();
+      coarse(true);
+      for (const phase of ['connecting', 'incoming', 'outgoing', 'reconnecting'] as const) {
+        st({ phase, callId: 'x', chatId: 'c1', peerUserId: 'peer', outgoing: phase === 'outgoing' });
+        r = render(<CallScreen />);
+        expect(idle()).toBe(false);
+        r.unmount();
+      }
+    });
+    it('turning Loud on cancels the pending automatic entry', () => {
+      coarse(true);
+      active();
+      render(<CallScreen />);
+      act(() => void vi.advanceTimersByTime(IDLE_MS - 1000));
+      fireEvent.click(screen.getByLabelText('Loud'));
+      expect(idle()).toBe(false);
+    });
   });
 });

@@ -308,7 +308,8 @@ export class MessageService {
 
   async sendProfile(chatId: string): Promise<void> {
     const p = await this.c.store.getSetting<{ name: string; avatar?: string }>('profile');
-    if (p?.name) await this.enqueueInternal(chatId, { v: 1, t: 'profile', name: p.name, avatar: p.avatar });
+    // avatar '' = "no photo" (an explicit removal reaches peers that have the old one); old clients ignore the field
+    if (p?.name) await this.enqueueInternal(chatId, { v: 1, t: 'profile', name: p.name, avatar: p.avatar ?? '' });
   }
 
   /** Re-queue a failed outbox item (same envelope, same clientMsgId). */
@@ -737,7 +738,7 @@ export class MessageService {
       if (!b || r.outgoing) continue;
       if (b.t === 'member_add') effects.push(() => this.c.chatsvc.handleVouch(r.chatId, r.senderUserId, b));
       else if (b.t === 'meta') effects.push(() => this.c.chatsvc.applyMeta(r.chatId, r.senderUserId, b.name));
-      else if (b.t === 'profile') effects.push(() => this.c.chatsvc.applyProfile(r.senderUserId, b.name));
+      else if (b.t === 'profile') effects.push(() => this.c.chatsvc.applyProfile(r.senderUserId, b.name, b.avatar));
     }
   }
 
@@ -1289,6 +1290,16 @@ export class MessageService {
     const ids = new Set(kept.map((r) => r.clientMsgId));
     const stored = kept.reverse().map((r) => this.view(r));
     return { messages: [...stored, ...pending.filter((p) => !ids.has(p.clientMsgId))], hasMore };
+  }
+
+  async findView(chatId: string, clientMsgId: string): Promise<MessageView | null> {
+    if (!this.c.chats.has(chatId)) throw new EngineError('NOT_FOUND');
+    if (typeof clientMsgId !== 'string' || clientMsgId.length > 64) return null;
+    const ob = this.c.outbox.get(clientMsgId);
+    if (ob && ob.chatId === chatId && ob.body.t !== 'delete') return this.outboxView(ob);
+    const r = await this.c.store.findMessageByClientId(chatId, clientMsgId);
+    if (!r || r.deleted === 'me' || r.kind === 'delete') return null;
+    return this.view(r);
   }
 
   async loadBefore(chatId: string, beforeSeq: number, n: number): Promise<MessagePage> {

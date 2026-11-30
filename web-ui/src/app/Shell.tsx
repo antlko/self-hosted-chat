@@ -6,11 +6,13 @@ import { loadWidth } from '../features/chats/sidebarWidth';
 import { ChatView } from '../features/messages/ChatView';
 import { t } from '../i18n';
 import { RowMenuHost } from '../features/chats/rowMenu';
+import { AppBanners } from '../ui/AppBanners';
 import { Lazy } from '../ui/Lazy';
 import { OverlayHost } from '../ui/overlays';
 import { Toasts } from '../ui/Toasts';
 import { chatPath, navigate, parse, path, type Route } from './router';
-import { chats, engine, entry, clearEntry } from './state';
+import { InviteConfirm } from './InviteConfirm';
+import { chats, engine, entry, clearEntry, urlInvite } from './state';
 import { useLeaveDeletedChat } from './goneChat';
 import { toast } from './toast';
 
@@ -77,10 +79,12 @@ export function Shell() {
     if (app.current) applyWidth(app.current, loadWidth());
   }, []);
 
-  // an invite link opened by an already registered user: join, then open the chat
+  // an invite entry handed over by New chat (pasted / scanned = an explicit act): join, then open the chat.
+  // A link this page was opened with is confirmed by the user first (InviteConfirm).
   const e = entry.value;
+  const needsConfirm = e.kind === 'invite' && urlInvite.value === e.value;
   useEffect(() => {
-    if (e.kind !== 'invite') return;
+    if (e.kind !== 'invite' || needsConfirm) return;
     let live = true;
     engine.joinWithInvite(e.value).then(
       (id) => live && (clearEntry(chatPath(id))),
@@ -92,7 +96,7 @@ export function Shell() {
     return () => {
       live = false;
     };
-  }, [e.kind, e.value]);
+  }, [e.kind, e.value, needsConfirm]);
   useEffect(() => {
     if (e.kind === 'setup' || e.kind === 'invalid') clearEntry();
   }, [e.kind]);
@@ -110,18 +114,22 @@ export function Shell() {
   }, [chatId, chats.value]);
 
   return (
-    <div class="app" ref={app} data-view={chatId ? 'chat' : 'list'}>
-      <aside class="sidebar">
-        <ChatList />
-      </aside>
-      <Resizer target={app} />
-      <main class="main" aria-hidden={!chatId ? undefined : undefined}>
-        {known && shownChat ? <ChatView chatId={shownChat} active={!!chatId} /> : <div class="placeholder">{t('chats.pick')}</div>}
-      </main>
-      <ScreenHost route={route} />
-      <OverlayHost />
-      <RowMenuHost />
-      <Toasts />
-    </div>
+    <>
+      <AppBanners />
+      <div class="app" ref={app} data-view={chatId ? 'chat' : 'list'}>
+        <aside class="sidebar">
+          <ChatList />
+        </aside>
+        <Resizer target={app} />
+        <main class="main" aria-hidden={!chatId ? undefined : undefined}>
+          {known && shownChat ? <ChatView chatId={shownChat} active={!!chatId} /> : <div class="placeholder">{t('chats.pick')}</div>}
+        </main>
+        <ScreenHost route={route} />
+        <OverlayHost />
+        <InviteConfirm />
+        <RowMenuHost />
+        <Toasts />
+      </div>
+    </>
   );
 }

@@ -1,4 +1,5 @@
 import { useState } from 'preact/hooks';
+import { avatarSrc, peerAvatarSrc, useOwnProfile } from '../../app/profile';
 import { chats, engine } from '../../app/state';
 import { chatPath, navigate } from '../../app/router';
 import { toast } from '../../app/toast';
@@ -29,6 +30,7 @@ function TrustBadge({ m }: { m: MemberView }) {
 export function GroupInfo({ chatId }: { chatId: string }) {
   const chat = chats.value.find((c) => c.chatId === chatId);
   const [confirm, setConfirm] = useState<string | null>(null); // 'leave' | userId
+  const own = useOwnProfile();
   if (!chat) return <Screen title={t('info.title')} back={chatPath(chatId)}>{null}</Screen>;
   const group = chat.kind === 'group';
   const active = chat.members.filter((m) => !m.left);
@@ -46,7 +48,7 @@ export function GroupInfo({ chatId }: { chatId: string }) {
   return (
     <Screen title={t('info.title')} back={chatPath(chatId)}>
       <div class="info-head">
-        <Avatar id={chatId} name={title} size={88} />
+        <Avatar id={chatId} name={title} size={88} src={group ? undefined : peerAvatarSrc(chat.members.find((m) => !m.self && !m.left)?.userId)} />
         <h3>
           <bdi>{title}</bdi>
         </h3>
@@ -69,7 +71,7 @@ export function GroupInfo({ chatId }: { chatId: string }) {
               disabled={m.self}
               onClick={() => navigate(`${chatPath(chatId)}/safety/${encodeURIComponent(m.userId)}`)}
             >
-              <Avatar id={m.userId} name={memberName(m)} size={44} />
+              <Avatar id={m.userId} name={memberName(m)} size={44} src={m.self ? avatarSrc(m.userId, own?.avatar) : peerAvatarSrc(m.userId)} />
               <span class="member-text">
                 <span class="member-name">
                   <bdi>{memberName(m)}</bdi>

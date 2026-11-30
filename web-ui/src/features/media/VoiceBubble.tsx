@@ -1,5 +1,6 @@
 import { useComputed } from '@preact/signals';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { lockGeneration, onLock } from '../../app/lockCleanup';
 import type { MessageView } from '../../engine';
 import type { VoiceBody } from '../../engine/body';
 import { t } from '../../i18n';
@@ -15,6 +16,7 @@ import { fetchMediaBlob, limited } from './net';
 /** Decoded PCM of recent fallback voices (webm/opus on browsers that cannot play it), newest last. */
 const pcmCache = new Map<string, Pcm>();
 purgeHooks.add((id) => pcmCache.delete(id));
+onLock(() => pcmCache.clear()); // decoded audio of the locked session
 let sharedCtx: AudioContext | undefined;
 const audioCtx = (): AudioContext => (sharedCtx ??= new (window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)());
 
@@ -115,7 +117,15 @@ export function VoiceBubble({ msg }: { msg: MessageView }) {
   const native = useMemo(() => !b || typeof Audio === 'undefined' || canPlayMime(document.createElement('audio'), b.mime), [b?.mime]);
   const viaWasm = !native && !!b && canFallback(b.mime);
   const unsupported = !native && !viaWasm; // neither <audio> nor the WASM fallback can play it: offer the file
-  useEffect(() => () => mediaCache.release(id), [id]);
+  // one cache reference per mounted bubble, however often it is replayed (retain per play + one release leaked entries past the budget)
+  const held = useRef<string | null>(null);
+  useEffect(
+    () => () => {
+      if (held.current !== null) mediaCache.release(held.current);
+      held.current = null;
+    },
+    [id],
+  );
   if (!b || b.t !== 'voice') return <span class="muted-text">{t('msg.unsupported')}</span>;
 
   const blobUrl = async (): Promise<string> => mediaCache.load(id, () => limited(() => fetchMediaBlob(b)));
@@ -129,18 +139,22 @@ export function VoiceBubble({ msg }: { msg: MessageView }) {
     void ctx.resume().catch(() => undefined); // inside the tap
     setLoading(true);
     setFailed(false);
+    const gen = lockGeneration();
+    const stale = () => mediaCache.isPurged(id) || gen !== lockGeneration(); // deleted for everyone / app locked while it was downloading or decoding
     try {
       let pcm = pcmCache.get(id);
       if (!pcm) {
         const blob = await limited(() => fetchMediaBlob(b));
         pcm = await (await import('../../media/opusFallback')).decodeWebmOpus(blob);
+        if (stale()) throw new MediaError('canceled');
         pcmCache.set(id, pcm);
         if (pcmCache.size > 4) pcmCache.delete(pcmCache.keys().next().value!);
       }
       const { PcmAudio } = await import('../../media/pcmaudio');
+      if (stale()) throw new MediaError('canceled');
       await pl.playAlt(id, new PcmAudio(ctx as never, pcm), b.duration, from);
-    } catch {
-      setFailed(true);
+    } catch (e) {
+      if (!(e instanceof MediaError && e.code === 'canceled')) setFailed(true);
     } finally {
       setLoading(false);
     }
@@ -157,7 +171,10 @@ export function VoiceBubble({ msg }: { msg: MessageView }) {
     setFailed(false);
     try {
       const url = await blobUrl();
-      mediaCache.retain(id);
+      if (held.current !== id) {
+        mediaCache.retain(id);
+        held.current = id;
+      }
       await pl.play(id, url, b.duration, from);
     } catch (e) {
       if (!(e instanceof MediaError && e.code === 'canceled')) setFailed(true);

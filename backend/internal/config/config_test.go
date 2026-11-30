@@ -29,6 +29,8 @@ func TestInvalid(t *testing.T) {
 		"bad log ips":   {"DATABASE_URL": "x", "LOG_IPS": "maybe"},
 		"bad max users": {"DATABASE_URL": "x", "MAX_USERS": "-1"},
 		"bad level":     {"DATABASE_URL": "x", "LOG_LEVEL": "loud"},
+		"bad send mb":   {"DATABASE_URL": "x", "SEND_MB_PER_HOUR": "0"},
+		"bad burst mb":  {"DATABASE_URL": "x", "SEND_BURST_MB": "lots"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -78,5 +80,16 @@ func TestStunURLs(t *testing.T) {
 		if _, err := FromLookup(lookup(map[string]string{"DATABASE_URL": "x", "STUN_URLS": in})); err == nil || !strings.Contains(err.Error(), "STUN_URLS") {
 			t.Errorf("%q: expected a STUN_URLS error, got %v", in, err)
 		}
+	}
+}
+
+func TestSendBudgetDefaultsAndOverrides(t *testing.T) {
+	c, err := FromLookup(lookup(map[string]string{"DATABASE_URL": "x"}))
+	if err != nil || c.SendMBPerHour != 32 || c.SendBurstMB != 16 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	c, err = FromLookup(lookup(map[string]string{"DATABASE_URL": "x", "SEND_MB_PER_HOUR": "64", "SEND_BURST_MB": "8"}))
+	if err != nil || c.SendMBPerHour != 64 || c.SendBurstMB != 8 {
+		t.Fatalf("%+v %v", c, err)
 	}
 }

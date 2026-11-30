@@ -5,6 +5,7 @@ import { formatDuration } from '../../media/filename';
 import { MIN_VOICE_SEC, type Gesture, type Phase, type Recording, VoiceRecorder, browserRecorderDeps, idle, step, type GEvent } from '../../media/voice';
 import { IconChevronLeft, IconTrash } from './icons';
 import { IconLock, IconSend } from '../../ui/Icons';
+import { takeReply } from '../messages/reply';
 import { sender } from './sender';
 
 export interface VoiceState {
@@ -95,7 +96,13 @@ export class VoiceController {
     this.g = idle();
     this.state.value = fresh();
     if (!out || out.duration < MIN_VOICE_SEC) return; // an accidental tap sends nothing
-    sender().voice(this.chatId, out);
+    const { extras, restore } = takeReply(this.chatId);
+    try {
+      sender().voice(this.chatId, out, extras);
+    } catch (e) {
+      restore();
+      throw e;
+    }
   }
 
   /** Release the microphone no matter what (unmount, chat switch, tab hidden). */

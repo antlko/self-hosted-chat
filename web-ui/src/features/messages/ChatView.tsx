@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
+import { peerAvatarSrc } from '../../app/profile';
 import { chats, connection, engine } from '../../app/state';
 import { goBack, navigate, parse, path } from '../../app/router';
 import { toast } from '../../app/toast';
@@ -11,6 +12,7 @@ import { headerActions } from '../../ui/extensions';
 import { Composer } from '../composer/Composer';
 import { openDeleteChatDialog } from '../chats/rowMenu';
 import { ar } from '../chats/archiveStrings';
+import { isUnreachable } from '../chats/ConnBar';
 import { usePresenceText } from './usePresenceText';
 import { MessageList } from './MessageList';
 
@@ -23,6 +25,7 @@ function statusLine(chat: ChatSummary, conn: string, presence = ''): string {
   if (chat.state === 'left') return t('chat.closedLeft');
   if (chat.state === 'removed') return t('chat.closedRemoved');
   if (chat.waitingForJoin) return t('chats.waiting');
+  if (isUnreachable()) return t('chat.unreachable'); // 2+ failed attempts in a row: say it instead of an endless "Connecting"
   if (conn === 'waiting') return t('chat.offline');
   if (conn === 'connecting') return t('chat.connecting');
   if (chat.kind === 'group') return plural('chat.members', chat.members.filter((m) => !m.left).length);
@@ -66,7 +69,7 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
           <IconBack />
         </button>
         <button type="button" class="who" onClick={() => navigate(`/c/${encodeURIComponent(chatId)}/info`)}>
-          <Avatar id={chatId} name={title} size={40} />
+          <Avatar id={chatId} name={title} size={40} src={peerAvatarSrc(peer)} />
           <span class="who-text">
             <span class="who-title"><bdi>{title}</bdi></span>
             <span class="who-status">{statusLine(chat, conn, presence)}</span>

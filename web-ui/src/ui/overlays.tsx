@@ -1,6 +1,7 @@
 import { signal } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
+import { onLock } from '../app/lockCleanup';
 import { t } from '../i18n';
 
 /**
@@ -15,6 +16,7 @@ export interface Overlay {
 }
 
 export const overlays = signal<Overlay[]>([]);
+onLock(() => (overlays.value = [])); // forward picker, viewer, call screen: whatever they render is decrypted content
 type HState = { depth?: number; ov?: number } | null;
 const hs = (): HState => history.state as HState;
 

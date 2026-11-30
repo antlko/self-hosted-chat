@@ -66,6 +66,8 @@ export interface ContactRecord {
   /** A different key was announced by the server: blocks sending until accepted. */
   pendingChange?: PendingChange;
   name?: string;
+  /** Profile photo announced by this user (raw base64 JPEG, validated on receipt). Sealed at rest together with `name`. */
+  avatar?: string;
   firstSeenAt: number;
 }
 

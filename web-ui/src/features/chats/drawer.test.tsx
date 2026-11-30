@@ -76,6 +76,35 @@ describe('side menu (drawer)', () => {
     expect(document.body.style.overflow).toBe('');
   });
 
+  it('Escape closes it even when the focus is outside the dialog (wide screens: the main pane)', async () => {
+    render(<ChatList />);
+    openIt();
+    (document.body as HTMLElement).focus();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(state()?.dr).toBeUndefined();
+  });
+
+  it('Escape that another handler already used, or that comes from another dialog or menu, does not close it', async () => {
+    render(<ChatList />);
+    openIt();
+    const used = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    used.preventDefault();
+    document.body.dispatchEvent(used);
+    const menu = document.createElement('div');
+    menu.setAttribute('role', 'menu');
+    const item = document.createElement('button');
+    menu.append(item);
+    document.body.append(menu);
+    fireEvent.keyDown(item, { key: 'Escape' });
+    await new Promise((r) => setTimeout(r, 60)); // history.back() settles asynchronously: give a wrong close time to show
+    expect(drawerOpen.value).toBe(true);
+    expect(screen.queryByRole('dialog', { name: 'Menu' })).toBeTruthy();
+    menu.remove();
+    fireEvent.keyDown(document.body, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
   it('scrim click closes it the same way', async () => {
     render(<ChatList />);
     openIt();

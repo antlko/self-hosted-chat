@@ -62,6 +62,27 @@ func (s *Service) Authenticate(ctx context.Context, w http.ResponseWriter, r *ht
 	return p, nil
 }
 
+// TokenHash returns the session token hash carried by the request cookie (what Authenticate looked up).
+func (s *Service) TokenHash(r *http.Request) ([]byte, bool) {
+	c, err := r.Cookie(CookieName)
+	if err != nil {
+		return nil, false
+	}
+	return HashTokenString(c.Value)
+}
+
+// Recheck re-validates a session by token hash (exists, unexpired, user enabled). It returns ErrUnauthorized when the
+// session is gone or the account is disabled, any other error for infrastructure failures.
+func (s *Service) Recheck(ctx context.Context, hash []byte) error {
+	if _, _, err := s.Store.LookupSession(ctx, hash); err != nil {
+		if errors.Is(err, store.ErrNotFound) || errors.Is(err, store.ErrDisabled) {
+			return ErrUnauthorized
+		}
+		return err
+	}
+	return nil
+}
+
 // OriginAllowed enforces the Origin check: the header must be present and either match the request Host
 // (scheme is ignored because TLS terminates at the proxy) or be in ExtraOrigins.
 func (s *Service) OriginAllowed(r *http.Request) bool {

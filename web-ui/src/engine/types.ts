@@ -1,7 +1,7 @@
 /** Public engine types: options, events, views. See docs/CLIENT-ENGINE.md. */
 import type { EnvSources } from '../api/env';
 import type { FetchLike } from '../api/http';
-import type { ConnectionState, WebSocketFactory } from '../api/ws';
+import type { ConnectPhase, ConnectionDiagnostic, ConnectionState, WebSocketFactory } from '../api/ws';
 import type { SpkPolicy } from '../session/session';
 import type { DecryptBackend } from '../sync/decrypt';
 import type { OutgoingStatus } from '../sync/status';
@@ -18,7 +18,7 @@ export interface HighWaterStore {
   set(key: string, n: number): Promise<void> | void;
 }
 
-export type { ConnectionState, OutgoingStatus, TrustLevel, ChatKindT, ChatState, MessageBody, MessageKind, MessageState, MessageRecord };
+export type { ConnectPhase, ConnectionDiagnostic, ConnectionState, OutgoingStatus, TrustLevel, ChatKindT, ChatState, MessageBody, MessageKind, MessageState, MessageRecord };
 
 export interface EngineOptions {
   store: LocalStore;
@@ -80,7 +80,7 @@ export interface StoredBatch {
 
 export interface EngineEvents {
   /** Websocket state. */
-  connection: { state: ConnectionState; attempt: number; retryInMs?: number };
+  connection: { state: ConnectionState; attempt: number; retryInMs?: number; failures: number; lastFailure: ConnectPhase | null };
   /** Session state changed (unregistered/locked/ready). */
   session: { state: 'unregistered' | 'locked' | 'ready' };
   /** The server refuses this device for good: 'missing' (account unknown after 3 clean 401 logins) or 'disabled' (turned off / deleted). `null` = fine again. See Engine.accountGone. */
@@ -111,6 +111,8 @@ export interface EngineEvents {
   call: { fromUser: string; fromDevice: string; callId: string; blob: Uint8Array };
   /** Presence of direct-chat peers changed (or the connection dropped: `Engine.presenceOf` then answers undefined). Re-read with presenceOf(userId). */
   presence: { userIds: string[] };
+  /** A profile photo changed: the own one (userIds contains our userId; re-read Engine.getProfile()) or a contact's (also reflected in the `chats` event). */
+  profile: { userIds: string[] };
   /** Non-fatal problem worth surfacing or logging (never contains secrets). */
   error: { code: EngineErrorCode | string; message: string; chatId?: string; ref?: string };
 }
@@ -121,6 +123,8 @@ export interface MemberView {
   userId: string;
   deviceId: string;
   name?: string;
+  /** Profile photo (raw base64 JPEG, already validated) of another member; undefined = none / unknown (show initials). Build the image with `data:image/jpeg;base64,`. */
+  avatar?: string;
   role: 'admin' | 'member';
   left: boolean;
   self: boolean;
@@ -139,6 +143,8 @@ export interface ChatSummary {
   name: string | null;
   /** Display title: group name, else peer name(s) from `profile` messages; null when still unknown. */
   title: string | null;
+  /** Direct chats: the peer's profile photo (same format as MemberView.avatar). Groups: always undefined (initials). */
+  avatar?: string;
   role: 'admin' | 'member';
   unread: number;
   lastActivityTs: number;

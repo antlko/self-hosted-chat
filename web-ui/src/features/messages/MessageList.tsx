@@ -8,6 +8,7 @@ import { VirtualList, type VListApi, type VListViewport } from '../../ui/Virtual
 import { Bubble, sameMessage } from './Bubble';
 import { MessageMenuHost, closeMenu } from './actions';
 import { type Item, buildItems } from './grouping';
+import { registerJumper } from './reply';
 
 const PAGE = 40;
 const WINDOW = 80;
@@ -119,6 +120,71 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
   const names = useMemo(() => new Map(chat.members.map((m) => [m.userId, m.name ?? ''] as const)), [chat.members]);
   const itemsRef = useRef(items);
   itemsRef.current = items;
+
+  // ---- jump to a quoted message (reply quote tap): scroll there, loading the gap of older pages first when it is outside the window ----
+  const pendingJump = useRef<{ key: string; cmid: string } | null>(null);
+  const reveal = (key: string, cmid: string) => {
+    apiRef.current?.scrollToKey(key, 96);
+    let frames = 0;
+    const flash = () => {
+      const el = [...document.querySelectorAll<HTMLElement>('.msglist [data-cmid]')].find((x) => x.dataset.cmid === cmid);
+      if (el) {
+        el.classList.add('flash');
+        setTimeout(() => el.classList.remove('flash'), 1300);
+      } else if (++frames < 40) requestAnimationFrame(flash);
+    };
+    requestAnimationFrame(flash);
+  };
+  const jumpGen = useRef(0); // bumped on unmount / chat switch: a jump still loading pages must stop and touch nothing
+  const jump = async (cmid: string): Promise<boolean> => {
+    const g = jumpGen.current;
+    const inList = msgsRef.current.find((m) => m.clientMsgId === cmid && !m.deleted);
+    if (inList) {
+      reveal(inList.key, cmid);
+      return true;
+    }
+    const v = await engine.findMessage(chatId, cmid).catch(() => null);
+    if (g !== jumpGen.current) return false;
+    if (!v || v.deleted || v.seq === null) return false;
+    const first = msgsRef.current.find((m) => m.seq !== null)?.seq ?? null;
+    if (first === null || v.seq >= first) return false;
+    let before: number = first;
+    let acc: MessageView[] = [];
+    let more = true;
+    // at most 12 x 500 rows: bounded work for a reply to something very old
+    for (let i = 0; i < 12 && before > v.seq && more; i++) {
+      const p = await engine.loadBefore(chatId, before, Math.min(500, before - v.seq + 20)).catch(() => null);
+      if (g !== jumpGen.current) return false;
+      const head = p?.messages.find((m) => m.seq !== null);
+      if (!p || !head) break;
+      acc = [...p.messages, ...acc];
+      more = p.hasMore;
+      before = head.seq!;
+    }
+    const target = acc.find((m) => m.clientMsgId === cmid);
+    if (!target) return false;
+    const have = new Set(msgsRef.current.map((m) => m.key));
+    pendingJump.current = { key: target.key, cmid };
+    setHasMore(more);
+    setMessages([...acc.filter((m) => !have.has(m.key)), ...msgsRef.current]);
+    return true;
+  };
+  const jumpRef = useRef(jump);
+  jumpRef.current = jump;
+  useEffect(() => {
+    const off = registerJumper(chatId, (id) => jumpRef.current(id));
+    return () => {
+      jumpGen.current++;
+      pendingJump.current = null;
+      off();
+    };
+  }, [chatId]);
+  useEffect(() => {
+    const j = pendingJump.current;
+    if (!j || !items.some((i) => isItem(i) && i.msg.key === j.key)) return;
+    pendingJump.current = null;
+    reveal(j.key, j.cmid);
+  }, [items]);
 
   const onViewport = (v: VListViewport) => {
     setAtBottom(v.atBottom);

@@ -5,6 +5,7 @@
  */
 import { signal } from '@preact/signals';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { onLock } from '../../app/lockCleanup';
 import { engine } from '../../app/state';
 import type { ChatSummary } from '../../engine';
 import { EngineError } from '../../engine';
@@ -21,6 +22,7 @@ interface MenuState {
   opener: HTMLElement | null;
 }
 export const rowMenu = signal<MenuState | null>(null);
+onLock(() => (rowMenu.value = null)); // holds a chat summary (title, preview)
 
 export function openRowMenu(chat: ChatSummary, at: { x: number; y: number }, opener: HTMLElement | null): void {
   rowMenu.value = { chat, x: at.x, y: at.y, opener };

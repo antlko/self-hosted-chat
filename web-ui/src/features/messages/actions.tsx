@@ -1,14 +1,18 @@
 /**
- * Message actions: a small menu (right-click, long-press, or the always-reachable "..." button) with one item, "Delete",
- * and the confirmation dialog behind it (Cancel is focused first). See docs/UX.md "Message actions".
+ * Message actions: a small menu (right-click, long-press, or the always-reachable "..." button) with "Reply", "Forward" and "Delete",
+ * and the confirmation dialog behind Delete (Cancel is focused first). A swipe to the right on a touch screen is the shortcut for Reply.
+ * See docs/UX.md "Message actions".
  */
 import { signal } from '@preact/signals';
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { onLock } from '../../app/lockCleanup';
 import { engine } from '../../app/state';
 import { toast } from '../../app/toast';
 import { DELETABLE, type MessageView, mediaIdsOf } from '../../engine';
 import { t } from '../../i18n';
 import { openOverlay } from '../../ui/overlays';
+import { canReplyIn, forwardFits, forwardable, startReply } from './reply';
+import { ms } from './strings';
 
 /** Own or received text / photo / file / voice message that is stored (has a seq) and not already deleted. Calls, system rows, tombstones: no actions. */
 export const canAct = (m: MessageView): boolean => m.seq !== null && m.state === 'ok' && !m.deleted && DELETABLE.has(m.kind);
@@ -21,6 +25,7 @@ interface MenuState {
   opener: HTMLElement | null;
 }
 export const menu = signal<MenuState | null>(null);
+onLock(() => (menu.value = null)); // holds the message the menu was opened on
 
 export function openMenu(msg: MessageView, at: { x: number; y: number }, opener: HTMLElement | null): void {
   menu.value = { msg, x: at.x, y: at.y, opener };
@@ -34,13 +39,24 @@ export function closeMenu(restoreFocus: boolean): void {
 
 const LONG_PRESS_MS = 500;
 const MOVE_PX = 10;
+const SWIPE_START_PX = 14;
+const SWIPE_DONE_PX = 64;
+const SWIPE_EDGE_PX = 24; // the browser's own back swipe starts at the screen edge
 const rowButton = (el: Element | null): HTMLElement | null => el?.closest('.msg')?.querySelector<HTMLElement>('.msg-more') ?? null;
 
 /** Props for the bubble element: right-click / Menu key and long-press (touch, pen) open the menu. */
 export function useBubbleGestures(msg: MessageView, enabled: boolean) {
-  const st = useRef<{ timer?: ReturnType<typeof setTimeout>; x: number; y: number; fired: boolean }>({ x: 0, y: 0, fired: false });
+  const st = useRef<{ timer?: ReturnType<typeof setTimeout>; x: number; y: number; fired: boolean; swipe: boolean; dx: number }>({ x: 0, y: 0, fired: false, swipe: false, dx: 0 });
   const stop = () => clearTimeout(st.current.timer);
   useEffect(() => stop, []);
+  const endSwipe = (el: HTMLElement, commit: boolean) => {
+    if (!st.current.swipe) return;
+    st.current.swipe = false;
+    st.current.fired = true; // the click that may follow must not open a link or photo
+    el.style.transform = '';
+    el.closest('.msg')?.classList.remove('swiping');
+    if (commit && st.current.dx * 0.6 >= SWIPE_DONE_PX * 0.9 && canReplyIn(msg.chatId)) startReply(msg);
+  };
   if (!enabled) return {};
   return {
     onContextMenu(e: MouseEvent) {
@@ -56,6 +72,8 @@ export function useBubbleGestures(msg: MessageView, enabled: boolean) {
       stop();
       const el = e.currentTarget as HTMLElement;
       st.current.fired = false;
+      st.current.swipe = false;
+      st.current.dx = 0;
       st.current.x = e.clientX;
       st.current.y = e.clientY;
       st.current.timer = setTimeout(() => {
@@ -65,9 +83,34 @@ export function useBubbleGestures(msg: MessageView, enabled: boolean) {
     },
     onPointerMove(e: PointerEvent) {
       if (Math.abs(e.clientX - st.current.x) > MOVE_PX || Math.abs(e.clientY - st.current.y) > MOVE_PX) stop();
+      if (e.pointerType === 'mouse' || !canReplyIn(msg.chatId)) return;
+      const dx = e.clientX - st.current.x;
+      const dy = e.clientY - st.current.y;
+      const el = e.currentTarget as HTMLElement;
+      if (!st.current.swipe) {
+        // a clearly horizontal move to the right, not starting at the screen edge
+        if (dx > SWIPE_START_PX && dx > Math.abs(dy) * 2 && st.current.x > SWIPE_EDGE_PX) {
+          st.current.swipe = true;
+          stop();
+          try {
+            el.setPointerCapture(e.pointerId);
+          } catch {
+            /* synthetic or already released pointer */
+          }
+          el.closest('.msg')?.classList.add('swiping');
+        } else return;
+      }
+      st.current.dx = dx;
+      el.style.transform = `translateX(${Math.max(0, Math.min(dx * 0.6, SWIPE_DONE_PX))}px)`;
     },
-    onPointerUp: stop,
-    onPointerCancel: stop,
+    onPointerUp(e: PointerEvent) {
+      stop();
+      endSwipe(e.currentTarget as HTMLElement, true);
+    },
+    onPointerCancel(e: PointerEvent) {
+      stop();
+      endSwipe(e.currentTarget as HTMLElement, false);
+    },
     /** The click that follows a long press must not open a link / photo underneath. */
     onClickCapture(e: MouseEvent) {
       if (!st.current.fired) return;
@@ -141,7 +184,7 @@ export function DeleteDialog({ msg, everyone, close }: { msg: MessageView; every
 }
 
 const MENU_W = 220;
-const MENU_H = 56;
+const MENU_H = 3 * 48 + 12;
 
 export function MessageMenuHost() {
   const m = menu.value;
@@ -178,9 +221,44 @@ export function MessageMenuHost() {
           e.stopPropagation();
           closeMenu(true);
         } else if (e.key === 'Tab') closeMenu(false);
-        else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') e.preventDefault();
+        else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          const items = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+          const i = items.indexOf(document.activeElement as HTMLElement);
+          items[(i + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus();
+        }
       }}
     >
+      {canReplyIn(m.msg.chatId) && (
+        <button
+          type="button"
+          role="menuitem"
+          class="msg-menu-item plain"
+          onClick={() => {
+            closeMenu(false);
+            startReply(m.msg);
+          }}
+        >
+          {ms('reply')}
+        </button>
+      )}
+      {forwardable(m.msg) && (
+        <button
+          type="button"
+          role="menuitem"
+          class="msg-menu-item plain"
+          onClick={() => {
+            closeMenu(false);
+            if (!forwardFits(m.msg)) {
+              toast(ms('fwdTooLong'));
+              return;
+            }
+            void import('./forward').then((f) => f.openForward(m.msg, m.opener));
+          }}
+        >
+          {ms('forward')}
+        </button>
+      )}
       <button
         type="button"
         role="menuitem"

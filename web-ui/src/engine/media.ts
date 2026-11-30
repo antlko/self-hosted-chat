@@ -16,6 +16,8 @@ export function sendMedia(engine: Engine, chatId: string, body: MediaBody): Prom
   // the same strict validation the receiver applies: never queue what the peer would refuse to read
   const back = decodeBody(bytes);
   if (!back || back.t !== body.t) return Promise.reject(new EngineError('BAD_ARGUMENT', 'invalid media body'));
+  // reply / fwd that the receiver's rules would drop must fail here instead of silently disappearing
+  if ((body.reply && !(back as PhotoBody).reply) || (body.fwd && !(back as PhotoBody).fwd)) return Promise.reject(new EngineError('BAD_ARGUMENT', 'invalid reply or forward info'));
   if (body.t === 'photo' && (body.more?.length ?? 0) > MAX_ALBUM - 1) return Promise.reject(new EngineError('BAD_ARGUMENT', 'album too large'));
   return engine.enqueueBody(chatId, body);
 }

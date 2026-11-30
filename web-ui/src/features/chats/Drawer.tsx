@@ -5,9 +5,9 @@ import { chooseTheme, theme } from '../../app/prefs';
 import { path } from '../../app/router';
 import { engine } from '../../app/state';
 import { t } from '../../i18n';
-import { Avatar } from '../../ui/Avatar';
+import { PhotoControl } from '../profile/PhotoControl';
 import { IconArchive, IconMoon, IconPlus, IconSettings } from '../../ui/Icons';
-import { trapFocus } from '../../ui/overlays';
+import { overlays, trapFocus } from '../../ui/overlays';
 import { archivedChats, archivedUnread } from './archive';
 import { ar } from './archiveStrings';
 
@@ -22,7 +22,6 @@ export const isDark = (): boolean => theme.value === 'dark' || (theme.value === 
 export function Drawer({ trigger }: { trigger: RefObject<HTMLElement | null> }) {
   const root = useRef<HTMLDivElement>(null);
   const [name, setName] = useState<string | null>(null);
-  const me = engine.me;
   const dark = isDark();
   const archiveCount = archivedChats.value.length;
   const archiveUnread = archivedUnread.value;
@@ -44,6 +43,20 @@ export function Drawer({ trigger }: { trigger: RefObject<HTMLElement | null> }) 
       document.body.style.overflow = prevOverflow;
       if (restoreFocus) trigger.current?.focus({ preventScroll: true });
     };
+  }, []);
+
+  // Escape closes the menu wherever the focus is (the scrim covers the main pane on wide screens, so focus can sit outside the dialog)
+  useLayoutEffect(() => {
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key !== 'Escape' || e.defaultPrevented || overlays.peek().length) return;
+      // another dialog or menu (not ours) owns this key press
+      const other = e.target instanceof Element ? e.target.closest('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') : null;
+      if (other && other !== root.current) return;
+      e.preventDefault();
+      closeDrawer();
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
   }, []);
 
   // any navigation that did not come from the menu (e.g. a notification click) closes it without touching history
@@ -72,19 +85,19 @@ export function Drawer({ trigger }: { trigger: RefObject<HTMLElement | null> }) 
     >
       <div class="drawer-scrim" onClick={() => closeDrawer()} />
       <nav class="drawer-panel" aria-label={t('menu.title')}>
-        <button
-          type="button"
-          class="drawer-profile"
-          onClick={() => {
-            settingsTarget.value = 'name';
-            closeDrawerTo('/settings');
-          }}
-        >
-          <Avatar id={me.userId} name={name} size={64} />
-          <span class="drawer-name">
+        <div class="drawer-profile">
+          <PhotoControl size={64} />
+          <button
+            type="button"
+            class="drawer-name"
+            onClick={() => {
+              settingsTarget.value = 'name';
+              closeDrawerTo('/settings');
+            }}
+          >
             <bdi>{title}</bdi>
-          </span>
-        </button>
+          </button>
+        </div>
         <ul class="drawer-items">
           <li>
             <button type="button" class="drawer-item" onClick={() => closeDrawerTo('/new')}>

@@ -228,6 +228,66 @@ test.describe('calls through a real coturn (fake media devices on Chromium, synt
     await expect(b.page.locator('.call-bubble').last()).toContainText('Declined');
   });
 
+  test('Back / Escape minimize a call instead of ending it: sound and media keep flowing, a green banner returns to the call, only End call hangs up', async ({ browser, udp }) => {
+    const { a, b } = await pair(browser, udp);
+    await hookPcs(a.page);
+    await hookPcs(b.page);
+    const banner = (u: User) => u.page.locator('.app-banner');
+    const audio = (u: User) =>
+      u.page.evaluate(() => {
+        const el = document.querySelector('audio[data-call-audio]') as HTMLAudioElement | null;
+        return el ? { paused: el.paused, t: el.currentTime, live: !!(el.srcObject as MediaStream | null)?.active } : null;
+      });
+
+    // ringing: Back on the incoming screen keeps ringing (no decline), the banner offers the call
+    await ring(a, b);
+    await b.page.goBack();
+    await expect(dialog(b)).toHaveCount(0);
+    await expect(banner(b)).toHaveText('Incoming call');
+    await expect(status(a)).toHaveText('Calling…');
+    await banner(b).click();
+    await expect(dialog(b)).toBeVisible();
+    await answer(a, b);
+
+    // sound is continuous across minimize and reopen
+    await expect.poll(async () => (await audio(b))?.t ?? 0, { timeout: 15_000 }).toBeGreaterThan(0);
+    const before = await audio(b);
+    expect(before).toMatchObject({ paused: false, live: true });
+    await b.page.goBack();
+    await expect(dialog(b)).toHaveCount(0);
+    await expect(banner(b)).toHaveText(/^Call in progress · \d+:\d\d$/);
+    await expect(banner(b)).toHaveCSS('background-color', 'rgb(22, 122, 60)');
+    // the app content starts below the banner (nothing is hidden under it)
+    const bh = (await banner(b).boundingBox())!.height;
+    expect((await b.page.locator('.app').boundingBox())!.y).toBeGreaterThanOrEqual(bh - 1);
+    const n1 = await net(b.page);
+    await expect.poll(async () => (await net(b.page)).bytes, { timeout: 15_000 }).toBeGreaterThan(n1.bytes);
+    await expect.poll(async () => (await audio(b))?.t ?? 0, { timeout: 15_000 }).toBeGreaterThan(before!.t + 0.5);
+    expect(await audio(b)).toMatchObject({ paused: false, live: true });
+    await expect(status(a)).toHaveText(/^\d+:\d\d$/); // the caller still has a running call: nobody hung up
+
+    await banner(b).click();
+    await expect(dialog(b)).toBeVisible();
+    await expect(banner(b)).toHaveCount(0);
+    expect(await audio(b)).toMatchObject({ paused: false, live: true });
+    await expect.poll(async () => (await audio(b))?.t ?? 0, { timeout: 15_000 }).toBeGreaterThan(before!.t + 0.5);
+
+    // Escape minimizes too; the banner is keyboard-operable
+    await b.page.keyboard.press('Escape');
+    await expect(dialog(b)).toHaveCount(0);
+    await banner(b).focus();
+    await b.page.keyboard.press('Enter');
+    await expect(dialog(b)).toBeVisible();
+
+    // only the red button ends it: everything is released, the banner is gone
+    await dialog(b).getByRole('button', { name: 'End call' }).click();
+    await expect(dialog(a)).toHaveCount(0, { timeout: 10_000 });
+    await expect(dialog(b)).toHaveCount(0);
+    await expect(banner(b)).toHaveCount(0);
+    await expect(b.page.locator('audio[data-call-audio]')).toHaveCount(0);
+    expect(await b.page.evaluate(() => (window as unknown as { __pcs: RTCPeerConnection[] }).__pcs.at(-1)!.connectionState)).toBe('closed');
+  });
+
   test('nobody answers for 45 s: "No answer" for the caller, "Missed call" for the callee', async ({ browser, udp }) => {
     test.setTimeout(150_000);
     const { a, b } = await pair(browser, udp);

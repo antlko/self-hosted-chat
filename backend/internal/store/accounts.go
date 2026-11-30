@@ -117,17 +117,20 @@ func (s *Store) RegisterUser(ctx context.Context, p RegisterParams) (Principal, 
 	return out, err
 }
 
-// consumeInvite atomically takes one use of a live invite for userID (idempotent per user).
+// consumeInvite atomically takes one use of a live invite for userID (idempotent per user). An invite whose creator is
+// admin-disabled is not live (it works again after re-enabling).
 func consumeInvite(ctx context.Context, t pgx.Tx, id []byte, userID string) error {
 	var already bool
 	if err := t.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM invite_redemptions r JOIN invites i ON i.id=r.invite_id
-		WHERE r.invite_id=$1 AND r.user_id=$2 AND i.revoked_at IS NULL AND i.expires_at>now())`, id, userID).Scan(&already); err != nil {
+		WHERE r.invite_id=$1 AND r.user_id=$2 AND i.revoked_at IS NULL AND i.expires_at>now()
+		AND NOT EXISTS(SELECT 1 FROM users cu WHERE cu.id=i.created_by AND cu.disabled_at IS NOT NULL))`, id, userID).Scan(&already); err != nil {
 		return err
 	}
 	if already {
 		return nil
 	}
-	ct, err := t.Exec(ctx, `UPDATE invites SET uses=uses+1 WHERE id=$1 AND revoked_at IS NULL AND expires_at>now() AND uses<max_uses`, id)
+	ct, err := t.Exec(ctx, `UPDATE invites SET uses=uses+1 WHERE id=$1 AND revoked_at IS NULL AND expires_at>now() AND uses<max_uses
+		AND NOT EXISTS(SELECT 1 FROM users cu WHERE cu.id=invites.created_by AND cu.disabled_at IS NOT NULL)`, id)
 	if err != nil {
 		return err
 	}

@@ -45,3 +45,13 @@ export const IconSpeaker = (p: P) => (
     <path d="M4 9v6h4l5 4V5L8 9zM16.5 9a4 4 0 010 6M19 6.5a8 8 0 010 11" />
   </svg>
 );
+export const IconLoud = (p: P) => (
+  <svg {...b} {...p}>
+    <path d="M3 9v6h3.5l4.5 4V5L6.5 9zM14.5 8.5a5 5 0 010 7M17 5.5a9 9 0 010 13M19.5 3a13 13 0 010 18" />
+  </svg>
+);
+export const IconMoon = (p: P) => (
+  <svg {...b} {...p}>
+    <path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z" />
+  </svg>
+);

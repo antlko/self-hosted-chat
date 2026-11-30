@@ -1,6 +1,7 @@
 // @vitest-environment node
 import { IDBFactory } from 'fake-indexeddb';
 import { describe, expect, it } from 'vitest';
+import { CryptoError } from '../crypto/errors';
 import { createInlineClient } from './client';
 import type { IndexClient } from './protocol';
 import { type MsgLite, SearchService, type TextSource } from './service';
@@ -85,7 +86,7 @@ class FakeSource implements TextSource {
 
 const sealMaster = (acct: number) => async (p: Uint8Array) => Uint8Array.from([acct, ...p]);
 const openMaster = (acct: number) => async (b: Uint8Array) => {
-  if (b[0] !== acct) throw new Error('wrong account key');
+  if (b[0] !== acct) throw new CryptoError('AUTH_FAILED'); // what Session.openRecord throws for a blob sealed under another key
   return b.slice(1);
 };
 
@@ -273,6 +274,131 @@ describe('SearchService', () => {
     await idleDone(two.svc);
     expect((await two.svc.search('words')).rows).toHaveLength(0);
     expect((await two.svc.search('content')).rows).toHaveLength(5);
+  });
+
+  it('a LOCKED (or any non-crypto) failure while opening the master key never erases the index', async () => {
+    const source = new FakeSource();
+    const storage = new MemoryIndexStorage();
+    source.add('a', 20, () => 'precious words');
+    const one = setup({ source, storage });
+    await one.svc.start();
+    await idleDone(one.svc);
+    await one.svc.lock();
+    const before = storage.chunks.size + storage.meta.size;
+    expect(before).toBeGreaterThan(0);
+    const locked = new SearchService({
+      source: new FakeSource(),
+      sealMaster: sealMaster(1),
+      openMaster: async () => {
+        throw Object.assign(new Error('LOCKED'), { code: 'LOCKED' });
+      },
+      openMeta: async () => storage,
+      createClient: () => createInlineClient(async () => storage),
+      deleteDatabase: async () => undefined,
+      idle: async () => undefined,
+    });
+    await expect(locked.start()).rejects.toThrow('LOCKED');
+    expect(locked.state.value).toBe('failed');
+    expect(storage.chunks.size + storage.meta.size).toBe(before);
+    await one.svc.start(); // the same index opens fine once the key is available
+    expect((await one.svc.search('precious')).rows).toHaveLength(20);
+  });
+
+  it('lock() while the service is still starting wins: the key is dropped, the client is closed, the state stays locked', async () => {
+    const source = new FakeSource();
+    const storage = new MemoryIndexStorage();
+    source.add('a', 5, () => 'some words');
+    const first = setup({ source, storage });
+    await first.svc.start();
+    await idleDone(first.svc);
+    await first.svc.lock();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    let closed = 0;
+    const svc = new SearchService({
+      source,
+      sealMaster: sealMaster(1),
+      openMaster: async (b) => {
+        await gate; // the sealed master takes a while to open
+        return openMaster(1)(b);
+      },
+      openMeta: async () => storage,
+      createClient: () => {
+        const c = createInlineClient(async () => storage);
+        const close = c.close.bind(c);
+        c.close = async () => {
+          closed++;
+          return close();
+        };
+        return c;
+      },
+      deleteDatabase: async () => undefined,
+      idle: async () => undefined,
+    });
+    const started = svc.start();
+    await until(() => svc.state.value === 'starting');
+    await svc.lock();
+    release();
+    await started;
+    expect(svc.state.value).toBe('locked');
+    expect(closed).toBe(1);
+    await expect(svc.search('words')).rejects.toThrow('LOCKED');
+  });
+
+  it('lock() during start followed by a quick start() (unlock) still ends with a working index', async () => {
+    const source = new FakeSource();
+    const storage = new MemoryIndexStorage();
+    source.add('a', 5, () => 'some words');
+    const first = setup({ source, storage });
+    await first.svc.start();
+    await idleDone(first.svc);
+    await first.svc.lock();
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const svc = new SearchService({
+      source,
+      sealMaster: sealMaster(1),
+      openMaster: async (b) => {
+        await gate;
+        return openMaster(1)(b);
+      },
+      openMeta: async () => storage,
+      createClient: () => createInlineClient(async () => storage),
+      deleteDatabase: async () => undefined,
+      idle: async () => undefined,
+    });
+    const cut = svc.start();
+    await until(() => svc.state.value === 'starting');
+    await svc.lock();
+    const again = svc.start(); // the unlock came before the first start settled
+    release();
+    await cut;
+    await again;
+    expect(svc.state.value).toBe('ready');
+    expect((await svc.search('words')).rows.length).toBeGreaterThan(0);
+  });
+
+  it('a start that fails after lock() ran (the key was dropped meanwhile) leaves the state "locked", not "failed"', async () => {
+    const storage = new MemoryIndexStorage();
+    const first = setup({ storage });
+    await first.svc.start();
+    await first.svc.lock();
+    let reject!: (e: Error) => void;
+    const svc = new SearchService({
+      source: new FakeSource(),
+      sealMaster: sealMaster(1),
+      openMaster: () => new Promise<Uint8Array>((_, rej) => (reject = rej)),
+      openMeta: async () => storage,
+      createClient: () => createInlineClient(async () => storage),
+      deleteDatabase: async () => undefined,
+      idle: async () => undefined,
+    });
+    const started = svc.start();
+    await until(() => svc.state.value === 'starting');
+    await svc.lock();
+    reject(new Error('LOCKED'));
+    await expect(started).rejects.toThrow('LOCKED');
+    expect(svc.state.value).toBe('locked');
   });
 
   it('messages that are not decrypted yet are not indexed, and are picked up when they appear', async () => {

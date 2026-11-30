@@ -1,0 +1,142 @@
+/**
+ * Forward: chat picker (full-screen layer) and the send. Text goes through the public `engine.sendText(..., {fwd})`; attachments are
+ * re-encrypted and re-uploaded (forwardMedia.ts). The body carries only `fwd: {name}`: a snapshot of the ORIGINAL sender's display name,
+ * never an id (docs/PROTOCOL.md 5b, docs/SECURITY.md). Archived chats are listed after the others; closed chats are not listed;
+ * chats waiting for a key-change decision are shown disabled.
+ */
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { chats, engine } from '../../app/state';
+import { toast } from '../../app/toast';
+import type { ChatSummary, MessageView } from '../../engine';
+import { sanitizeFwdName } from '../../engine';
+import { t } from '../../i18n';
+import { Avatar } from '../../ui/Avatar';
+import { IconClose } from '../../ui/Icons';
+import { openOverlay } from '../../ui/overlays';
+import './reply.css';
+import { forwardFits } from './reply';
+import { ms } from './strings';
+
+export function openForward(msg: MessageView, opener: HTMLElement | null): void {
+  openOverlay({
+    id: 'forward-message',
+    label: ms('fwdTitle'),
+    render: (close) => <ForwardPicker msg={msg} close={close} />,
+    onClose: () => {
+      setTimeout(() => {
+        if (opener?.isConnected) opener.focus({ preventScroll: true });
+      }, 0);
+    },
+  });
+}
+
+/** Name to show on the forwarded copy: the header of an already forwarded message is kept (re-forwarding never replaces it by ours). */
+export async function forwardName(msg: MessageView): Promise<string> {
+  const kept = (msg.body as { fwd?: { name: string } } | null)?.fwd?.name;
+  let name = kept ?? '';
+  if (!name) {
+    if (msg.outgoing) name = (await engine.getProfile().catch(() => undefined))?.name ?? '';
+    const chat = engine.getChat(msg.chatId);
+    if (!name) name = chat?.members.find((m) => m.userId === msg.senderUserId)?.name ?? '';
+  }
+  return sanitizeFwdName(name) || ms('unknown');
+}
+
+/** Sends copies into every target. Never throws; resolves with the chats that failed (the others are queued: retry only the failed ones). */
+export async function forwardMessage(msg: MessageView, targets: string[]): Promise<string[]> {
+  const body = msg.body;
+  if (!body || (body.t !== 'text' && body.t !== 'photo' && body.t !== 'file' && body.t !== 'voice')) return targets;
+  if (!forwardFits(msg)) return targets;
+  const fwd = { name: await forwardName(msg) };
+  if (body.t === 'text') {
+    const failed: string[] = [];
+    for (const id of targets) {
+      try {
+        await engine.sendText(id, body.text, { fwd });
+      } catch {
+        failed.push(id);
+      }
+    }
+    return failed;
+  }
+  try {
+    const { forwardMedia } = await import('./forwardMedia');
+    return await forwardMedia(body, targets, fwd);
+  } catch {
+    return targets;
+  }
+}
+
+function usable(c: ChatSummary): boolean {
+  return c.state === 'active';
+}
+
+export function ForwardPicker({ msg, close }: { msg: MessageView; close: () => void }) {
+  const [q, setQ] = useState('');
+  const [sel, setSel] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const search = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    const id = setTimeout(() => search.current?.focus({ preventScroll: true }), 0);
+    return () => clearTimeout(id);
+  }, []);
+  const list = useMemo(() => {
+    const all = chats.value.filter(usable);
+    const needle = q.trim().toLowerCase();
+    const hit = needle ? all.filter((c) => (c.title ?? t('chats.untitled')).toLowerCase().includes(needle)) : all;
+    return [...hit.filter((c) => !c.archived), ...hit.filter((c) => c.archived)];
+  }, [chats.value, q]);
+
+  const toggle = (c: ChatSummary) => {
+    if (c.blockedBy.length) return;
+    setSel((s) => (s.includes(c.chatId) ? s.filter((x) => x !== c.chatId) : [...s, c.chatId]));
+  };
+  const send = async () => {
+    if (!sel.length || busy) return;
+    setBusy(true);
+    const targets = [...sel];
+    close();
+    const failed = await forwardMessage(msg, targets);
+    // some copies may already be queued: say exactly how many went, never a blanket failure that invites a duplicating retry
+    toast(!failed.length ? ms('fwdDone') : failed.length < targets.length ? ms('fwdPartial', { done: targets.length - failed.length, total: targets.length }) : ms('fwdFail'));
+  };
+
+  return (
+    <div class="fw">
+      <div class="fw-bar">
+        <button type="button" class="icon-btn" aria-label={ms('fwdCancel')} onClick={close}>
+          <IconClose />
+        </button>
+        <h2>{ms('fwdTitle')}</h2>
+      </div>
+      <input ref={search} class="fw-search" type="search" autocomplete="off" placeholder={ms('fwdSearch')} aria-label={ms('fwdSearch')} value={q} onInput={(e) => setQ((e.currentTarget as HTMLInputElement).value)} />
+      <ul class="fw-list" role="group" aria-label={ms('fwdTitle')}>
+        {list.length === 0 && <li class="muted center pad">{ms('fwdNone')}</li>}
+        {list.map((c) => {
+          const on = sel.includes(c.chatId);
+          const title = c.title ?? t('chats.untitled');
+          return (
+            <li key={c.chatId}>
+              <button type="button" class="fw-row" role="checkbox" aria-checked={on} disabled={c.blockedBy.length > 0} data-chat={c.chatId} onClick={() => toggle(c)}>
+                <Avatar id={c.chatId} name={title} size={40} />
+                <span class="fw-name">
+                  <bdi>{title}</bdi>
+                  {(c.archived || c.blockedBy.length > 0) && <span class="fw-sub">{c.blockedBy.length ? ms('fwdBlocked') : ms('fwdArchived')}</span>}
+                </span>
+                <span class="fw-check" aria-hidden="true">
+                  {on ? '✓' : ''}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <div class="fw-foot">
+        <span aria-live="polite">{sel.length ? ms('fwdSelected', { n: sel.length }) : ''}</span>
+        <button type="button" class="btn primary" disabled={!sel.length || busy} onClick={() => void send()}>
+          {ms('fwdSend')}
+        </button>
+      </div>
+    </div>
+  );
+}

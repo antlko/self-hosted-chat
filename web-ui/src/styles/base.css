@@ -299,6 +299,18 @@ html[dir='rtl'] .icon-flip {
   font-size: calc(var(--s, 48px) * 0.38);
   user-select: none;
 }
+.avatar.has-photo {
+  overflow: hidden;
+  background: var(--panel);
+}
+.avatar-img {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  -webkit-user-drag: none;
+  user-select: none;
+}
 .badge {
   min-inline-size: 22px;
   block-size: 22px;
@@ -317,7 +329,7 @@ html[dir='rtl'] .icon-flip {
 .toasts {
   position: fixed;
   inset-inline: 0;
-  inset-block-start: calc(64px + var(--safe-t));
+  inset-block-start: calc(64px + var(--safe-t) + var(--banner-h, 0px));
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -3,7 +3,8 @@
  * sees a message that points at nothing); until then the composer tray shows progress/cancel/retry. The message is enqueued exactly
  * once, however often an upload had to be retried. Own photos/voice go straight into the decrypted cache (no re-download).
  */
-import type { FileBody, PhotoBody, PhotoItem, VoiceBody } from '../engine/body';
+import type { Extras, FileBody, PhotoBody, PhotoItem, VoiceBody } from '../engine/body';
+import { lockGeneration } from '../app/lockCleanup';
 import { randomBytes } from '../crypto';
 import { toB64u } from './b64';
 import { MediaCache } from './cache';
@@ -66,7 +67,7 @@ export class Sender {
   }
 
   /** Photos (compressed JPEGs) as one album message. */
-  photos(chatId: string, photos: PhotoAtt[], caption?: string): Record {
+  photos(chatId: string, photos: PhotoAtt[], caption?: string, extras: Extras = {}): Record {
     const items = photos.map((p) => this.item(chatId, p.blob, 'image/jpeg'));
     return this.add(chatId, 'photo', items, {
       thumb: photos[0]!.thumb,
@@ -75,22 +76,22 @@ export class Sender {
       build: (done) => {
         const pi = done.map(({ item, ctSha256 }, i): PhotoItem => ({ ...this.common(item, ctSha256), w: photos[i]!.w, h: photos[i]!.h, thumb: photos[i]!.thumb, bg: photos[i]!.bg }));
         const [first, ...more] = pi;
-        const body: PhotoBody = { v: 1, t: 'photo', ...first!, ...(caption?.trim() ? { caption: caption.trim() } : {}), ...(more.length ? { more } : {}) };
+        const body: PhotoBody = { v: 1, t: 'photo', ...first!, ...(caption?.trim() ? { caption: caption.trim() } : {}), ...(more.length ? { more } : {}), ...extras };
         return body;
       },
     });
   }
 
   /** One file, original bytes. */
-  file(chatId: string, file: Blob & { name?: string }, name?: string): Record {
+  file(chatId: string, file: Blob & { name?: string }, name?: string, extras: Extras = {}): Record {
     const it = this.item(chatId, file, file.type || 'application/octet-stream');
     const fname = sanitizeFileName(name ?? file.name ?? 'file');
-    return this.add(chatId, 'file', [it], { count: 1, name: fname, build: ([d]) => ({ v: 1, t: 'file', ...this.common(d!.item, d!.ctSha256), name: fname }) });
+    return this.add(chatId, 'file', [it], { count: 1, name: fname, build: ([d]) => ({ v: 1, t: 'file', ...this.common(d!.item, d!.ctSha256), name: fname, ...extras }) });
   }
 
-  voice(chatId: string, rec: { blob: Blob; mime: string; duration: number; waveform: number[] }): Record {
+  voice(chatId: string, rec: { blob: Blob; mime: string; duration: number; waveform: number[] }, extras: Extras = {}): Record {
     const it = this.item(chatId, rec.blob, rec.mime);
-    return this.add(chatId, 'voice', [it], { count: 1, build: ([d]) => ({ v: 1, t: 'voice', ...this.common(d!.item, d!.ctSha256), duration: Math.round(rec.duration * 10) / 10, waveform: rec.waveform }) });
+    return this.add(chatId, 'voice', [it], { count: 1, build: ([d]) => ({ v: 1, t: 'voice', ...this.common(d!.item, d!.ctSha256), duration: Math.round(rec.duration * 10) / 10, waveform: rec.waveform, ...extras }) });
   }
 
   private add(chatId: string, kind: SendView['kind'], items: Item[], o: { thumb?: string; bg?: string; count: number; name?: string; build: Build }): Record {
@@ -190,6 +191,7 @@ export class Record {
     if (this.cancelled || this.enqueued) return;
     this.state = 'sending';
     this.publish();
+    const gen = lockGeneration();
     const done = this.items.map((item) => ({ item, ctSha256: item.job.result!.ctSha256 }));
     try {
       await this.d.enqueue(this.chatId, this.o.build(done));
@@ -199,7 +201,8 @@ export class Record {
       return;
     }
     this.enqueued = true;
-    if (this.kind !== 'file') for (const it of this.items) this.d.cache.put(it.mediaId, it.blob);
+    // not after a lock that arrived meanwhile: that would make a fresh blob URL of decrypted media right after the cache was emptied
+    if (this.kind !== 'file' && !this.cancelled && gen === lockGeneration()) for (const it of this.items) this.d.cache.put(it.mediaId, it.blob);
     this.forget();
   }
 

@@ -17,6 +17,7 @@ import (
 
 	"self-hosted-chat/internal/auth"
 	"self-hosted-chat/internal/hub"
+	"self-hosted-chat/internal/ratelimit"
 	"self-hosted-chat/internal/store"
 )
 
@@ -32,6 +33,14 @@ type Options struct {
 	MaxStrikes  int           // rate-limit violations before the connection is closed (default 100)
 	HelloRate   rate.Limit    // hello frames per second per connection (default 1/30 s, i.e. ~2/min)
 	HelloBurst  int           // default 2
+	// HelloDeadline: a connection that has not sent its first hello this long after the upgrade is closed (1008). Pings do
+	// not extend it. Default 15 s.
+	HelloDeadline time.Duration
+	// SendBytesPerHour / SendBytesBurst: per-DEVICE byte budget (shared by all of its connections) for the payload of `send`
+	// and `send_dm` frames: a token bucket refilled at SendBytesPerHour per hour, SendBytesBurst deep. Defaults 32 MiB / 16 MiB.
+	// Over budget the frame is answered with error `rate_limited` (ref = clientMsgId / the frame ref) and not stored.
+	SendBytesPerHour int
+	SendBytesBurst   int
 	// Presence (optional) records last-activity times (docs/decisions/ADR-003-presence.md).
 	Presence ActivityRecorder
 }
@@ -47,6 +56,8 @@ type ActivityRecorder interface {
 type Handler struct {
 	o     Options
 	locks [256]sync.Mutex // per-chat send serialisation so fan-out order equals seq order
+	// sendBytes is the per-device byte budget of send/send_dm payloads (keyed by device id, shared by all its connections).
+	sendBytes *ratelimit.Limiter
 }
 
 var b64 = base64.RawURLEncoding
@@ -74,7 +85,16 @@ func New(o Options) *Handler {
 	if o.HelloBurst == 0 {
 		o.HelloBurst = 2
 	}
-	return &Handler{o: o}
+	if o.SendBytesPerHour == 0 {
+		o.SendBytesPerHour = 32 << 20
+	}
+	if o.SendBytesBurst == 0 {
+		o.SendBytesBurst = 16 << 20
+	}
+	if o.HelloDeadline == 0 {
+		o.HelloDeadline = 15 * time.Second
+	}
+	return &Handler{o: o, sendBytes: ratelimit.New(o.SendBytesPerHour, time.Hour, o.SendBytesBurst)}
 }
 
 func (h *Handler) chatLock(chatID string) *sync.Mutex {
@@ -84,13 +104,15 @@ func (h *Handler) chatLock(chatID string) *sync.Mutex {
 }
 
 type conn struct {
-	h      *Handler
-	ws     *websocket.Conn
-	ctx    context.Context
-	cl     *hub.Client
-	p      store.Principal
-	hello  bool
-	strike int
+	h       *Handler
+	ws      *websocket.Conn
+	ctx     context.Context
+	cl      *hub.Client
+	p       store.Principal
+	hello   bool
+	revoked bool // the first-hello session re-check failed: readLoop closes the socket
+	strike  int
+	tokHash []byte // session token hash Authenticate used; re-checked on the first hello
 }
 
 // ServeHTTP authenticates (cookie + Origin) and upgrades.
@@ -118,6 +140,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	cl := hub.NewClient(p.UserID, p.DeviceID, h.o.QueueLen, cancel)
 	c := &conn{h: h, ws: wsc, ctx: ctx, cl: cl, p: p}
+	c.tokHash, _ = h.o.Auth.TokenHash(r)
 	defer h.o.Hub.Unregister(cl)
 	defer cl.Close()
 	if pr := h.o.Presence; pr != nil {
@@ -164,6 +187,13 @@ func (c *conn) readLoop() {
 		c.cl.Close()
 	})
 	defer idle.Stop()
+	// A socket is only registered in the hub (and so reachable by DropUser) on its first hello: without a deadline a
+	// silent socket could outlive a disable/logout and would not count against the per-user cap.
+	helloDL := time.AfterFunc(c.h.o.HelloDeadline, func() {
+		_ = c.ws.Close(websocket.StatusPolicyViolation, "hello timeout")
+		c.cl.Close()
+	})
+	defer helloDL.Stop()
 	for {
 		typ, data, err := c.ws.Read(c.ctx)
 		if err != nil {
@@ -203,7 +233,14 @@ func (c *conn) readLoop() {
 			c.reply(ErrorFrame("rate_limited", f.Ref))
 			continue
 		}
+		if f.T == "hello" {
+			helloDL.Stop()
+		}
 		c.dispatch(f)
+		if c.revoked {
+			_ = c.ws.Close(websocket.StatusPolicyViolation, "session")
+			return
+		}
 	}
 }
 
@@ -263,6 +300,15 @@ func (c *conn) doHello(ctx context.Context, f inFrame) {
 	if !c.hello {
 		c.hello = true
 		c.h.o.Hub.Register(c.cl) // register first so nothing is missed; the client dedups by id/seq
+		// The session may have been revoked (logout, disable) between the upgrade and now, when DropUser could not reach
+		// this unregistered socket. Registered first, so a later DropUser reaches us; this check covers the earlier one.
+		if err := c.h.o.Auth.Recheck(ctx, c.tokHash); err != nil {
+			if !errors.Is(err, auth.ErrUnauthorized) && c.ctx.Err() == nil {
+				slog.Error("ws hello session check", "err", err)
+			}
+			c.revoked = true
+			return
+		}
 	}
 	cursors := map[string]int64{}
 	for _, pr := range f.Cursors {
@@ -352,6 +398,10 @@ func (c *conn) doSend(ctx context.Context, f inFrame) {
 		c.fail("too_large", ref)
 		return
 	}
+	if !c.h.sendBytes.AllowN(c.p.DeviceID, len(env)) { // the web client keeps the outbox entry and retries after a back-off
+		c.fail("rate_limited", ref)
+		return
+	}
 	st := c.h.o.Store
 	mu := c.h.chatLock(chatID)
 	mu.Lock()
@@ -436,6 +486,10 @@ func (c *conn) doSendDM(ctx context.Context, f inFrame) {
 	}
 	if len(payload) > MaxDMPayload {
 		c.fail("too_large", f.Ref)
+		return
+	}
+	if !c.h.sendBytes.AllowN(c.p.DeviceID, len(payload)) {
+		c.fail("rate_limited", f.Ref)
 		return
 	}
 	id, toUser, err := c.h.o.Store.AddDM(ctx, chatID, c.p.UserID, c.p.DeviceID, to, payload)

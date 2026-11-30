@@ -28,6 +28,7 @@ import (
 	"self-hosted-chat/internal/server"
 	"self-hosted-chat/internal/store"
 	"self-hosted-chat/internal/webui"
+	"self-hosted-chat/internal/ws"
 )
 
 var version = "dev"
@@ -119,6 +120,7 @@ func run() error {
 		Auth:                &auth.Service{Store: st, InsecureCookie: env("INSECURE_COOKIES") == "true", ExtraOrigins: origins},
 		RegistrationDefault: cfg.RegistrationMode,
 		MaxUsers:            cfg.MaxUsers,
+		WS:                  ws.Options{SendBytesPerHour: cfg.SendMBPerHour << 20, SendBytesBurst: cfg.SendBurstMB << 20},
 		SetupTokenEnv:       env("ADMIN_SETUP_TOKEN"),
 		PublicURL:           publicURL,
 		TurnSecret:          env("TURN_SECRET"),

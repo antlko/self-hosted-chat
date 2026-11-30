@@ -1,0 +1,224 @@
+/* ---- reply quote, forward header, reply bar (features/messages) ---- */
+.quote,
+.fwd-h {
+  white-space: normal;
+}
+.quote {
+  --q: var(--accent);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-block: 0 4px;
+  padding: 3px 8px;
+  border-inline-start: 3px solid var(--q);
+  border-radius: 4px 8px 8px 4px;
+  background: color-mix(in srgb, var(--q) 12%, transparent);
+  font-size: 14px;
+  line-height: 1.25;
+  min-inline-size: 0;
+  max-block-size: 3.2em;
+  overflow: hidden;
+}
+.quote.go {
+  cursor: pointer;
+}
+.quote.gone {
+  --q: var(--text-2);
+  color: var(--text-2);
+  font-style: italic;
+}
+.quote-name {
+  color: var(--q);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.quote-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fwd-h {
+  margin-block-end: 2px;
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-inline-size: 100%;
+}
+.bubble:has(.pb) .quote,
+.bubble:has(.pb) .fwd-h {
+  margin-inline: 8px;
+  margin-block-start: 3px;
+}
+.bubble:has(.pb) .fwd-h {
+  max-inline-size: calc(100% - 16px);
+}
+/* a short flash on the original after a jump */
+.msg.flash .bubble {
+  animation: reply-flash 1.2s var(--ease) both;
+}
+@keyframes reply-flash {
+  0%,
+  60% {
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg.flash .bubble {
+    animation: none;
+    outline: 2px solid var(--accent-soft);
+  }
+}
+/* swipe to reply (touch): the bubble follows the finger a little */
+.bubble.can-act {
+  touch-action: pan-y;
+}
+.msg.swiping .bubble {
+  transition: none;
+}
+.msg .bubble {
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+.reply-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 4px 6px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 16px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  border-inline-start: 3px solid var(--accent);
+}
+.reply-bar-text {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  font-size: 14px;
+  line-height: 1.25;
+}
+.reply-bar-name {
+  color: var(--accent);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.reply-bar-snippet {
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* forward picker */
+.fw {
+  display: flex;
+  flex-direction: column;
+  block-size: 100%;
+  max-inline-size: 520px;
+  margin-inline: auto;
+}
+.fw-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+}
+.fw-bar h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 18px;
+}
+.fw-search {
+  flex: none;
+  margin: 0 12px 8px;
+  min-block-size: 40px;
+  padding-inline: 14px;
+  border: 0;
+  border-radius: 12px;
+  background: var(--hover);
+  color: inherit;
+  font-size: 16px;
+}
+.fw-list {
+  flex: 1;
+  min-block-size: 0;
+  margin: 0;
+  padding: 0 8px;
+  list-style: none;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.fw-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  inline-size: 100%;
+  min-block-size: 56px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: inherit;
+  text-align: start;
+}
+.fw-row:hover,
+.fw-row:focus-visible {
+  background: var(--hover);
+}
+.fw-row[aria-checked='true'] {
+  background: var(--accent-soft);
+}
+.fw-row:disabled {
+  opacity: 0.5;
+}
+.fw-name {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+}
+.fw-name > bdi:first-child {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fw-sub {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.fw-check {
+  flex: none;
+  inline-size: 22px;
+  block-size: 22px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 2px solid var(--line);
+  font-size: 14px;
+  line-height: 1;
+}
+.fw-row[aria-checked='true'] .fw-check {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+}
+.fw-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px calc(8px + var(--safe-b));
+}
+.fw-foot span {
+  flex: 1;
+  color: var(--text-2);
+}

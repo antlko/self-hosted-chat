@@ -134,10 +134,9 @@ func TestPresenceVisibilityMatrix(t *testing.T) {
 func TestPresenceHidingIsReciprocalAndServerEnforced(t *testing.T) {
 	w := newWorld(t)
 	e := w.e
-	aw := e.wsDial(w.a)
-	_ = aw
 	bw := e.wsDial(w.b)
 	_ = bw
+	// B hides while A is still offline, so no frame about A can be in flight when B stops showing presence (a frame queued before the hide is legitimate).
 	// B hides: B sees nothing about A, and A no longer sees B.
 	e.setShow(w.b, false)
 	if ps := e.peersOf(w.b); len(ps) != 0 {
@@ -151,7 +150,8 @@ func TestPresenceHidingIsReciprocalAndServerEnforced(t *testing.T) {
 	if r := e.do("GET", "/api/me", nil, w.b.token); r.Body["showPresence"] != false {
 		t.Fatalf("me: %v", r.Body)
 	}
-	// Frames: a hiding viewer gets none even when A reconnects; A (shows) is told B cleared.
+	// Frames: a hiding viewer gets none when A comes online.
+	aw := e.wsDial(w.a)
 	w2 := e.wsDial(w.b)
 	_ = w2
 	aw.c.CloseNow()

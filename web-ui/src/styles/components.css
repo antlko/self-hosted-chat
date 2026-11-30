@@ -14,6 +14,25 @@
   padding-block: 4px;
   animation: fade-in var(--dur) both;
 }
+.netbar.unreachable {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  padding-inline: 12px;
+}
+.netbar-retry {
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 700;
+  text-decoration: underline;
+  min-block-size: 32px;
+  padding-inline: 8px;
+  cursor: pointer;
+}
 .rows {
   list-style: none;
   margin: 0;
@@ -814,6 +833,7 @@
 .overlay-host {
   position: fixed;
   inset: 0;
+  inset-block-start: var(--banner-h, 0px);
   z-index: 60;
 }
 .overlay {
@@ -843,7 +863,8 @@
   unicode-bidi: isolate;
 }
 
-.erase-dialog {
+.erase-dialog,
+.photo-editor {
   block-size: 100%;
   display: grid;
   place-items: center;
@@ -920,6 +941,15 @@ html[dir='rtl'] [aria-checked='true'] > .switch::after {
   overflow: hidden;
   outline: none;
 }
+/* wide screens: the scrim covers the whole app (a click anywhere outside the panel closes the menu), above the main pane and screens,
+   below overlays (60) and toasts (100), and below the app-wide banner */
+@media (min-width: 768px) {
+  .drawer {
+    position: fixed;
+    inset-block-start: var(--banner-h, 0px);
+    z-index: 50;
+  }
+}
 .drawer-scrim {
   position: absolute;
   inset: 0;
@@ -959,6 +989,82 @@ html[dir='rtl'] .drawer-panel {
   font-size: 18px;
   font-weight: 700;
   overflow-wrap: anywhere;
+  border: 0;
+  background: none;
+  padding: 4px 0;
+  min-block-size: 44px;
+  color: inherit;
+  text-align: start;
+  inline-size: 100%;
+}
+.photo-btn {
+  position: relative;
+  display: inline-grid;
+  padding: 0;
+  border: 0;
+  background: none;
+  border-radius: 50%;
+  cursor: pointer;
+  flex: none;
+}
+.photo-badge {
+  position: absolute;
+  inset-inline-end: -2px;
+  inset-block-end: -2px;
+  display: grid;
+  place-items: center;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-fg);
+  border: 2px solid var(--panel);
+}
+.photo-input {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.photo-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.photo-editor .card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  align-items: center;
+  inline-size: min(100%, 320px);
+}
+.photo-crop {
+  inline-size: min(100%, 256px);
+  aspect-ratio: 1;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--panel);
+  display: grid;
+  place-items: center;
+  touch-action: none;
+  cursor: grab;
+  outline-offset: 3px;
+}
+.photo-crop canvas {
+  inline-size: 100%;
+  block-size: 100%;
+  display: block;
+}
+.photo-zoom {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  inline-size: 100%;
+  font-size: 14px;
+}
+.photo-zoom input {
+  inline-size: 100%;
 }
 .drawer-items {
   list-style: none;
@@ -1063,4 +1169,36 @@ html[dir='rtl'] .drawer-panel {
 .row {
   -webkit-touch-callout: none;
   user-select: none;
+}
+
+/* ---- app-wide banners (appBanners): the green "call in progress" strip; the app below starts at --banner-h ---- */
+.app-banners {
+  position: fixed;
+  inset-block-start: 0;
+  inset-inline: 0;
+  z-index: 70;
+}
+.app-banner {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 32px;
+  padding: calc(env(safe-area-inset-top, 0px) + 4px) 12px 4px;
+  border: 0;
+  border-radius: 0;
+  background: #167a3c;
+  color: #fff;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  text-align: center;
+  line-height: 24px;
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.app-banner:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+}
+.app-banner[data-kind='incoming'] {
+  background: #1f8f47;
 }

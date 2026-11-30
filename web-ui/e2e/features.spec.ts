@@ -63,6 +63,53 @@ test('app lock: set, reload asks for the passphrase, wrong/right, lock now', asy
   await expect(a.page.getByLabel('Passphrase')).toBeVisible();
 });
 
+test('Lock now stops a playing voice message and revokes its decrypted media URL', async ({ browser, stack }) => {
+  test.setTimeout(120_000);
+  const { a, b } = await pair(browser, stack, 'Alice', 'Bob', { permissions: ['microphone'] });
+  test.skip(await a.page.evaluate(() => typeof MediaRecorder === 'undefined'), 'this browser build has no MediaRecorder (Playwright WebKit on Linux)');
+  const mic = a.page.getByRole('button', { name: 'Voice message' });
+  const box = (await mic.boundingBox())!;
+  await a.page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await a.page.mouse.down();
+  await expect(a.page.locator('.rec')).toBeVisible({ timeout: 10_000 });
+  await a.page.waitForTimeout(2500);
+  await a.page.mouse.up();
+  await expect(b.page.locator('.vb')).toHaveCount(1, { timeout: 30_000 });
+  // Bob protects the app with a passphrase and plays the message (the shared <audio> is observed through a hook on `new Audio()`)
+  await openSettings(b.page);
+  await b.page.locator('.screen').getByRole('button', { name: 'Set passphrase' }).click();
+  await b.page.getByPlaceholder('New passphrase').fill('correct horse');
+  await b.page.getByRole('button', { name: 'Save' }).click();
+  await expect(b.page.getByRole('button', { name: 'Lock now' })).toBeVisible();
+  await b.page.getByRole('button', { name: 'Back' }).click();
+  await b.page.evaluate(() => {
+    const w = window as unknown as { __audios: HTMLAudioElement[]; __revoked: string[]; Audio: typeof Audio };
+    w.__audios = [];
+    w.__revoked = [];
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.revokeObjectURL = (u: string) => (w.__revoked.push(u), revoke(u)); // the page's CSP forbids fetch(blob:), so revocation is observed here
+    const Orig = w.Audio;
+    w.Audio = function (...args: ConstructorParameters<typeof Audio>) {
+      const el = new Orig(...args);
+      w.__audios.push(el);
+      return el;
+    } as unknown as typeof Audio;
+  });
+  await b.page.locator('.vb-btn').click();
+  await expect(b.page.getByRole('button', { name: 'Pause' })).toBeVisible({ timeout: 20_000 });
+  const blobUrl = await b.page.evaluate(() => (window as unknown as { __audios: HTMLAudioElement[] }).__audios.map((x) => x.getAttribute('src') ?? '').find((x) => x.startsWith('blob:') && !x.includes('wav')) ?? (window as unknown as { __audios: HTMLAudioElement[] }).__audios[0]?.src ?? '');
+  expect(blobUrl.startsWith('blob:')).toBe(true);
+  expect(await b.page.evaluate((u) => (window as unknown as { __revoked: string[] }).__revoked.includes(u), blobUrl)).toBe(false); // alive while unlocked
+  await openSettings(b.page);
+  await b.page.getByRole('button', { name: 'Lock now' }).click();
+  await expect(b.page.getByLabel('Passphrase')).toBeVisible();
+  const after = await b.page.evaluate((u) => {
+    const w = window as unknown as { __audios: HTMLAudioElement[]; __revoked: string[] };
+    return { paused: w.__audios.every((x) => x.paused), blobSrc: w.__audios.some((x) => (x.getAttribute('src') ?? '').startsWith('blob:')), revoked: w.__revoked.includes(u) };
+  }, blobUrl);
+  expect(after).toEqual({ paused: true, blobSrc: false, revoked: true });
+});
+
 test('admin screen: registration mode, users, registration invite that really registers', async ({ browser, stack }) => {
   const { a, b } = await pair(browser, stack);
   await openSettings(b.page);

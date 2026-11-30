@@ -5,7 +5,8 @@
 import { effect } from '@preact/signals';
 import { boot, engine, tabState } from '../../app/state';
 import type { Engine, MessageRecord } from '../../engine';
-import { bubbleKinds, headerActions } from '../../ui/extensions';
+import { appBanners, bubbleKinds, headerActions } from '../../ui/extensions';
+import { CallBanner } from './banner';
 import { CallBubble } from './CallBubble';
 import { CallButtons } from './CallButtons';
 import { probeTurn } from './host';
@@ -13,6 +14,7 @@ import { forwardCallMessage, forwardRelay, loadRuntime, peekRuntime, unlockAudio
 
 headerActions.register('calls', 20, CallButtons);
 bubbleKinds.register('call', CallBubble);
+appBanners.register('call', 10, CallBanner);
 
 let attached: Engine | null = null;
 let detach: (() => void) | null = null;

@@ -21,6 +21,9 @@ type Config struct {
 	MessageRetentionDays int
 	MaxUploadMB          int
 	MaxUsers             int // 0 = unlimited
+	// SendMBPerHour / SendBurstMB: per-device budget for message and to-device payload bytes over the WebSocket (token bucket).
+	SendMBPerHour int
+	SendBurstMB   int
 	// StunURLs: STUN_URLS, public STUN servers for calls without TURN (validated: stun:/stuns: only, at most 4).
 	StunURLs []string
 }
@@ -56,6 +59,12 @@ func FromLookup(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if c.MaxUsers, err = strconv.Atoi(get("MAX_USERS", "0")); err != nil || c.MaxUsers < 0 {
 		errs = append(errs, errors.New("MAX_USERS must be an integer >= 0 (0 = unlimited)"))
+	}
+	if c.SendMBPerHour, err = strconv.Atoi(get("SEND_MB_PER_HOUR", "32")); err != nil || c.SendMBPerHour < 1 || c.SendMBPerHour > 100000 {
+		errs = append(errs, errors.New("SEND_MB_PER_HOUR must be an integer between 1 and 100000"))
+	}
+	if c.SendBurstMB, err = strconv.Atoi(get("SEND_BURST_MB", "16")); err != nil || c.SendBurstMB < 1 || c.SendBurstMB > 100000 {
+		errs = append(errs, errors.New("SEND_BURST_MB must be an integer between 1 and 100000"))
 	}
 	switch c.RegistrationMode {
 	case "invite", "open", "closed":

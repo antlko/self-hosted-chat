@@ -1,6 +1,23 @@
 /** Plaintext message JSON (docs/ARCHITECTURE.md section 2): `{v:1,t:...}` padded and sealed by the crypto layer. */
 import { dec, enc } from './text';
 
+/** Optional fields of text/photo/file/voice bodies (docs/PROTOCOL.md section 5b). Old clients ignore both. */
+export interface ReplyRef {
+  /** clientMsgId (lowercase uuid) of the quoted message in the SAME chat. */
+  id: string;
+  /** userId of the quoted message's sender: the receiver only honours the quote if the stored message really is from this user. */
+  from: string;
+  seq?: number;
+}
+/** "Forwarded from <name>": a sender-asserted SNAPSHOT of the original sender's display name. Never a userId or a link. */
+export interface FwdInfo {
+  name: string;
+}
+export interface Extras {
+  reply?: ReplyRef;
+  fwd?: FwdInfo;
+}
+
 export interface MediaCommon {
   mediaId: string;
   /** base64url, 32 B */
@@ -19,26 +36,26 @@ export interface PhotoItem extends MediaCommon {
   /** 6 hex digits: average colour, painted before the 32 px thumbnail is decoded. */
   bg?: string;
 }
-export interface PhotoBody extends PhotoItem {
+export interface PhotoBody extends PhotoItem, Extras {
   v: 1;
   t: 'photo';
   caption?: string;
   /** Album: up to 9 more photos after this one (docs/MEDIA.md). */
   more?: PhotoItem[];
 }
-export interface FileBody extends MediaCommon {
+export interface FileBody extends MediaCommon, Extras {
   v: 1;
   t: 'file';
   name: string;
 }
-export interface VoiceBody extends MediaCommon {
+export interface VoiceBody extends MediaCommon, Extras {
   v: 1;
   t: 'voice';
   duration: number;
   waveform: number[];
 }
 
-export interface TextBody {
+export interface TextBody extends Extras {
   v: 1;
   t: 'text';
   text: string;
@@ -54,7 +71,35 @@ export interface ProfileBody {
   v: 1;
   t: 'profile';
   name: string;
+  /** Profile photo: raw base64 of a JPEG (no `data:` prefix), at most AVATAR_MAX_B64 chars. Absent = unchanged; '' = removed. See isValidAvatar. */
   avatar?: string;
+}
+
+/** Hard cap of the avatar string (base64 characters). A 128x128 JPEG is typically 3-12 KB (4-16 K characters). */
+export const AVATAR_MAX_B64 = 24000;
+const AVATAR_B64_RE = /^[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * Strict check of an avatar received from the wire (or about to be sent): a string, plain base64 (standard alphabet, padded), at most
+ * AVATAR_MAX_B64 characters, decoding to bytes that start with FF D8 FF (JPEG) and end with FF D9. Anything else (data: URLs, SVG, PNG, ...) is refused.
+ * The empty string is NOT valid here: it is the "removed" marker and handled by the caller.
+ */
+export function isValidAvatar(v: unknown): v is string {
+  if (typeof v !== 'string' || v.length < 12 || v.length > AVATAR_MAX_B64 || v.length % 4 !== 0 || !AVATAR_B64_RE.test(v)) return false;
+  let bin: string;
+  try {
+    bin = atob(v);
+  } catch {
+    return false;
+  }
+  const n = bin.length;
+  return n >= 8 && bin.charCodeAt(0) === 0xff && bin.charCodeAt(1) === 0xd8 && bin.charCodeAt(2) === 0xff && bin.charCodeAt(n - 2) === 0xff && bin.charCodeAt(n - 1) === 0xd9;
+}
+
+/** Wire -> avatar field: '' (removed) or a valid base64 JPEG; anything else is dropped (undefined = unchanged) while the name is kept. */
+function decodeAvatar(v: unknown): string | undefined {
+  if (v === '') return '';
+  return isValidAvatar(v) ? v : undefined;
 }
 /** Inviter's signed (by the envelope signature) vouch for a new group member. `fp` is hex SHA-256 fingerprint of the joiner's IK. */
 export interface MemberAddBody {
@@ -113,6 +158,90 @@ export const MAX_MEDIA_SIZE = 512 * 1024 * 1024;
 export const MAX_ALBUM = 10;
 const isInt = (x: unknown, min: number, max: number): x is number => typeof x === 'number' && Number.isInteger(x) && x >= min && x <= max;
 
+// ---- reply / forward extras: optional, strict, and DROPPED (never fatal) when malformed ----
+const USER_RE = /^[\w.:-]{1,64}$/;
+export const MAX_FWD_NAME = 64;
+// C0/C1 controls, line/paragraph separators, bidi embeddings/overrides/isolates, zero-width marks and BOM, plus invisible "blank" letters
+// (Arabic letter mark, soft hyphen, combining grapheme joiner, Hangul fillers, Braille blank, Mongolian vowel separator): nothing a name should contain.
+// U+200C/U+200D (joiners) are handled separately: they are kept only between two visible characters (emoji sequences, Persian/Indic text).
+const BLANKS = new Set([0x00ad, 0x034f, 0x061c, 0x115f, 0x1160, 0x180e, 0x2800, 0x3164, 0xffa0]);
+const stripped = (c: number): boolean =>
+  c <= 0x1f || (c >= 0x7f && c <= 0x9f) || c === 0x2028 || c === 0x2029 || (c >= 0x200b && c <= 0x200f) || (c >= 0x202a && c <= 0x202e) || (c >= 0x2060 && c <= 0x2069) || c === 0xfeff || BLANKS.has(c);
+/** Variation selectors and tag characters ride on the previous character and show nothing of their own: removed without a gap. */
+const attached = (c: number): boolean => (c >= 0xfe00 && c <= 0xfe0f) || (c >= 0xe0100 && c <= 0xe01ef) || (c >= 0xe0000 && c <= 0xe007f);
+const VISIBLE_NEIGHBOUR = /[\p{L}\p{M}\p{N}\p{Extended_Pictographic}\p{Emoji_Modifier}]/u;
+
+/** Trims, strips control/bidi/invisible characters, collapses whitespace runs, cuts to 64 characters (by code point). No visible character = no name (empty). */
+export function sanitizeFwdName(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const cps: string[] = [];
+  for (const ch of raw.slice(0, 1024)) {
+    const c = ch.codePointAt(0)!;
+    if (attached(c)) continue;
+    cps.push(c === 0x200c || c === 0x200d ? ch : stripped(c) ? ' ' : ch);
+  }
+  let spaced = '';
+  for (let i = 0; i < cps.length; i++) {
+    const ch = cps[i]!;
+    if (ch === '\u200c' || ch === '\u200d') {
+      // a joiner between two visible characters; anywhere else it is invisible filler
+      if (i > 0 && i < cps.length - 1 && VISIBLE_NEIGHBOUR.test(cps[i - 1]!) && VISIBLE_NEIGHBOUR.test(cps[i + 1]!)) spaced += ch;
+      else spaced += ' ';
+    } else spaced += ch;
+  }
+  const s = spaced.replace(/\s+/g, ' ').trim();
+  const out = Array.from(s);
+  return out.length > MAX_FWD_NAME ? out.slice(0, MAX_FWD_NAME).join('').trim() : s;
+}
+
+/** Valid reply reference, or undefined. Only the three known keys are ever read (nothing from the sender's object is copied wholesale). */
+export function decodeReply(x: unknown): ReplyRef | undefined {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return undefined;
+  const r = x as Record<string, unknown>;
+  if (!isStr(r.id) || !UUID_RE.test(r.id) || !isStr(r.from) || !USER_RE.test(r.from)) return undefined;
+  const out: ReplyRef = { id: r.id, from: r.from };
+  if (r.seq !== undefined) {
+    if (!isInt(r.seq, 1, 2 ** 31 - 1)) return undefined;
+    out.seq = r.seq;
+  }
+  return out;
+}
+
+/** Valid forward header, or undefined. An oversized or empty name drops the field (the message itself is still shown). */
+export function decodeFwd(x: unknown): FwdInfo | undefined {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return undefined;
+  const raw = (x as Record<string, unknown>).name;
+  if (!isStr(raw) || raw.length > 256) return undefined;
+  const name = sanitizeFwdName(raw);
+  return name ? { name } : undefined;
+}
+
+/** For SENDING: validates caller-supplied extras with the receiver's own rules. Invalid input -> null (the caller throws BAD_ARGUMENT), never silently dropped. */
+export function normalizeExtras(x: { reply?: unknown; fwd?: unknown } | undefined): Extras | null {
+  const out: Extras = {};
+  if (!x) return out;
+  if (x.reply !== undefined) {
+    const r = decodeReply(x.reply);
+    if (!r) return null;
+    out.reply = r;
+  }
+  if (x.fwd !== undefined) {
+    const f = decodeFwd(x.fwd);
+    if (!f) return null;
+    out.fwd = f;
+  }
+  return out;
+}
+
+function decodeExtras(o: Record<string, unknown>): Extras {
+  const out: Extras = {};
+  const reply = o.reply !== undefined ? decodeReply(o.reply) : undefined;
+  if (reply) out.reply = reply;
+  const fwd = o.fwd !== undefined ? decodeFwd(o.fwd) : undefined;
+  if (fwd) out.fwd = fwd;
+  return out;
+}
+
 function decodeCommon(o: Record<string, unknown>): MediaCommon | null {
   if (!isStr(o.mediaId) || !UUID_RE.test(o.mediaId)) return null;
   if (!isStr(o.key) || o.key.length !== 43 || !B64_RE.test(o.key)) return null;
@@ -142,7 +271,7 @@ function decodePhotoItem(o: Record<string, unknown>): PhotoItem | null {
 function decodePhoto(o: Record<string, unknown>): PhotoBody | null {
   const first = decodePhotoItem(o);
   if (!first) return null;
-  const out: PhotoBody = { v: 1, t: 'photo', ...first };
+  const out: PhotoBody = { v: 1, t: 'photo', ...first, ...decodeExtras(o) };
   if (o.caption !== undefined) {
     if (!isStr(o.caption) || o.caption.length > 4000) return null;
     out.caption = o.caption;
@@ -163,14 +292,14 @@ function decodePhoto(o: Record<string, unknown>): PhotoBody | null {
 function decodeFile(o: Record<string, unknown>): FileBody | null {
   const c = decodeCommon(o);
   if (!c || !isStr(o.name) || o.name.length === 0 || o.name.length > 255) return null;
-  return { v: 1, t: 'file', ...c, name: o.name };
+  return { v: 1, t: 'file', ...c, name: o.name, ...decodeExtras(o) };
 }
 
 function decodeVoice(o: Record<string, unknown>): VoiceBody | null {
   const c = decodeCommon(o);
   if (!c || typeof o.duration !== 'number' || !(o.duration >= 0 && o.duration <= 3600)) return null;
   if (!Array.isArray(o.waveform) || o.waveform.length > 128 || !o.waveform.every((x) => isInt(x, 0, 255))) return null;
-  return { v: 1, t: 'voice', ...c, duration: o.duration, waveform: o.waveform as number[] };
+  return { v: 1, t: 'voice', ...c, duration: o.duration, waveform: o.waveform as number[], ...decodeExtras(o) };
 }
 
 /** Lenient on unknown kinds (forward compatible), strict on the kinds this stage understands. Returns null when unusable. */
@@ -186,11 +315,11 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
   if (o.v !== 1 || !isStr(o.t)) return null;
   switch (o.t) {
     case 'text':
-      return isStr(o.text) ? { v: 1, t: 'text', text: o.text } : null;
+      return isStr(o.text) ? { v: 1, t: 'text', text: o.text, ...decodeExtras(o) } : null;
     case 'meta':
       return o.op === 'name' && isStr(o.name) && o.name.length <= 200 ? { v: 1, t: 'meta', op: 'name', name: o.name } : null;
     case 'profile':
-      return isStr(o.name) && o.name.length <= 200 ? { v: 1, t: 'profile', name: o.name, avatar: isStr(o.avatar) ? o.avatar : undefined } : null;
+      return isStr(o.name) && o.name.length <= 200 ? { v: 1, t: 'profile', name: o.name, avatar: decodeAvatar(o.avatar) } : null;
     case 'member_add':
     {
       const fpOk = (x: unknown): x is { userId: string; deviceId: string; fp: string } =>
