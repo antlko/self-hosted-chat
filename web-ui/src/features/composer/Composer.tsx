@@ -37,6 +37,22 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
     el.setSelectionRange(el.value.length, el.value.length);
   }, [chatId, focusOnOpen]);
 
+  // Typing anywhere (nothing editable focused, no dialog / side screen open) goes into the open chat's field.
+  useEffect(() => {
+    if (!hasFinePointer()) return;
+    const onKey = (e: KeyboardEvent) => {
+      const el = ta.current;
+      if (!el || e.defaultPrevented || e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key.length !== 1 && e.key !== 'Process') return;
+      const a = document.activeElement as HTMLElement | null;
+      if (a && (a === el || /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || a.isContentEditable || a.closest('button,a,[role="dialog"],[role="menu"]'))) return;
+      if (document.querySelector('[role="dialog"],.screen-body') || !el.offsetParent) return;
+      el.focus({ preventScroll: true });
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  }, []);
+
   useEffect(() => {
     if (hasText) setBtn('in');
     else if (btn === 'in') {
