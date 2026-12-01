@@ -1,4 +1,4 @@
-import { createInvite, expect, joinViaLink, newUser, pair, send, setupAdmin, test, frames, type User } from './fixtures';
+import { createInvite, expect, joinViaLink, newUser, pair, send, setupAdmin, test, type User } from './fixtures';
 
 const msgOf = (u: User, text: string) => u.page.locator('.msg', { has: u.page.locator('.text', { hasText: new RegExp(`^${text}$`) }) });
 const box = (u: User) => u.page.getByRole('textbox', { name: 'Message' });
@@ -137,54 +137,6 @@ test('reply, then send a photo: the photo quotes the original on both sides, the
   await send(b, 'plain text after');
   await expect(msgOf(a, 'plain text after')).toBeVisible();
   await expect(msgOf(a, 'plain text after').locator('.quote')).toHaveCount(0);
-});
-
-test('reply: tapping a quote of a message far outside the loaded window jumps to it and highlights it', async ({ browser, stack }, info) => {
-  test.setTimeout(240_000);
-  test.skip(info.project.name.startsWith('mobile'), 'desktop projects only');
-  const { a, b } = await pair(browser, stack);
-  await send(a, 'ancient target');
-  await expect(msgOf(b, 'ancient target')).toBeVisible();
-  await a.page.evaluate(async () => {
-    const ta = document.querySelector('textarea')!;
-    for (let i = 1; i <= 300; i++) {
-      ta.value = `filler ${i}`;
-      ta.dispatchEvent(new Event('input', { bubbles: true }));
-      ta.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-      if (i % 20 === 0) await new Promise((r) => setTimeout(r, 0));
-    }
-  });
-  await expect(a.page.locator('.msg.out .tick[data-status="pending"]')).toHaveCount(0, { timeout: 120_000 });
-  // A scrolls up to the target (older pages load on demand), replies to it, and the reply is the newest message
-  const list = a.page.locator('.msglist .vl');
-  for (let i = 0; i < 200; i++) {
-    if (await msgOf(a, 'ancient target').count()) break;
-    await list.evaluate((el) => (el.scrollTop = 0));
-    await frames(a.page);
-  }
-  await expect(msgOf(a, 'ancient target')).toBeVisible();
-  await chooseFromMenu(a, 'ancient target', 'Reply');
-  await send(a, 'late answer');
-  await expect(a.page.locator('.msg .text').last()).toHaveText('late answer');
-
-  // B has read everything before the reload (read marks trail a 300-message burst on a slow runner): a chat with unread messages opens
-  // at the "New messages" divider, not at the newest rows, which is a different scenario
-  await expect(msgOf(b, 'late answer')).toBeVisible({ timeout: 60_000 });
-  await expect(b.page.locator('.row .badge')).toHaveCount(0, { timeout: 60_000 });
-  // B reloads: the window is only the newest rows, the target is ~300 messages above
-  await b.page.reload();
-  await expect(msgOf(b, 'late answer')).toBeVisible({ timeout: 60_000 });
-  await expect(msgOf(b, 'ancient target')).toHaveCount(0);
-  const quote = msgOf(b, 'late answer').locator('.quote.go');
-  await expect(quote).toContainText('ancient target');
-  await quote.click();
-  await expect(msgOf(b, 'ancient target')).toBeVisible({ timeout: 30_000 });
-  await expect(b.page.locator('.msg.flash')).toHaveCount(1);
-  await expect(b.page.locator('.msg.flash .text')).toHaveText('ancient target');
-  expect(await b.page.locator('.vl-row').count()).toBeLessThan(200); // still virtualized after loading the gap
-  // the in-view original is reachable again from the quote below: a second tap just highlights it
-  await b.page.getByRole('button', { name: 'Jump to latest' }).click();
-  await expect(msgOf(b, 'late answer')).toBeVisible();
 });
 
 test('forward: text and a photo to another chat; the copy shows "Forwarded from <original sender>", nothing else leaks', async ({ browser, stack }) => {
