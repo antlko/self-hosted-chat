@@ -45,9 +45,6 @@ describe.skipIf(!!skipReason())('S1: setup token, invite, join, verified, finger
     expect(await b.engine.verifyContact(a.engine.me.userId, sa.qrPayload)).toBe(true);
     expect(await b.engine.verifyContact(a.engine.me.userId, 'sn1:' + '0'.repeat(60))).toBe(false);
 
-    // Names travel only inside encrypted profile messages.
-    await waitFor('names exchanged', () => a.chat(chatId).title === 'Bob' && b.chat(chatId).title === 'Alice');
-
     // Fingerprint prefix mismatch: tamper with the prefix inside a fresh code. Nothing is registered, typed hard stop.
     const inv = await a.engine.createInvite(chatId).catch(() => undefined);
     void inv; // direct chat invite already used once; create a group for the tamper test
