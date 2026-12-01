@@ -71,6 +71,9 @@ interface S {
   guardUntil: number;
   guardTimer?: ReturnType<typeof setTimeout>;
   glideVh: number;
+  /** How often each row's measured height changed since the items last changed / the width last changed (see MAX_CHURN). */
+  churn: Map<string, number>;
+  width: number;
 }
 
 /** Rows that glide when the bottom-stuck list changes: only the ones nearest the bottom, so a long history never animates hundreds of nodes. */
@@ -80,6 +83,11 @@ const STUCK_PX = 4;
 
 /** How long after rows were added / removed the JS keeps the position (rows rendered by the change get measured over a few commits). */
 const SETTLE_MS = 700;
+/**
+ * A row whose height keeps changing without the data or the width changing (a layout that depends on its own size, a scrollbar flicker) would make the
+ * measure -> render -> measure cycle run forever and freeze the tab. After this many changes the last accepted height is kept until the items or the width change.
+ */
+const MAX_CHURN = 6;
 /** Viewport height changes up to this size (the composer growing a line, not the on-screen keyboard) glide as well. */
 const GLIDE_VH_MAX = 160;
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -138,6 +146,8 @@ export function VirtualList<T>(props: VListProps<T>) {
       glideItems: null,
       guardUntil: 0,
       glideVh: 0,
+      churn: new Map(),
+      width: 0,
     };
   }
   const s = sref.current;
@@ -153,6 +163,7 @@ export function VirtualList<T>(props: VListProps<T>) {
     // unmeasured rows use a CONSTANT estimate: a moving average would shift every unmeasured row above the viewport on each measurement
     const avg = estimate;
     const est = props.estimateOf;
+    if (s.lastItems !== items) s.churn.clear();
     const idx = s.lastItems !== items ? new Map<string, number>() : s.index;
     let y = 0;
     for (let i = 0; i < n; i++) {
@@ -233,6 +244,9 @@ export function VirtualList<T>(props: VListProps<T>) {
         s.heights.set(k, h);
         changed = true;
       } else if (Math.abs(prev - h) >= 1) {
+        const c = (s.churn.get(k) ?? 0) + 1;
+        s.churn.set(k, c);
+        if (c > MAX_CHURN) continue; // oscillating row: keep the height we have
         s.sum += h - prev;
         s.heights.set(k, h);
         changed = true;
@@ -333,6 +347,10 @@ export function VirtualList<T>(props: VListProps<T>) {
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
+        if (Math.abs(el.clientWidth - s.width) >= 1) {
+          s.width = el.clientWidth;
+          s.churn.clear(); // a real width change legitimately re-flows every row
+        }
         s.settle = 0;
         force(0);
       });

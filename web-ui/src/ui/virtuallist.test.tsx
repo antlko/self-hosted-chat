@@ -79,3 +79,27 @@ describe('VirtualList scroll compensation while the user is scrolling', () => {
     expect(v.top()).toBe(10 * ROW); // the row that was at the top is still there
   });
 });
+
+describe('VirtualList measure loop terminates', () => {
+  it('a row whose height flips on every measurement stops re-rendering the list (no endless measure -> render cycle)', async () => {
+    const cbs: (() => void)[] = [];
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { cbs.push(cb); } observe() {} disconnect() {} });
+    let reads = 0;
+    heights.get = (k: string) => (k === 'r199' ? (reads++ % 2 ? 100 : 140) : undefined);
+    let renders = 0;
+    const r = render(<VirtualList items={items} keyOf={(i) => i.k} estimate={ROW} initial="bottom" render={(i) => { if (i.k === 'r199') renders++; return <div>{i.k}</div>; }} />);
+    const settle = () => act(() => new Promise<void>((res) => setTimeout(res, 30)));
+    for (let i = 0; i < 25; i++) {
+      cbs.forEach((f) => f());
+      await settle();
+    }
+    const after25 = renders;
+    for (let i = 0; i < 10; i++) {
+      cbs.forEach((f) => f());
+      await settle();
+    }
+    // the observer call itself re-renders once; a flipping height must not add its own re-render cascade on top
+    expect(renders - after25).toBeLessThanOrEqual(10);
+    r.unmount();
+  }, 20_000);
+});
