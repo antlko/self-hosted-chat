@@ -22,6 +22,23 @@ One image, one Postgres, one Caddy. No accounts with anyone else, no e-mail, no 
 > reviewed internally but **not independently audited**. Read [docs/SECURITY.md](docs/SECURITY.md) before you rely on it
 > where the stakes are high.
 
+## Screenshots
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/chat-list.png" width="230" alt="Chat list with unread counters and online dots"><br><sub>Chats, unread counters, online dots</sub></td>
+    <td align="center"><img src="docs/screenshots/chat-light.png" width="230" alt="A direct chat with read ticks"><br><sub>A chat with delivery and read ticks</sub></td>
+    <td align="center"><img src="docs/screenshots/chat-dark.png" width="230" alt="The same chat in the dark theme"><br><sub>Dark theme follows your system</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/group-info.png" width="230" alt="Group info with verified members"><br><sub>Groups: verified members, archive, leave</sub></td>
+    <td align="center"><img src="docs/screenshots/recovery.png" width="230" alt="The recovery code, shown once"><br><sub>Optional recovery code, shown once</sub></td>
+    <td align="center"><img src="docs/screenshots/pin.png" width="230" alt="Lock screen with a PIN pad"><br><sub>App lock with a PIN pad</sub></td>
+  </tr>
+</table>
+
+<sub>Screenshots are generated from the real app by `E2E_README_SHOTS=1 npx playwright test e2e/readme-shots.spec.ts --project=chromium` (in `web-ui/`).</sub>
+
 ## Why
 
 - **Self-hosted.** `docker compose up -d` and you own the server, the database and the keys' only home: the phones.

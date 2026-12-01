@@ -1,5 +1,5 @@
 // @vitest-environment node
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { ManualEnv } from '../api/env';
 import { MemoryStore } from '../store/memory';
 import { Engine } from './engine';
@@ -7,14 +7,6 @@ import { FakeBackend } from './fake-backend.test-util';
 import { MemoryLocks, WebLocksProvider, type LockProvider } from './locks';
 import { unb64 } from './util';
 import type { EngineOptions } from './types';
-
-// Newer Node versions ship navigator.locks; these tests model a browser without it (and pass their own lock providers), so hide it here.
-beforeAll(() => {
-  Object.defineProperty(globalThis.navigator, 'locks', { value: undefined, configurable: true, writable: true });
-});
-afterAll(() => {
-  delete (globalThis.navigator as { locks?: unknown }).locks;
-});
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const until = async (what: string, fn: () => unknown, ms = 10_000) => {
