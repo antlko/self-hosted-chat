@@ -56,38 +56,3 @@ test('recovery code: create it in Settings (retype the last group), wipe, restor
   await c.page.getByRole('button', { name: 'Restore', exact: true }).click();
   await expect(c.page.getByRole('alert')).toContainText('No account was found for this code');
 });
-
-test('admin restore link: issued in Settings, opened in a fresh browser at /r#token (fragment stripped), works once; the contact sees the normal key-change warning', async ({ browser, stack }) => {
-  test.setTimeout(180_000);
-  const { a, b } = await pair(browser, stack);
-  await send(b, 'before');
-  await expect(a.page.locator('.msg .text')).toHaveText(['before']);
-
-  await openSettingsFromMenu(a.page);
-  await expect(a.page.getByRole('heading', { name: 'Users' })).toBeVisible();
-  await a.page.getByRole('button', { name: 'Restore link' }).click(); // the only other user
-  await expect(a.page.getByText('Whoever opens it first takes over this account.')).toBeVisible();
-  await a.page.getByRole('button', { name: 'Issue link' }).click();
-  await expect(a.page.getByText('Give it to the person in person. It works once for 24 hours. Their contacts will see a security warning.')).toBeVisible();
-  const link = (await a.page.locator('.restore-link').textContent())!.trim();
-  expect(link).toMatch(/\/r#[A-Za-z0-9_-]{43}$/);
-
-  const b2 = await newUser(browser, stack, 'Bob');
-  const url = new URL(link);
-  await b2.page.goto(`${url.pathname}${url.hash}`);
-  await expect(b2.page.getByRole('heading', { name: 'Restore your account' })).toBeVisible();
-  expect(b2.page.url()).not.toContain('#'); // the secret fragment is gone from the address bar at once
-  await b2.page.getByRole('button', { name: 'Restore on this device' }).click();
-  await expect(b2.page.getByText('Keep this account safe')).toBeVisible({ timeout: 60_000 });
-  await b2.page.getByRole('button', { name: 'Skip' }).click();
-  await expect(b2.page.locator('.chatlist .row')).toHaveCount(1, { timeout: 30_000 });
-
-  // no continuity link: Alice gets the ordinary blocking warning
-  await expect(a.page.getByText(/security code changed/).first()).toBeVisible({ timeout: 30_000 });
-
-  // the link is single use
-  const c = await newUser(browser, stack, 'Mallory');
-  await c.page.goto(`${url.pathname}${url.hash}`);
-  await c.page.getByRole('button', { name: 'Restore on this device' }).click();
-  await expect(c.page.getByRole('alert')).toHaveText('This link has expired or was already used. Ask for a new one.');
-});

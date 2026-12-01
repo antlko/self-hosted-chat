@@ -134,6 +134,69 @@
   animation: pop-in var(--dur) var(--ease) both;
 }
 
+.switch-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.switch-wrap > .switch-row {
+  flex: 1;
+  min-inline-size: 0;
+}
+h4.section .hint {
+  margin-inline-start: 8px;
+  vertical-align: middle;
+}
+.hint {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.hint-btn {
+  inline-size: 20px;
+  block-size: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1.5px solid var(--text-2);
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-2);
+  font: italic 700 12px/1 Georgia, 'Times New Roman', serif;
+  cursor: help;
+}
+.hint-btn:hover,
+.hint-btn:focus-visible {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+.hint-tip {
+  position: absolute;
+  z-index: 30;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-start: 0;
+  inline-size: max-content;
+  max-inline-size: min(280px, 70vw);
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), inset 0 0 0 1px var(--line);
+  font: 400 14px/1.4 inherit;
+  font-style: normal;
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+  transition: opacity 160ms var(--ease), transform 160ms var(--ease);
+}
+.hint:hover .hint-tip,
+.hint:focus-within .hint-tip,
+.hint.open .hint-tip {
+  opacity: 1;
+  transform: none;
+}
 .set-hint {
   margin: 0 0 12px;
   font-size: 15px;
@@ -299,7 +362,7 @@
 .bubble {
   position: relative;
   max-inline-size: min(80%, 560px);
-  padding: 6px 10px 6px 12px;
+  padding: 7px 10px 6px 12px;
   border-radius: 16px;
   background: var(--bubble-in);
   color: var(--bubble-text);
@@ -332,12 +395,16 @@
 }
 /* a new message slides up and fades in (transform + opacity only); reduced motion turns it off globally (base.css) */
 .msg.fresh .bubble {
-  animation: msg-send 200ms var(--ease) both;
+  animation: msg-send 340ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  transform-origin: 100% 100%;
+}
+.msg.in.fresh .bubble {
+  transform-origin: 0 100%;
 }
 @keyframes msg-send {
   from {
     opacity: 0;
-    transform: translateY(18px);
+    transform: translateY(14px) scale(0.94);
   }
 }
 
@@ -571,8 +638,8 @@
   background: transparent;
   font-size: 16px; /* >= 16px: no iOS zoom */
   line-height: 22px;
-  padding-block: 9px;
-  min-block-size: 40px;
+  padding-block: 11px; /* 22 + 2*11 = 44: the same slot as the send/mic buttons, so the text sits on their centre line */
+  min-block-size: 44px;
   max-block-size: calc(var(--vvh, 100dvh) * 0.4);
   field-sizing: content;
   overflow-y: auto;
@@ -751,6 +818,16 @@
   display: flex;
   gap: 8px;
   align-items: center;
+  min-inline-size: 0;
+}
+.member-name > .ellipsis {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.member > .btn {
+  flex: none;
 }
 .tag {
   font-size: 12px;
@@ -1354,19 +1431,6 @@ html[dir='rtl'] .drawer-panel {
 .erase-warn {
   color: var(--danger);
 }
-.restore-link {
-  overflow-wrap: anywhere;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 13px;
-}
-.member.restore-row {
-  flex-wrap: wrap;
-}
-.restore-box {
-  flex: 1 0 100%;
-  padding-block: 8px 12px;
-}
-
 /* ---- reactions: chips under the bubble, the hover heart + picker (desktop), the row in the tap menu ---- */
 .rx-row {
   flex: 0 0 100%;
@@ -1432,10 +1496,10 @@ html[dir='rtl'] .drawer-panel {
     color: var(--text-2);
     box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2), inset 0 0 0 1px var(--line);
     opacity: 0;
-    transform: scale(0.8);
+    transform: scale(0.6);
     pointer-events: none;
     /* fade in at once, fade out after a short grace so the pointer can travel to the heart and on to the picker */
-    transition: opacity 160ms var(--ease) 140ms, transform 160ms var(--ease) 140ms;
+    transition: opacity 240ms var(--ease) 140ms, transform 240ms var(--ease) 140ms;
   }
   .msg.in .rx-heart {
     inset-inline-start: calc(100% + 6px);
@@ -1459,7 +1523,7 @@ html[dir='rtl'] .drawer-panel {
     opacity: 1;
     transform: none;
     pointer-events: auto;
-    transition-delay: 0s;
+    transition-delay: 60ms;
   }
   .msg.selected .rx-heart,
   .msglist.selecting .rx-heart {
@@ -1470,24 +1534,29 @@ html[dir='rtl'] .drawer-panel {
   position: fixed;
   z-index: 40;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  align-items: center;
   padding: 6px;
   border-radius: 22px;
   background: var(--panel);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25), inset 0 0 0 1px var(--line);
+  transform-origin: 50% 100%;
   animation: rx-pop 150ms var(--ease) both;
+}
+.rx-picker.below {
+  transform-origin: 50% 0;
 }
 .rx-picker::before {
   /* hover bridge towards the heart */
   content: '';
   position: absolute;
-  inset-block: 0;
-  inset-inline-start: -10px;
-  inline-size: 10px;
+  inset-inline: 0;
+  inset-block-end: -10px;
+  block-size: 10px;
 }
-.rx-picker.to-left::before {
-  inset-inline-start: auto;
-  inset-inline-end: -10px;
+.rx-picker.below::before {
+  inset-block-end: auto;
+  inset-block-start: -10px;
 }
 @keyframes rx-pop {
   from {
@@ -1498,7 +1567,7 @@ html[dir='rtl'] .drawer-panel {
 .rx-pick {
   inline-size: 32px;
   block-size: 32px;
-  margin: 3px 0;
+  margin: 0 3px;
   padding: 0;
   border: 0;
   border-radius: 50%;

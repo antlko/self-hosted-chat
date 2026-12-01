@@ -57,7 +57,7 @@ Checks: `identityPub` on curve; `spk.sig` = ECDSA-P256-SHA256 (r||s) over `"spk-
 - `GET /api/admin/users` -> `{"users":[{"id","role","deviceId","label","disabledAt","deletedAt","createdAt","lastSeenDay"}]}`
 - `PUT /api/admin/users/{id}` `{"disabled":bool}` -> 204. Disabling deletes sessions and drops live WS; an admin cannot disable self (400). Disabling the last enabled admin is refused: `400 last_admin` (admin removals, this and `DELETE /api/me`, serialise on one advisory lock). Re-enabling a self-deleted account (`deletedAt` set) is refused: `409 deleted`.
 - `GET|PUT /api/admin/registration` `{"mode":"invite|open|closed"}` -> `{"mode"}`
-- `POST /api/admin/users/{id}/restore` -> `200 {"token":"<32B b64url>","expiresAt"}`: a one-time restore token for a user who lost their only device (the web link is `<origin>/r#<token>`). Only the SHA-256 is stored, one pending token per user (a new one replaces the old), valid 24 h. `400 cannot_restore_self`, `404` unknown user, `409 disabled` for a disabled or deleted target. A restore keeps the user enabled with the same role, so it can never remove the last enabled admin and needs no last-admin check. Peers get the normal blocking key-change warning (no link is written).
+- (No admin restore endpoint: removed so an operator cannot take over an account.)
 - `POST /api/admin/invites` `{"id":"<16B>","expiresInSec"?(default and max 30 d),"maxUses"?(1..100, default 1)}` -> 201: registration invite.
 
 ## QR device move (PROTOCOL.md section 16)

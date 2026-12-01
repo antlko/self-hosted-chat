@@ -31,7 +31,7 @@ export const IconPlus = (p: P) => (
 );
 export const IconSend = (p: P) => (
   <svg {...base} {...p} class={ic(p, 'icon')} fill="currentColor" stroke="none">
-    <path d="M3.4 20.4l17.4-7.5a1 1 0 000-1.8L3.4 3.6a1 1 0 00-1.4 1.1l1.9 6.2 8.6 1.1-8.6 1.1-1.9 6.2a1 1 0 001.4 1.1z" />
+    <path transform="translate(0.8 0)" d="M3.4 20.4l17.4-7.5a1 1 0 000-1.8L3.4 3.6a1 1 0 00-1.4 1.1l1.9 6.2 8.6 1.1-8.6 1.1-1.9 6.2a1 1 0 001.4 1.1z" />
   </svg>
 );
 export const IconSettings = (p: P) => (

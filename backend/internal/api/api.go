@@ -39,7 +39,6 @@ type Limits struct {
 	RecoveryStart    *ratelimit.Limiter // POST /api/recovery/start, per IP
 	RecoveryGlobal   *ratelimit.Limiter // POST /api/recovery/start, all clients together (key is constant)
 	RecoveryComplete *ratelimit.Limiter // POST /api/recovery/complete, per IP
-	Restore          *ratelimit.Limiter // POST /api/restore/complete, per IP
 	// QR move (docs/BACKEND.md); nil = unlimited (tests).
 	MoveCreate *ratelimit.Limiter // POST /api/move, per IP
 	MoveUser   *ratelimit.Limiter // offer + commit, per user
@@ -61,7 +60,6 @@ func DefaultLimits() Limits {
 		RecoveryStart:    ratelimit.New(5, time.Hour, 5),
 		RecoveryGlobal:   ratelimit.New(50, time.Hour, 50),
 		RecoveryComplete: ratelimit.New(5, time.Hour, 5),
-		Restore:          ratelimit.New(5, time.Hour, 5),
 
 		MoveCreate: ratelimit.New(10, time.Hour, 10),
 		MoveUser:   ratelimit.New(10, time.Hour, 10),
@@ -153,7 +151,6 @@ func (s *Server) Mount(mux *http.ServeMux) {
 	mux.Handle("DELETE /api/me/recovery", s.guard(s.deleteRecovery))
 	mux.Handle("POST /api/recovery/start", s.public(s.recoveryStart))
 	mux.Handle("POST /api/recovery/complete", s.public(s.recoveryComplete))
-	mux.Handle("POST /api/restore/complete", s.public(s.restoreComplete))
 	mux.Handle("POST /api/move", s.public(s.moveCreate))
 	mux.Handle("POST /api/move/{rid}/offer", s.guard(s.moveOffer))
 	mux.Handle("GET /api/move/{rid}", s.public(s.moveGet))

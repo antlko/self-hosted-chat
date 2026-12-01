@@ -3,6 +3,7 @@ import { formatWait, lockFailure } from '../../app/applock';
 import { appLock, engine } from '../../app/state';
 import { EngineError, type LockKind, pinProblem } from '../../engine';
 import { t } from '../../i18n';
+import { Hint } from '../../ui/Hint';
 import { PinPad } from '../../ui/PinPad';
 
 type Action = 'set' | 'change' | 'switch' | 'off';
@@ -100,14 +101,12 @@ function EraseToggle() {
     engine.setEraseAfterFailures(next).then(() => setOn(next), () => undefined).finally(() => setBusy(false));
   };
   return (
-    <div>
+    <div class="switch-wrap">
       <button type="button" class="switch-row" role="switch" aria-checked={on === true} aria-describedby="erase10-hint" disabled={on === null || busy} onClick={flip}>
         <span>{t('lock.erase.title')}</span>
         <span class="switch" aria-hidden="true" />
       </button>
-      <p id="erase10-hint" class="set-hint">
-        {t('lock.erase.warn')}
-      </p>
+      <Hint id="erase10-hint">{t('lock.erase.warn')}</Hint>
     </div>
   );
 }
@@ -188,7 +187,7 @@ export function AppLock() {
         <button type="button" class="btn secondary" onClick={() => start('set', 'passphrase')}>
           {t('lock.set')}
         </button>
-        <p class="set-hint">{t('lock.pin.hint')}</p>
+        <Hint>{t('lock.pin.hint')}</Hint>
       </div>
     );
   }

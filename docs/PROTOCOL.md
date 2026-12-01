@@ -216,9 +216,6 @@ POST /api/recovery/complete (no session)  {locator, nonce, link(123), linkSig(64
         -> 200 {"userId","deviceId","role"} + the session cookie of the NEW device (flags as register)
         -> 400 bad_request (shapes) | 400 bad_signature (spk) | 400 bad_link (link does not match, ts) | 401 invalid_credentials (nonce unknown, used,
            expired or for another locator; bad recoverySig or linkSig) | 404 not_found (row gone, user disabled/deleted) | 409 conflict | 429
-POST /api/restore/complete  (no session)  {token(32), deviceId, identityPub(65), spk:{keyId,pub,sig}}  (5/h per IP)
-        -> 200 {"userId","deviceId","role"} + cookie | 400 bad_request/bad_signature | 404 not_found (unknown, used, expired or replaced token; disabled user)
-POST /api/admin/users/{id}/restore  (admin session)  -> 200 {"token"(32),"expiresAt"}  | 400 cannot_restore_self | 404 | 409 disabled
 ```
 `nonce`: 32 random bytes, single use, 5 minutes, in memory, bound to SHA-256(locator) and kept in a store separate from the login nonces (a nonce of one can never be consumed by the other). It is consumed by the first `complete` that gets past the shape checks, whatever the outcome.
 
@@ -237,7 +234,7 @@ The restored device starts empty: no history, no verification marks. It learns i
 
 Completion is ONE transaction (`store.RecoverDevice`): the recovery row is locked, the rebind of section 14 runs with `rka`/`rkaSig` taken from the stored row (the link signature must verify under the stored `rkPub`), the recovery row is DELETED (single use: the new device is expected to create a fresh code), the old device's sessions, prekeys and push subscription go, a session for the new device is created. After commit `NotifyDeviceChanged` re-sends `chat_state` (with the new `recovery` link) to the online co-members.
 
-Admin restore: the token is 32 random bytes (b64url), only its SHA-256 is stored, one pending token per user (a new one replaces the old), 24 h. The web link is `<origin>/r#<token>`; the fragment never reaches a server. `restore/complete` consumes it and swaps the active device for the new one with NO continuity link and no signature other than the SPK check, so peers see the ordinary blocking key-change warning.
+REMOVED (privacy: an operator must never be able to take over an account; only the owner's recovery code or a device move restores one). Formerly, admin restore: the token is 32 random bytes (b64url), only its SHA-256 is stored, one pending token per user (a new one replaces the old), 24 h. The web link is `<origin>/r#<token>`; the fragment never reaches a server. `restore/complete` consumes it and swaps the active device for the new one with NO continuity link and no signature other than the SPK check, so peers see the ordinary blocking key-change warning.
 
 ## 16. Moving the account to another device by QR (phase 4)
 The NEW device shows a QR; the OLD device (logged in, unlocked) scans it in the app, the two agree a key through a server rendezvous that only ever holds ciphertext and public keys, and the old device signs a continuity link (section 14, kind move) and commits it. The server then retires the old device and activates the new one in ONE transaction (`store.RebindDevice`, kind move, the same admission rules as section 14) and hands the new device a sealed state package once. History does not move in v1.

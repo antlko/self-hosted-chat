@@ -16,6 +16,7 @@ import { ActiveInvites } from './ActiveInvites';
 import { AppLock } from './AppLock';
 import { PresenceToggle } from './PresenceToggle';
 import { settingsItems } from './slots';
+import { Hint } from '../../ui/Hint';
 
 const LANG_NAMES: Record<Lang, string> = { en: 'English', ru: 'Русский', uk: 'Українська' };
 const THEMES: Theme[] = ['system', 'light', 'dark'];
@@ -195,8 +196,10 @@ function DeleteDialog({ close }: { close: () => void }) {
 function AccountSection() {
   return (
     <section>
-      <h4 class="section">{t('acct.title')}</h4>
-      <p class="set-hint">{t('acct.signout.hint')}</p>
+      <h4 class="section">
+        {t('acct.title')}
+        <Hint>{t('acct.signout.hint')}</Hint>
+      </h4>
       <div class="stack">
         <button type="button" class="btn secondary" onClick={() => openOverlay({ id: 'move-device', label: t('move.toOther'), render: (close) => <MoveDialog close={close} /> })}>
           {t('move.toOther')}
@@ -234,8 +237,10 @@ export function Settings() {
         <PresenceToggle />
         <ActiveInvites />
         <section>
-          <h4 class="section">{t('lock.title')}</h4>
-          <p class="set-hint">{t('lock.desc')}</p>
+          <h4 class="section">
+            {t('lock.title')}
+            <Hint>{t('lock.desc')}</Hint>
+          </h4>
           <AppLock />
         </section>
         <Lazy load={() => import('../recovery/RecoverySettings')} pick={(m) => m.RecoverySettings} />

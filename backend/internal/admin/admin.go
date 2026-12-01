@@ -2,7 +2,6 @@
 package admin
 
 import (
-	"crypto/rand"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -77,35 +76,7 @@ func Mount(mux *http.ServeMux, d Deps) {
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}))
-	// Restore link (operator-trusted fallback when a device is lost and no recovery code exists): returns a one-time token, valid 24 h,
-	// that /api/restore/complete exchanges for a session on a fresh device. The restore KEEPS the user enabled with the same role,
-	// so it can never remove the last enabled admin and needs no last-admin check. Restoring yourself is refused: you are logged in.
-	mux.Handle("POST /api/admin/users/{id}/restore", adm(func(w http.ResponseWriter, r *http.Request, p store.Principal) {
-		id, ok := store.NormUUID(r.PathValue("id"))
-		if !ok {
-			d.Err(w, http.StatusBadRequest, "bad_request")
-			return
-		}
-		if id == p.UserID {
-			d.Err(w, http.StatusBadRequest, "cannot_restore_self")
-			return
-		}
-		raw := make([]byte, 32)
-		_, _ = rand.Read(raw)
-		exp, err := d.Store.CreateRestoreToken(r.Context(), p.UserID, id, store.TokenHash(raw), store.RestoreTokenTTL)
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			d.Err(w, http.StatusNotFound, "not_found")
-			return
-		case errors.Is(err, store.ErrDisabled):
-			d.Err(w, http.StatusConflict, "disabled")
-			return
-		case err != nil:
-			d.Err(w, http.StatusInternalServerError, "internal")
-			return
-		}
-		d.JSON(w, http.StatusOK, map[string]any{"token": base64.RawURLEncoding.EncodeToString(raw), "expiresAt": exp.UTC().Format(time.RFC3339)})
-	}))
+	// Deliberately no admin "restore link": an operator must never be able to take over another user's account.
 	mux.Handle("GET /api/admin/registration", adm(func(w http.ResponseWriter, r *http.Request, _ store.Principal) {
 		d.JSON(w, http.StatusOK, map[string]string{"mode": d.Store.RegistrationMode(r.Context(), d.RegistrationDefault)})
 	}))

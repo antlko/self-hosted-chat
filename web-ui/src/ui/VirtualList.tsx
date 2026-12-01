@@ -75,6 +75,9 @@ interface S {
 
 /** Rows that glide when the bottom-stuck list changes: only the ones nearest the bottom, so a long history never animates hundreds of nodes. */
 const GLIDE_ROWS = 40;
+/** Distance from the bottom (px) within which the list counts as stuck to it. */
+const STUCK_PX = 4;
+
 /** How long after rows were added / removed the JS keeps the position (rows rendered by the change get measured over a few commits). */
 const SETTLE_MS = 700;
 /** Viewport height changes up to this size (the composer growing a line, not the on-screen keyboard) glide as well. */
@@ -298,7 +301,9 @@ export function VirtualList<T>(props: VListProps<T>) {
       const top = el.scrollTop;
       s.top = top;
       const v = viewport(top);
-      s.stuck = v.atBottom;
+      // "stuck" (JS rewrites scrollTop to the bottom on every commit) only within a few px of the real bottom; the looser 48 px of `atBottom`
+      // is for the jump button. A wider band made JS fight a wheel / momentum scroll in the last 48 px (the list snapped back and forth).
+      s.stuck = s.n ? s.offsets[s.n]! + s.pad - top - s.vh < STUCK_PX : v.atBottom;
       const n = s.n;
       if (n) {
         let i = lowerBound(s.offsets, n, top);

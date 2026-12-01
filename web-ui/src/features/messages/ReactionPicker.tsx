@@ -8,10 +8,10 @@ function focusHeart(cmid: string): void {
   for (const m of document.querySelectorAll<HTMLElement>('.msg[data-cmid]')) if (m.dataset.cmid === cmid) m.querySelector<HTMLElement>('.rx-heart')?.focus({ preventScroll: true });
 }
 
-const W = 44;
-const H = REACTIONS.length * 38 + 12;
+const W = REACTIONS.length * 38 + 12;
+const H = 44;
 
-/** Desktop hover picker: a vertical pill of the reaction emoji next to the heart. Fixed to the viewport (the virtual list clips), flips and clamps. */
+/** Desktop hover picker: a horizontal pill of the reaction emoji above the heart (below it when there is no room). Fixed to the viewport (the virtual list clips), flips and clamps. */
 export function ReactionPicker() {
   const p = picker.value;
   const ref = useRef<HTMLDivElement>(null);
@@ -41,25 +41,25 @@ export function ReactionPicker() {
   if (!p) return null;
   const mine = myEmoji(p.msg);
   const gap = 6;
-  const wantLeft = p.left ? p.rect.left - W - gap >= 8 : p.rect.right + W + gap > innerWidth - 8;
-  const x = wantLeft ? p.rect.left - W - gap : p.rect.right + gap;
-  const cy = (p.rect.top + p.rect.bottom) / 2;
-  const y = Math.max(8, Math.min(cy - H / 2, innerHeight - H - 8));
+  const below = p.rect.top - H - gap < 8;
+  const y = below ? p.rect.bottom + gap : p.rect.top - H - gap;
+  const cx = (p.rect.left + p.rect.right) / 2;
+  const x = Math.max(8, Math.min(cx - W / 2, innerWidth - W - 8));
   return (
     <div
       ref={ref}
-      class={`rx-picker${wantLeft ? ' to-left' : ''}`}
+      class={`rx-picker${below ? ' below' : ''}`}
       role="group"
       aria-label={ms('rxList')}
-      style={{ left: `${Math.max(8, x)}px`, top: `${y}px` }}
+      style={{ left: `${x}px`, top: `${y}px` }}
       onPointerEnter={keepPicker}
       onPointerLeave={closePickerSoon}
       onKeyDown={(e) => {
-        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft' && e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
         e.preventDefault();
         const bs = [...(ref.current?.querySelectorAll<HTMLElement>('button') ?? [])];
         const i = bs.indexOf(document.activeElement as HTMLElement);
-        bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length]?.focus();
+        bs[(i + (e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length]?.focus();
       }}
     >
       {REACTIONS.map((e) => (

@@ -6,6 +6,7 @@ import { toast } from '../../app/toast';
 import { t } from '../../i18n';
 import { CreateCode } from './CreateCode';
 import { createMessage } from './messages';
+import { Hint } from '../../ui/Hint';
 
 type Status = 'loading' | 'error' | { exists: false } | { exists: true; createdAt: number };
 
@@ -44,8 +45,10 @@ export function RecoverySettings() {
   };
   return (
     <section>
-      <h4 class="section">{t('rec.title')}</h4>
-      <p class="set-hint">{t('rec.desc')}</p>
+      <h4 class="section">
+        {t('rec.title')}
+        <Hint>{t('rec.desc')}</Hint>
+      </h4>
       {mode === 'create' ? (
         <CreateCode onDone={done} onCancel={done} />
       ) : mode === 'delete' ? (

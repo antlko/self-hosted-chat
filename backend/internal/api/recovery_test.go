@@ -746,15 +746,15 @@ func TestRecoveryCompleteAfterMove(t *testing.T) {
 
 func TestDefaultLimitsCoverRecoveryRoutes(t *testing.T) {
 	l := api.DefaultLimits()
-	if l.RecoveryMe == nil || l.RecoveryStart == nil || l.RecoveryGlobal == nil || l.RecoveryComplete == nil || l.Restore == nil {
+	if l.RecoveryMe == nil || l.RecoveryStart == nil || l.RecoveryGlobal == nil || l.RecoveryComplete == nil {
 		t.Fatalf("a recovery limiter is missing from DefaultLimits: %+v", l)
 	}
 	for i := 0; i < 5; i++ {
-		if !l.RecoveryStart.Allow("k") || !l.RecoveryComplete.Allow("k") || !l.Restore.Allow("k") {
+		if !l.RecoveryStart.Allow("k") || !l.RecoveryComplete.Allow("k") {
 			t.Fatalf("burst %d", i)
 		}
 	}
-	if l.RecoveryStart.Allow("k") || l.RecoveryComplete.Allow("k") || l.Restore.Allow("k") {
+	if l.RecoveryStart.Allow("k") || l.RecoveryComplete.Allow("k") {
 		t.Fatal("5/h per IP not enforced")
 	}
 	for i := 0; i < 50; i++ {
