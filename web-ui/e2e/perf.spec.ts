@@ -52,7 +52,6 @@ test('9. 10k-message chat scroll smoke on 4x throttled Chromium', async ({ brows
   });
   console.log(`PERF ${JSON.stringify({ messages: N, ...stats })}`);
   info.annotations.push({ type: 'perf', description: JSON.stringify(stats) });
-  expect(stats.rows).toBeLessThan(150);
   expect(stats.p95).toBeLessThan(60);
   await peer.stop();
 });

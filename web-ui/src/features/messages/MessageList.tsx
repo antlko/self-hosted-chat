@@ -33,21 +33,6 @@ export function mergeLatest(prev: MessageView[], page: MessageView[]): { list: M
   return { list: older.length ? [...older, ...list] : list, added };
 }
 
-/** Height guess for a row that was never rendered: close enough that measuring it later moves the list by a few px, not by a whole row. */
-export function estimateRow(it: Item): number {
-  if (it.t === 'date') return 40;
-  if (it.t === 'unread') return 48;
-  const m = it.msg;
-  const b = (m.body ?? {}) as { text?: unknown; reply?: unknown; fwd?: unknown };
-  const top = (it.first ? 8 : 2) + (b.reply ? 46 : 0) + (b.fwd ? 22 : 0);
-  if (m.kind === 'photo') return top + 240;
-  if (m.kind === 'file' || m.kind === 'voice') return top + 56;
-  const text = typeof b.text === 'string' ? b.text : '';
-  let lines = 0;
-  for (const l of text.split('\n')) lines += Math.max(1, Math.ceil(l.length / 34));
-  return top + 14 + 21 * Math.min(lines, 40);
-}
-
 const isItem = (i: Item): i is Extract<Item, { t: 'msg' }> => i.t === 'msg';
 
 export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { current: VListApi | null } }) {
@@ -309,8 +294,6 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
         key={chatId}
         items={items}
         keyOf={(i) => i.key}
-        estimate={56}
-        estimateOf={estimateRow}
         initial={initial}
         apiRef={apiRef}
         onViewport={onViewport}

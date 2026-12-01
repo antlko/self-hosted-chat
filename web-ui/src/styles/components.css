@@ -286,18 +286,11 @@ h4.section .hint {
   block-size: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  overflow-anchor: none;
+  overflow-anchor: auto; /* Chromium / Firefox keep the visible row in place themselves; VirtualList only fixes what they do not */
   -webkit-overflow-scrolling: touch;
 }
-.vl.vl-native {
-  overflow-anchor: auto;
-}
-.vl-pad,
-.vl-pin {
-  overflow-anchor: none;
-}
 .vl-inner {
-  position: relative; /* the rows' offsetTop is measured against it for the glide (FLIP, VirtualList) */
+  position: relative; /* the rows' offsetTop is measured against it (VirtualList: anchor, glide) */
   min-block-size: 100%;
   display: flex;
   flex-direction: column;
@@ -307,17 +300,25 @@ h4.section .hint {
 .vl-inner > * {
   flex: none;
 }
+/* one wrapper per day: its sticky date header ends with the day and is pushed out by the next one */
+.vl-day {
+  display: block;
+}
 .vl-row {
   padding-inline: max(10px, var(--safe-l)) max(10px, var(--safe-r));
+  /* every loaded row stays in the DOM; off-screen ones cost no layout or paint */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
 }
-.vl-pin {
+.vl-row.vl-hdr {
+  content-visibility: visible;
   position: sticky;
   inset-block-start: 0;
-  block-size: 0;
   z-index: 4;
   pointer-events: none;
+  overflow-anchor: none;
 }
-.vl-pin .date {
+.date {
   position: absolute;
   inset-inline: 0;
   inset-block-start: 0;

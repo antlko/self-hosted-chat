@@ -230,7 +230,6 @@ export function ChatSearchPane({ chat, seed, onClose }: { chat: ChatSummary; see
             key={win.n}
             items={items}
             keyOf={(i) => i.key}
-            estimate={56}
             initial={targetKey ? { key: targetKey, offset: 96 } : 'bottom'}
             apiRef={api}
             onViewport={onViewport}

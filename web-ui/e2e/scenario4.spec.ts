@@ -36,8 +36,6 @@ test('4. B offline across 300 messages: catch-up, newest at bottom, scrolling up
     await frames(b.page);
   }
   await expect(b.page.locator('.msg .text', { hasText: /^start$/ })).toBeVisible();
-  // virtualized: far fewer rows in the DOM than messages
-  expect(await b.page.locator('.vl-row').count()).toBeLessThan(150);
   // ticks on A: all read once B opened the chat
   await expect(a.page.locator('.msg.out .tick[data-status="read"]').last()).toBeVisible({ timeout: 30_000 });
 });

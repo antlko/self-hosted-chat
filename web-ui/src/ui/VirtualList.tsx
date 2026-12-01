@@ -1,13 +1,17 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useLayoutEffect, useReducer, useRef } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { createFlip } from './flip';
 
 /**
- * Bottom-anchored windowed list with variable row heights (hand-rolled; see docs/UX.md for the virtua comparison).
- *  - Only rows near the viewport are in the DOM; the rest is two spacer divs.
- *  - Row heights are measured after every commit (one batched read pass) and by one ResizeObserver afterwards; unmeasured rows use the running average.
- *  - Scroll anchoring is manual (Safari has no overflow-anchor): the first visible row + its offset is kept stable across prepends,
- *    measurement corrections and container resizes (keyboard); when the user is at the bottom the bottom edge is kept instead.
+ * Bottom-anchored message list (the file keeps its old name). Deliberately simple:
+ *  - EVERY loaded item is in the DOM; the browser skips layout and paint of the off-screen ones (`content-visibility: auto` on `.vl-row`).
+ *    Nothing is measured into state, so there is no measure -> render -> measure cycle that could ever spin: the only thing the list ever
+ *    writes after a commit is `scrollTop`, and writing it never changes a size.
+ *  - Stuck to the bottom: the bottom edge is re-pinned after every commit and whenever the content / the viewport resizes.
+ *  - Away from the bottom: one anchor row (first visible) keeps its place. Chromium / Firefox do that natively; the code only fixes what the
+ *    browser did not (nothing is anchored at scrollTop 0, Safari has no anchoring) and never while a wheel / momentum scroll is running
+ *    (writing scrollTop then resets the compositor's scroll: the "jerk").
+ *  - Date headers are `position: sticky` inside one wrapper per day, so each is pushed out by the next one.
  */
 export interface VListApi {
   scrollToBottom(smooth?: boolean): void;
@@ -16,138 +20,77 @@ export interface VListApi {
 }
 export interface VListViewport {
   atBottom: boolean;
+  /** Index (in `items`) of the first / last row that is at least partly visible. */
   first: number;
   last: number;
-  start: number;
-  end: number;
   scrollTop: number;
 }
 export interface VListProps<T> {
   items: T[];
   keyOf: (item: T) => string;
   render: (item: T, index: number) => ComponentChildren;
-  estimate: number;
-  /** Better guess for a row that was never measured (kind, text length...). Must be deterministic per item. Falls back to `estimate`. */
-  estimateOf?: (item: T) => number;
-  overscan?: number;
   initial: 'bottom' | { key: string; offset: number };
   apiRef?: { current: VListApi | null };
   onViewport?: (v: VListViewport) => void;
-  /** Rows for which this returns true are "date headers": the one governing the first rendered row stays pinned at the top. */
+  /** Rows for which this returns true are date headers: they stick to the top of their own day. */
   isHeader?: (item: T) => boolean;
   class?: string;
   label?: string;
 }
 
-interface S {
-  heights: Map<string, number>;
-  sum: number;
-  count: number;
-  hv: number;
-  offsets: Float64Array;
-  index: Map<string, number>;
-  lastItems: unknown;
-  lastHv: number;
-  top: number;
-  vh: number;
-  stuck: boolean;
-  anchorKey: string | null;
-  anchorDelta: number;
-  /** Offset of the anchor row as of the last reconcile: the next correction is the DELTA against it, applied to the LIVE scrollTop. */
-  anchorOff: number;
-  /** An explicit target (initial position, scrollToKey) places the anchor at `anchorDelta` below the top once; afterwards corrections are relative. */
-  absolute: boolean;
-  start: number;
-  end: number;
-  plan: { top: number; start: number; end: number };
-  settle: number;
-  /** Block padding of .vl-inner (top + bottom): part of the scrollable height but not of the row offsets. */
-  pad: number;
-  pin: number;
-  n: number;
-  /** Rows were positioned once already (the first placement only takes a snapshot for the glide). */
-  glideItems: unknown;
-  /** Until this time (performance.now) a data change is still settling (rows measured over several commits): JS keeps the position, browser anchoring is off. */
-  guardUntil: number;
-  guardTimer?: ReturnType<typeof setTimeout>;
-  glideVh: number;
-  /** How often each row's measured height changed since the items last changed / the width last changed (see MAX_CHURN). */
-  churn: Map<string, number>;
-  width: number;
-}
-
-/** Rows that glide when the bottom-stuck list changes: only the ones nearest the bottom, so a long history never animates hundreds of nodes. */
-const GLIDE_ROWS = 40;
 /** Distance from the bottom (px) within which the list counts as stuck to it. */
 const STUCK_PX = 4;
-
-/** How long after rows were added / removed the JS keeps the position (rows rendered by the change get measured over a few commits). */
-const SETTLE_MS = 700;
-/**
- * A row whose height keeps changing without the data or the width changing (a layout that depends on its own size, a scrollbar flicker) would make the
- * measure -> render -> measure cycle run forever and freeze the tab. After this many changes the last accepted height is kept until the items or the width change.
- */
-const MAX_CHURN = 6;
+/** Distance within which the "jump to bottom" button is hidden. */
+const AT_BOTTOM_PX = 48;
+/** Rows that glide when the bottom-stuck list changes: only the ones nearest the bottom. */
+const GLIDE_ROWS = 40;
 /** Viewport height changes up to this size (the composer growing a line, not the on-screen keyboard) glide as well. */
 const GLIDE_VH_MAX = 160;
-const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** A wheel / momentum scroll counts as running this long after its last scroll event. */
+const SCROLLING_MS = 150;
 
-/**
- * Chromium and Firefox keep the visible row in place themselves (CSS scroll anchoring, `overflow-anchor: auto`), compositor-aware: a size change above the
- * viewport during a wheel / momentum scroll does not fight the gesture. Writing scrollTop from JS in that moment resets the compositor's scroll
- * and snaps the list back (the "jerk"). So where the browser can do it, JS only plans the rendered window and never writes the correction;
- * Safari (no scroll anchoring) keeps the JS compensation.
- */
+const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const nativeAnchoring = (): boolean => typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
 
-function lowerBound(a: Float64Array, n: number, x: number): number {
-  // largest i in [0, n-1] with a[i] <= x
-  let lo = 0;
-  let hi = n - 1;
-  while (lo < hi) {
-    const mid = (lo + hi + 1) >> 1;
-    if (a[mid]! <= x) lo = mid;
-    else hi = mid - 1;
-  }
-  return lo;
+interface S {
+  stuck: boolean;
+  /** An explicit position (initial unread divider, scrollToKey): placed once the row exists, re-placed for two frames while the rows around it settle. */
+  target: { key: string; offset: number; frames: number } | null;
+  /** scrollTop we wrote ourselves: the scroll event it causes is not a user scroll. */
+  expect: number | null;
+  anchorKey: string | null;
+  anchorOff: number;
+  lastScroll: number;
+  /** A smooth scroll to the bottom is running: the list is still "stuck" although it is not at the bottom yet. */
+  smooth: boolean;
+  rows: HTMLElement[];
+  rowMap: Map<string, HTMLElement>;
+  index: Map<string, number>;
+  vh: number;
+  glideItems: unknown;
+  glideVh: number;
 }
 
 export function VirtualList<T>(props: VListProps<T>) {
-  const { items, keyOf, render, estimate } = props;
-  const overscan = props.overscan ?? 500;
+  const { items, keyOf, render } = props;
   const scroller = useRef<HTMLDivElement>(null);
-  const [, force] = useReducer((x: number) => x + 1, 0);
   const sref = useRef<S | null>(null);
   if (!sref.current) {
     const init = props.initial;
     sref.current = {
-      heights: new Map(),
-      sum: 0,
-      count: 0,
-      hv: 0,
-      offsets: new Float64Array(1),
-      index: new Map(),
-      lastItems: null,
-      lastHv: -1,
-      top: 0,
-      vh: typeof innerHeight === 'number' ? innerHeight : 600,
       stuck: init === 'bottom',
-      anchorKey: init === 'bottom' ? null : init.key,
-      anchorDelta: init === 'bottom' ? 0 : init.offset,
+      target: init === 'bottom' ? null : { key: init.key, offset: init.offset, frames: 0 },
+      expect: null,
+      anchorKey: null,
       anchorOff: 0,
-      absolute: init !== 'bottom',
-      start: 0,
-      end: 0,
-      plan: { top: 0, start: 0, end: 0 },
-      settle: 0,
-      pad: 0,
-      pin: -1,
-      n: 0,
+      lastScroll: 0,
+      smooth: false,
+      rows: [],
+      rowMap: new Map(),
+      index: new Map(),
+      vh: 0,
       glideItems: null,
-      guardUntil: 0,
       glideVh: 0,
-      churn: new Map(),
-      width: 0,
     };
   }
   const s = sref.current;
@@ -155,190 +98,144 @@ export function VirtualList<T>(props: VListProps<T>) {
   const propsRef = useRef(props);
   propsRef.current = props;
 
-  // ---- offsets (only when the items or a measured height changed) ----
-  const n = items.length;
-  s.n = n;
-  if (s.lastItems !== items || s.lastHv !== s.hv) {
-    if (s.offsets.length < n + 1) s.offsets = new Float64Array(Math.max(n + 1, s.offsets.length * 2));
-    // unmeasured rows use a CONSTANT estimate: a moving average would shift every unmeasured row above the viewport on each measurement
-    const avg = estimate;
-    const est = props.estimateOf;
-    if (s.lastItems !== items) s.churn.clear();
-    const idx = s.lastItems !== items ? new Map<string, number>() : s.index;
-    let y = 0;
-    for (let i = 0; i < n; i++) {
-      const k = keyOf(items[i]!);
-      if (s.lastItems !== items) idx.set(k, i);
-      s.offsets[i] = y;
-      y += s.heights.get(k) ?? (est ? est(items[i]!) : avg);
-    }
-    s.offsets[n] = y;
+  const write = (el: HTMLElement, top: number): void => {
+    if (Math.abs(el.scrollTop - top) < 0.5) return;
+    el.scrollTop = top;
+    s.expect = el.scrollTop; // the browser clamps: remember what it kept
+  };
+  const pin = (el: HTMLElement): void => write(el, Math.max(0, el.scrollHeight - el.clientHeight));
+
+  function collect(el: HTMLElement): void {
+    s.rows = [...el.querySelectorAll<HTMLElement>('[data-k]')];
+    s.rowMap = new Map(s.rows.map((r) => [r.dataset.k!, r] as const));
+    const idx = new Map<string, number>();
+    const its = propsRef.current.items;
+    for (let i = 0; i < its.length; i++) idx.set(propsRef.current.keyOf(its[i]!), i);
     s.index = idx;
-    s.lastItems = items;
-    s.lastHv = s.hv;
   }
 
-  function computePlan(): { top: number; start: number; end: number } {
-    const n = s.n;
-    const total = n ? s.offsets[n]! : 0;
-    const maxTop = Math.max(0, total + s.pad - s.vh);
-    let top = s.top;
-    if (s.stuck) top = maxTop;
-    else if (s.anchorKey !== null) {
-      const i = s.index.get(s.anchorKey);
-      if (i !== undefined) {
-        // Relative to the LIVE scroll position: a momentum / wheel scroll has moved on since the last scroll event we handled, and
-        // writing an absolute position computed from that older one snaps the list back (the jerk). Only the size change above the anchor is applied.
-        if (s.absolute) top = s.offsets[i]! - s.anchorDelta;
-        else top = (scroller.current ? scroller.current.scrollTop : s.top) + (s.offsets[i]! - s.anchorOff);
-      }
+  /** Indices (into the non-header rows) of the first row that ends below `top` and of the last row that starts above `bottom`. */
+  function visible(el: HTMLElement): { first: HTMLElement | null; last: HTMLElement | null } {
+    const rows = s.rows.filter((r) => !r.classList.contains('vl-hdr'));
+    if (!rows.length) return { first: null, last: null };
+    const top = el.scrollTop;
+    const bottom = top + el.clientHeight;
+    let lo = 0;
+    let hi = rows.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (rows[mid]!.offsetTop + rows[mid]!.offsetHeight > top) hi = mid;
+      else lo = mid + 1;
     }
-    top = Math.min(Math.max(0, top), maxTop);
-    if (!n) return { top: 0, start: 0, end: 0 };
-    const start = lowerBound(s.offsets, n, Math.max(0, top - overscan));
-    let end = lowerBound(s.offsets, n, top + s.vh + overscan);
-    end = Math.min(n, end + 1);
-    return { top, start, end };
-  }
-  function pinFor(top: number): number {
-    const n = s.n;
-    if (!propsRef.current.isHeader || !n) return -1;
-    const f = lowerBound(s.offsets, n, top + 1);
-    let h = f;
-    while (h >= 0 && !propsRef.current.isHeader(propsRef.current.items[h]!)) h--;
-    return h >= 0 && h < f ? h : -1;
-  }
-  // Rows were added / removed (an older page, a delete): the browser must not also compensate (it does not at scrollTop 0, and when it does the two
-  // would add up), so its anchoring is off for this commit and the delta is written below; the layout effect switches it back on.
-  if (s.glideItems !== null && s.glideItems !== items) s.guardUntil = performance.now() + SETTLE_MS;
-  if (scroller.current && nativeAnchoring() && performance.now() < s.guardUntil) scroller.current.style.overflowAnchor = 'none';
-  const plan = computePlan();
-  s.pin = pinFor(plan.top);
-  s.plan = plan;
-  s.start = plan.start;
-  s.end = plan.end;
-
-  // ---- viewport info for the parent ----
-  function viewport(top: number): VListViewport {
-    const n = s.n;
-    const total = n ? s.offsets[n]! : 0;
-    const first = n ? lowerBound(s.offsets, n, top) : 0;
-    const last = n ? lowerBound(s.offsets, n, top + s.vh - 1) : 0;
-    return { atBottom: total + s.pad - top - s.vh < 48, first, last, start: s.plan.start, end: s.plan.end, scrollTop: top };
+    const first = rows[lo]!;
+    lo = 0;
+    hi = rows.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (rows[mid]!.offsetTop < bottom) lo = mid;
+      else hi = mid - 1;
+    }
+    return { first, last: rows[lo]! };
   }
 
-  // ---- after every commit: measure, then place the scroll position ----
+  function viewport(el: HTMLElement): VListViewport {
+    const { first, last } = visible(el);
+    const f = first ? (s.index.get(first.dataset.k!) ?? 0) : 0;
+    const l = last ? (s.index.get(last.dataset.k!) ?? f) : f;
+    return { atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < AT_BOTTOM_PX, first: f, last: l, scrollTop: el.scrollTop };
+  }
+
+  function recordAnchor(el: HTMLElement): void {
+    const { first } = visible(el);
+    if (first) {
+      s.anchorKey = first.dataset.k!;
+      s.anchorOff = first.offsetTop - el.scrollTop;
+    } else s.anchorKey = null;
+  }
+
+  /** Keep the anchor row where it was: only fixes what the browser did not fix itself. */
+  function compensate(el: HTMLElement): void {
+    const row = s.anchorKey !== null ? s.rowMap.get(s.anchorKey) : undefined;
+    if (!row) return;
+    const running = performance.now() - s.lastScroll < SCROLLING_MS;
+    if (running && nativeAnchoring() && el.scrollTop > 2) return; // the browser anchors; a write now would fight the gesture
+    const diff = row.offsetTop - el.scrollTop - s.anchorOff;
+    if (Math.abs(diff) >= 1) write(el, el.scrollTop + diff);
+  }
+
+  function place(el: HTMLElement): boolean {
+    const t = s.target;
+    if (!t) return false;
+    const row = s.rowMap.get(t.key);
+    if (!row) return false;
+    write(el, Math.max(0, row.offsetTop - t.offset));
+    s.stuck = false;
+    return true;
+  }
+
+  /** Position after something changed (a commit, a resize): the single place that moves the list. */
+  function settle(el: HTMLElement): void {
+    if (s.target) {
+      if (!place(el)) return;
+    } else if (s.stuck) pin(el);
+    else compensate(el);
+    if (!s.stuck) recordAnchor(el);
+  }
+
+  // ---- after every commit ----
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el) return;
-    // 1. measure rendered rows (reads only)
-    const rows = el.querySelectorAll<HTMLElement>('[data-k]');
-    let changed = false;
-    for (const r of rows) {
-      const h = r.offsetHeight;
-      const k = r.dataset.k!;
-      const prev = s.heights.get(k);
-      if (prev === undefined) {
-        s.sum += h;
-        s.count++;
-        s.heights.set(k, h);
-        changed = true;
-      } else if (Math.abs(prev - h) >= 1) {
-        const c = (s.churn.get(k) ?? 0) + 1;
-        s.churn.set(k, c);
-        if (c > MAX_CHURN) continue; // oscillating row: keep the height we have
-        s.sum += h - prev;
-        s.heights.set(k, h);
-        changed = true;
-      }
+    collect(el);
+    settle(el);
+    if (s.target && s.rowMap.has(s.target.key)) {
+      // the rows around an explicit target settle over the next frames: re-place it twice unless the user moved the list
+      const t = s.target;
+      const again = () => {
+        if (s.target !== t) return;
+        if (++t.frames > 2) {
+          s.target = null;
+          return;
+        }
+        place(el);
+        requestAnimationFrame(again);
+      };
+      requestAnimationFrame(again);
     }
-    const ch = el.clientHeight;
-    if (ch && Math.abs(ch - s.vh) >= 1) {
-      s.vh = ch;
-      changed = true;
-    }
-    const inner = el.firstElementChild;
-    if (inner) {
-      const cs = getComputedStyle(inner);
-      const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
-      if (Math.abs(pad - s.pad) >= 0.5) {
-        s.pad = pad;
-        changed = true;
-      }
-    }
-    if (changed && s.settle < (performance.now() < s.guardUntil ? 12 : 4)) {
-      s.settle++;
-      s.hv++;
-      force(0);
-      return; // re-render with exact offsets before placing the scroll position
-    }
-    s.settle = 0;
-    // 2. place
-    // relative corrections are the browser's job where it anchors natively (see above); explicit targets and the stuck bottom are always written
-    // Exception: the rows changed (an older page was prepended, a row was removed) and the browser did NOT keep the view (anchoring is off at
-    // scrollTop 0 and after programmatic scrolls): then the delta is written once. Pure re-measurements are never written.
-    const settling = performance.now() < s.guardUntil;
-    const native = nativeAnchoring() && !s.absolute && !s.stuck && !settling;
-    if (!native && Math.abs(el.scrollTop - s.plan.top) > 0.5) el.scrollTop = s.plan.top;
-    if (settling) {
-      clearTimeout(s.guardTimer);
-      s.guardTimer = setTimeout(() => {
-        el.style.overflowAnchor = ''; // the browser anchors again
-        force(0);
-      }, Math.max(0, s.guardUntil - performance.now()) + 20);
-    } else el.style.overflowAnchor = '';
-    s.top = el.scrollTop;
-    if (s.anchorKey !== null) {
-      const ai = s.index.get(s.anchorKey);
-      if (ai !== undefined) {
-        s.anchorOff = s.offsets[ai]!;
-        s.absolute = false;
-      }
-    }
-    // 3. glide: when the list is stuck to the bottom and rows were appended (a sent / incoming message) or the viewport changed a little (the composer
-    // grew), the rows that moved slide from their old place instead of jumping (FLIP, transform only; nothing when the user prefers reduced motion).
+    // glide: when the list is stuck to the bottom and rows were appended or the viewport changed a little (the composer grew), the rows that
+    // moved slide from their old place (FLIP, transform only; nothing when the user prefers reduced motion).
     flip.current ??= createFlip({ durationMs: 200, reduced: reducedMotion, top: (r) => r.offsetTop - el.scrollTop });
-    const rowsNow = [...el.querySelectorAll<HTMLElement>('[data-k]')].slice(-GLIDE_ROWS).map((r) => ({ id: r.dataset.k!, el: r }));
-    const vhd = Math.abs(s.vh - s.glideVh);
-    if (s.glideItems !== null && s.stuck && (s.glideItems !== propsRef.current.items || (vhd >= 1 && vhd <= GLIDE_VH_MAX))) flip.current.play(rowsNow);
+    const rowsNow = s.rows.slice(-GLIDE_ROWS).map((r) => ({ id: r.dataset.k!, el: r }));
+    const vh = el.clientHeight;
+    const vhd = Math.abs(vh - s.glideVh);
+    if (s.glideItems !== null && s.stuck && (s.glideItems !== items || (vhd >= 1 && vhd <= GLIDE_VH_MAX))) flip.current.play(rowsNow);
     else flip.current.snapshot(rowsNow);
-    s.glideItems = propsRef.current.items;
-    s.glideVh = s.vh;
-    const v = viewport(s.top);
-    propsRef.current.onViewport?.(v);
+    s.glideItems = items;
+    s.glideVh = vh;
+    s.vh = vh;
+    propsRef.current.onViewport?.(viewport(el));
   });
 
   // ---- scrolling ----
   useEffect(() => {
     const el = scroller.current!;
     const onScroll = () => {
-      const top = el.scrollTop;
-      s.top = top;
-      const v = viewport(top);
-      // "stuck" (JS rewrites scrollTop to the bottom on every commit) only within a few px of the real bottom; the looser 48 px of `atBottom`
-      // is for the jump button. A wider band made JS fight a wheel / momentum scroll in the last 48 px (the list snapped back and forth).
-      s.stuck = s.n ? s.offsets[s.n]! + s.pad - top - s.vh < STUCK_PX : v.atBottom;
-      const n = s.n;
-      if (n) {
-        let i = lowerBound(s.offsets, n, top);
-        // never anchor on a date header: when an older page of the same day is prepended the header stays at index 0 and would report "nothing moved"
-        const isH = propsRef.current.isHeader;
-        while (isH && i + 1 < n && isH(propsRef.current.items[i]!)) i++;
-        s.anchorKey = propsRef.current.keyOf(propsRef.current.items[i]!);
-        s.anchorDelta = s.offsets[i]! - top;
-        s.anchorOff = s.offsets[i]!;
-        s.absolute = false;
-        if (s.stuck) s.anchorKey = null;
+      s.lastScroll = performance.now();
+      if (s.expect !== null && Math.abs(el.scrollTop - s.expect) < 1) {
+        s.expect = null; // our own write
+      } else {
+        s.expect = null;
+        s.target = null; // the user took over
+        if (!s.smooth) s.stuck = el.scrollHeight - el.scrollTop - el.clientHeight < STUCK_PX;
+        recordAnchor(el);
       }
-      const p = computePlan();
-      if (p.start !== s.start || p.end !== s.end || pinFor(top) !== s.pin) force(0);
-      else propsRef.current.onViewport?.({ ...v, start: s.start, end: s.end });
+      propsRef.current.onViewport?.(viewport(el));
     };
     el.addEventListener('scroll', onScroll, { passive: true });
     return () => el.removeEventListener('scroll', onScroll);
   }, []);
 
-  // ---- later size changes (images, fonts, width changes): one observer, rAF-deferred to avoid RO loops ----
+  // ---- later size changes (images, fonts, rows rendered by content-visibility, the keyboard): no state, only a scroll correction ----
   useEffect(() => {
     const el = scroller.current!;
     if (typeof ResizeObserver === 'undefined') return;
@@ -347,12 +244,9 @@ export function VirtualList<T>(props: VListProps<T>) {
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        if (Math.abs(el.clientWidth - s.width) >= 1) {
-          s.width = el.clientWidth;
-          s.churn.clear(); // a real width change legitimately re-flows every row
-        }
-        s.settle = 0;
-        force(0);
+        settle(el);
+        s.vh = el.clientHeight;
+        propsRef.current.onViewport?.(viewport(el));
       });
     });
     ro.observe(el);
@@ -371,38 +265,49 @@ export function VirtualList<T>(props: VListProps<T>) {
       scrollToBottom(smooth) {
         const el = scroller.current;
         if (!el) return;
+        s.target = null;
+        s.stuck = true;
         const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
-        const reduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
-        if (smooth && !reduced && dist < s.vh * 4 && 'scrollBehavior' in document.documentElement.style) {
+        if (smooth && !reducedMotion() && dist < s.vh * 4 && 'scrollBehavior' in document.documentElement.style) {
+          s.smooth = true;
           el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-          // Heights of unmeasured rows are estimates: while the animation runs they get measured and the real bottom moves away,
-          // so the animation can stop short of it. Land exactly once it has stopped.
+          // rows below are still being laid out while the animation runs: land exactly once it has stopped
           let done = false;
           const land = () => {
             if (done) return;
             done = true;
             el.removeEventListener('scrollend', land);
             clearTimeout(timer);
-            if (el.scrollHeight - el.scrollTop - el.clientHeight > 1) {
-              s.stuck = true;
-              s.anchorKey = null;
-              force(0);
-            }
+            s.smooth = false;
+            s.stuck = true;
+            pin(el);
           };
           const timer = setTimeout(land, 700);
           el.addEventListener('scrollend', land);
           return;
         }
-        s.stuck = true;
-        s.anchorKey = null;
-        force(0);
+        pin(el);
+        propsRef.current.onViewport?.(viewport(el));
       },
       scrollToKey(key, offset = 0) {
+        const el = scroller.current;
+        if (!el) return;
         s.stuck = false;
-        s.anchorKey = key;
-        s.anchorDelta = offset;
-        s.absolute = true;
-        force(0);
+        s.target = { key, offset, frames: 0 };
+        collect(el);
+        place(el);
+        let n = 0;
+        const t = s.target;
+        const again = () => {
+          if (s.target !== t) return;
+          if (++n > 2) {
+            s.target = null;
+            return;
+          }
+          place(el);
+          requestAnimationFrame(again);
+        };
+        requestAnimationFrame(again);
       },
     };
     if (props.apiRef) props.apiRef.current = api;
@@ -411,29 +316,29 @@ export function VirtualList<T>(props: VListProps<T>) {
     };
   }, []);
 
-  // ---- render ----
-  const { start, end } = plan;
-  const total = n ? s.offsets[n]! : 0;
-  const padTop = n ? s.offsets[start]! : 0;
-  const padBottom = n ? Math.max(0, total - s.offsets[end]!) : 0;
-  const pinned: ComponentChildren = s.pin >= 0 ? <div class="vl-pin">{render(items[s.pin]!, s.pin)}</div> : null;
-  const rows: ComponentChildren[] = [];
-  for (let i = start; i < end; i++) {
+  // ---- render: one wrapper per day, so a sticky date header lives (and ends) with its own day ----
+  const isHeader = props.isHeader;
+  const days: { key: string; rows: ComponentChildren[] }[] = [{ key: '_', rows: [] }];
+  for (let i = 0; i < items.length; i++) {
     const it = items[i]!;
     const k = keyOf(it);
-    rows.push(
-      <div key={k} data-k={k} class="vl-row" role="listitem">
+    const hdr = !!isHeader?.(it);
+    if (hdr && days[days.length - 1]!.rows.length) days.push({ key: k, rows: [] });
+    else if (hdr) days[days.length - 1]!.key = k;
+    days[days.length - 1]!.rows.push(
+      <div key={k} data-k={k} class={hdr ? 'vl-row vl-hdr' : 'vl-row'} role="listitem">
         {render(it, i)}
       </div>,
     );
   }
   return (
-    <div class={`vl ${nativeAnchoring() ? 'vl-native ' : ''}${props.class ?? ''}`} ref={scroller} role="list" aria-label={props.label}>
+    <div class={`vl ${props.class ?? ''}`} ref={scroller} role="list" aria-label={props.label}>
       <div class="vl-inner">
-        {pinned}
-        <div class="vl-pad" style={{ height: `${padTop}px` }} />
-        {rows}
-        <div class="vl-pad" style={{ height: `${padBottom}px` }} />
+        {days.map((d) => (
+          <div key={d.key} class="vl-day">
+            {d.rows}
+          </div>
+        ))}
       </div>
     </div>
   );

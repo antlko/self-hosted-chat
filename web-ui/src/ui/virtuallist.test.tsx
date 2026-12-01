@@ -1,105 +1,115 @@
 import { act, render } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { VirtualList } from './VirtualList';
+import { VirtualList, type VListApi, type VListViewport } from './VirtualList';
 
-/** jsdom has no layout: row heights come from a table, the scroll position is a plain number with a write counter. */
-const heights = new Map<string, number>();
+/** jsdom has no layout: every row is 100 px tall at index * 100, the scroller is 500 px high and as tall as its rows, scrollTop is a plain number. */
 const ROW = 100;
 const clientH = 500;
+const items = Array.from({ length: 200 }, (_, i) => ({ k: `r${i}`, hdr: i % 50 === 0 }));
 let restore: (() => void)[] = [];
-const items = Array.from({ length: 200 }, (_, i) => ({ k: `r${i}` }));
 
 beforeEach(() => {
-  heights.clear();
-  const oh = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight');
-  const ch = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight');
-  Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get(this: HTMLElement) { return this.dataset.k ? (heights.get(this.dataset.k) ?? ROW) : 0; } });
-  Object.defineProperty(Element.prototype, 'clientHeight', { configurable: true, get(this: Element) { return this.classList.contains('vl') ? clientH : 0; } });
-  restore = [() => oh && Object.defineProperty(HTMLElement.prototype, 'offsetHeight', oh), () => ch && Object.defineProperty(Element.prototype, 'clientHeight', ch)];
+  const def = (proto: object, name: string, get: (this: HTMLElement) => number) => {
+    const old = Object.getOwnPropertyDescriptor(proto, name);
+    Object.defineProperty(proto, name, { configurable: true, get });
+    restore.push(() => (old ? Object.defineProperty(proto, name, old) : delete (proto as Record<string, unknown>)[name]));
+  };
+  const idx = (el: HTMLElement) => Number(el.dataset.k?.slice(1));
+  def(HTMLElement.prototype, 'offsetTop', function () { return el(this) ? idx(this) * ROW : 0; });
+  def(HTMLElement.prototype, 'offsetHeight', function () { return el(this) ? ROW : 0; });
+  def(Element.prototype, 'clientHeight', function () { return this.classList.contains('vl') ? clientH : 0; });
+  def(Element.prototype, 'scrollHeight', function () { return this.classList.contains('vl') ? items.length * ROW : 0; });
+  function el(e: HTMLElement) { return e.dataset.k !== undefined; }
 });
 afterEach(() => {
   restore.forEach((f) => f());
+  restore = [];
   vi.unstubAllGlobals();
 });
 
-const tick = () => act(() => new Promise<void>((r) => setTimeout(r, 0)));
+const tick = () => act(() => new Promise<void>((r) => setTimeout(r, 30)));
 
-async function mount() {
-  const ui = (its: typeof items) => <VirtualList items={its} keyOf={(i) => i.k} estimate={ROW} initial="bottom" render={(i) => <div>{i.k}</div>} />;
-  const r = render(ui(items));
-  await tick();
-  const el = r.container.querySelector<HTMLElement>('.vl')!;
+async function mount(initial: 'bottom' | { key: string; offset: number } = 'bottom', onViewport?: (v: VListViewport) => void) {
+  const api: { current: VListApi | null } = { current: null };
+  let renders = 0;
+  const ui = (its: typeof items) => (
+    <VirtualList
+      items={its}
+      keyOf={(i) => i.k}
+      initial={initial}
+      apiRef={api}
+      onViewport={onViewport}
+      isHeader={(i) => i.hdr}
+      render={(i) => {
+        renders++;
+        return <div>{i.k}</div>;
+      }}
+    />
+  );
   let top = 0;
   let writes = 0;
-  Object.defineProperty(el, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = v; writes++; } });
-  const scrollTo = async (v: number, event: boolean) => {
-    top = v;
-    if (event) el.dispatchEvent(new Event('scroll'));
-    await tick();
-  };
-  return { r, el, scrollTo, rerender: async (same = false) => { r.rerender(ui(same ? items : [...items])); await tick(); }, top: () => top, writes: () => writes, ui };
+  const old = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
+  Object.defineProperty(Element.prototype, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = Math.min(Math.max(0, v), items.length * ROW - clientH); writes++; } });
+  restore.push(() => (old ? Object.defineProperty(Element.prototype, 'scrollTop', old) : undefined));
+  const r = render(ui(items));
+  const el = r.container.querySelector<HTMLElement>('.vl')!;
+  await tick();
+  return { r, el, api, top: () => top, writes: () => writes, renders: () => renders, ui, scrollEvent: async (v: number) => { top = v; el.dispatchEvent(new Event('scroll')); await tick(); } };
 }
-const renderedAbove = (el: HTMLElement, idx: number) => [...el.querySelectorAll<HTMLElement>('[data-k]')].filter((n) => Number(n.dataset.k!.slice(1)) < idx);
 
-describe('VirtualList scroll compensation while the user is scrolling', () => {
-  it('JS path: a size change above the viewport is applied to the LIVE scroll position, not to a stale absolute one', async () => {
+describe('VirtualList (plain list: every item in the DOM, scroll position only written, never measured into state)', () => {
+  it('renders every item, one wrapper per day with a sticky header row first', async () => {
     const v = await mount();
-    await v.scrollTo(3050, true); // anchor = row 30, 50 px above the top
-    await v.scrollTo(2750, false); // the compositor scrolled on; no scroll event handled yet
-    const above = renderedAbove(v.el, 30);
-    expect(above.length).toBeGreaterThan(0);
-    for (const n of above) heights.set(n.dataset.k!, ROW + 20); // e.g. quotes resolved
-    await v.rerender();
-    // old behaviour: 3050 + 20n (snaps the list back by the 300 px it had already moved)
-    expect(v.top()).toBe(2750 + 20 * above.length);
+    expect(v.el.querySelectorAll('[data-k]').length).toBe(200);
+    const days = v.el.querySelectorAll('.vl-day');
+    expect(days.length).toBe(4);
+    expect(days[1]!.firstElementChild!.classList.contains('vl-hdr')).toBe(true);
   });
 
-  it('native-anchoring browsers: the correction is left to the browser, no scrollTop write at all', async () => {
-    vi.stubGlobal('CSS', { supports: () => true });
+  it('starts stuck to the bottom and reports it', async () => {
+    const seen: VListViewport[] = [];
+    const v = await mount('bottom', (x) => seen.push(x));
+    expect(v.top()).toBe(200 * ROW - clientH);
+    expect(seen.at(-1)!.atBottom).toBe(true);
+    expect(seen.at(-1)!.last).toBe(199);
+  });
+
+  it('an explicit initial target is placed at its offset below the top', async () => {
+    const v = await mount({ key: 'r120', offset: 48 });
+    expect(v.top()).toBe(120 * ROW - 48);
+    expect(v.api.current!.isAtBottom()).toBe(false);
+  });
+
+  it('scrollToKey moves there and scrollToBottom comes back', async () => {
     const v = await mount();
-    expect(v.el.classList.contains('vl-native')).toBe(true);
-    await v.scrollTo(3050, true);
-    await v.scrollTo(2750, false);
+    v.api.current!.scrollToKey('r10', 96);
+    expect(v.top()).toBe(10 * ROW - 96);
+    v.api.current!.scrollToBottom();
+    expect(v.top()).toBe(200 * ROW - clientH);
+    expect(v.api.current!.isAtBottom()).toBe(true);
+  });
+
+  it('a user scroll away from the bottom un-sticks the list; new items then do not pull it down', async () => {
+    const v = await mount();
+    await v.scrollEvent(3000);
+    expect(v.api.current!.isAtBottom()).toBe(false);
     const w = v.writes();
-    for (const n of renderedAbove(v.el, 30)) heights.set(n.dataset.k!, ROW + 20);
-    await v.rerender(true); // the same rows, only re-measured
-    expect(v.writes()).toBe(w);
-    expect(v.top()).toBe(2750);
-  });
-
-  it('native-anchoring browsers: rows added above (an older page) ARE compensated by a write, browser anchoring is off meanwhile and back on after', async () => {
-    vi.stubGlobal('CSS', { supports: () => true });
-    const v = await mount();
-    await v.scrollTo(0, true); // at the very top: browsers do not anchor here
-    const before = v.writes();
-    const older = Array.from({ length: 10 }, (_, i) => ({ k: `old${i}` }));
-    v.r.rerender(v.ui([...older, ...items]));
+    v.r.rerender(v.ui([...items]));
     await tick();
-    expect(v.writes()).toBeGreaterThan(before);
-    expect(v.top()).toBe(10 * ROW); // the row that was at the top is still there
+    expect(v.top()).toBe(3000);
+    expect(v.writes()).toBe(w);
   });
-});
 
-describe('VirtualList measure loop terminates', () => {
-  it('a row whose height flips on every measurement stops re-rendering the list (no endless measure -> render cycle)', async () => {
+  it('resize observer calls never re-render rows (nothing measured into state): a flipping layout cannot spin the list', async () => {
     const cbs: (() => void)[] = [];
     vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { cbs.push(cb); } observe() {} disconnect() {} });
-    let reads = 0;
-    heights.get = (k: string) => (k === 'r199' ? (reads++ % 2 ? 100 : 140) : undefined);
-    let renders = 0;
-    const r = render(<VirtualList items={items} keyOf={(i) => i.k} estimate={ROW} initial="bottom" render={(i) => { if (i.k === 'r199') renders++; return <div>{i.k}</div>; }} />);
-    const settle = () => act(() => new Promise<void>((res) => setTimeout(res, 30)));
-    for (let i = 0; i < 25; i++) {
+    const v = await mount();
+    const before = v.renders();
+    for (let i = 0; i < 200; i++) {
       cbs.forEach((f) => f());
-      await settle();
+      if (i % 20 === 0) await tick();
     }
-    const after25 = renders;
-    for (let i = 0; i < 10; i++) {
-      cbs.forEach((f) => f());
-      await settle();
-    }
-    // the observer call itself re-renders once; a flipping height must not add its own re-render cascade on top
-    expect(renders - after25).toBeLessThanOrEqual(10);
-    r.unmount();
-  }, 20_000);
+    await tick();
+    expect(v.renders()).toBe(before);
+  });
 });
