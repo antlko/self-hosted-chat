@@ -107,7 +107,7 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
       </header>
       )}
       <div class="chat-body">
-        {chat.state === 'active' || chat.lastMessage ? <MessageList key={chatId} chat={chat} apiRef={api} /> : <div class="vl" />}
+        {chat.state === 'active' || chat.lastMessage ? <MessageList key={chatId} chat={chat} apiRef={api} active={active} /> : <div class="vl" />}
         {chat.waitingForJoin && !closed && parse(path.value).name === 'chat' && (
           <div class="waiting-cta">
             <button type="button" class="btn primary" onClick={() => navigate(`/c/${encodeURIComponent(chatId)}/invite`)}>

@@ -186,16 +186,20 @@ h4.section .hint {
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.3), inset 0 0 0 1px var(--line);
   font: 400 14px/1.4 inherit;
   font-style: normal;
-  opacity: 0;
-  transform: translateY(-4px);
+  display: none; /* a closed tip must not take part in layout: it would widen the scrollable area of its screen */
   pointer-events: none;
-  transition: opacity 160ms var(--ease), transform 160ms var(--ease);
 }
 .hint:hover .hint-tip,
 .hint:focus-within .hint-tip,
 .hint.open .hint-tip {
-  opacity: 1;
-  transform: none;
+  display: block;
+  animation: hint-in 160ms var(--ease) both;
+}
+@keyframes hint-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
 }
 .set-hint {
   margin: 0 0 12px;

@@ -85,12 +85,18 @@
   flex: 1;
   min-block-size: 0;
   overflow-y: auto;
+  overflow-x: hidden; /* a wide child must never make the whole screen scroll sideways */
   overscroll-behavior: contain;
   padding: 16px;
   padding-block-end: calc(16px + var(--safe-b));
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+
+.screen-scroll > * {
+  min-inline-size: 0; /* flex column children shrink to the screen instead of stretching it (long ids, fingerprints) */
+  overflow-wrap: anywhere;
 }
 
 .bar {

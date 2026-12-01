@@ -35,7 +35,7 @@ export function mergeLatest(prev: MessageView[], page: MessageView[]): { list: M
 
 const isItem = (i: Item): i is Extract<Item, { t: 'msg' }> => i.t === 'msg';
 
-export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { current: VListApi | null } }) {
+export function MessageList({ chat, apiRef, active = true }: { chat: ChatSummary; apiRef: { current: VListApi | null }; active?: boolean }) {
   const chatId = chat.chatId;
   const [messages, setMessages] = useState<MessageView[] | null>(null);
   const [hasMore, setHasMore] = useState(false);
@@ -47,6 +47,10 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
   const reported = useRef(0);
   const initialUnread = useRef(chat.unread);
   const loaded = useRef(false);
+  const unreadRef = useRef(false);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const scrollToUnread = useRef(false);
   const msgsRef = useRef<MessageView[]>([]);
   msgsRef.current = messages ?? [];
   void lang.value;
@@ -75,7 +79,10 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
           if (u > 0) {
             const inc = page.messages.filter((m) => !m.outgoing && m.seq !== null && !m.deleted && !['meta', 'profile', 'member_add'].includes(m.kind));
             const first = inc[Math.max(0, inc.length - u)];
-            if (first) setUnreadFrom(first.key);
+            if (first) {
+              setUnreadFrom(first.key);
+              unreadRef.current = true;
+            }
           }
         } else {
           const { list, added } = mergeLatest(msgsRef.current, page.messages);
@@ -84,6 +91,13 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
               const k = m.outgoing ? `o:${m.clientMsgId}` : m.key;
               fresh.current.add(k);
               setTimeout(() => fresh.current.delete(k), 700);
+            }
+            // messages that arrive while the window is hidden or another screen covers this chat are unread when the user returns: mark the first one and show the list from there
+            const firstIn = added.find((m) => !m.outgoing && m.seq !== null && !m.deleted && !['meta', 'profile', 'member_add', 'reaction'].includes(m.kind));
+            if (firstIn && !unreadRef.current && (!activeRef.current || (typeof document !== 'undefined' && document.visibilityState === 'hidden'))) {
+              unreadRef.current = true;
+              setUnreadFrom(firstIn.key);
+              scrollToUnread.current = true;
             }
             const lastIn = [...added].reverse().find((m) => !m.outgoing && m.kind === 'text' && m.state === 'ok');
             const txt = (lastIn?.body as { text?: string } | null)?.text;
@@ -148,6 +162,22 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
   const names = useMemo(() => new Map(chat.members.map((m) => [m.userId, m.name ?? ''] as const)), [chat.members]);
   const itemsRef = useRef(items);
   itemsRef.current = items;
+  useEffect(() => {
+    if (!scrollToUnread.current || !items.some((i) => i.t === 'unread')) return;
+    scrollToUnread.current = false;
+    const go = () => {
+      if (!menu.value) apiRef.current?.scrollToKey('unread', 48); // never under a menu the user has just opened
+    };
+    if (typeof document === 'undefined' || document.visibilityState !== 'hidden') return go();
+    // a hidden page does not run animation frames: scroll when it comes back
+    const onShow = () => {
+      if (document.visibilityState === 'hidden') return;
+      document.removeEventListener('visibilitychange', onShow);
+      go();
+    };
+    document.addEventListener('visibilitychange', onShow);
+    return () => document.removeEventListener('visibilitychange', onShow);
+  }, [items]);
 
   // ---- jump to a quoted message (reply quote tap): scroll there, loading the gap of older pages first when it is outside the window ----
   const pendingJump = useRef<{ key: string; cmid: string } | null>(null);

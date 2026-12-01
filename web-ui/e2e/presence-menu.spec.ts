@@ -38,6 +38,7 @@ test('drawer: hamburger opens the side menu, Settings opens from it, presence ca
   await expect(menu).toHaveCount(0);
   const toggle = p.getByRole('switch', { name: 'Show when I was online' });
   await expect(toggle).toHaveAttribute('aria-checked', 'true');
+  await toggle.locator('xpath=ancestor::*[.//button[contains(@class,"hint-btn")]][1]').locator('.hint-btn').first().hover();
   await expect(p.getByText('If you turn this off, you will not see when others were online either.')).toBeVisible();
   await toggle.click();
   await expect(toggle).toHaveAttribute('aria-checked', 'false');
