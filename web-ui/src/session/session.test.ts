@@ -64,6 +64,25 @@ describe('Session keys and app-lock', () => {
   }, 30_000);
 });
 
+describe('Session.refresh with a record', () => {
+  it('a locked session stays locked (no LDK appears in memory); an unlocked one keeps its LDK', async () => {
+    const store = new MemoryStore();
+    const s = await open(store);
+    await s.createKeys();
+    await s.enableAppLock('hunter2 hunter2');
+    const ldk = () => (s as unknown as { ldkKey?: CryptoKey }).ldkKey;
+    const key = ldk();
+    expect(key).toBeDefined();
+    await s.refresh();
+    expect(ldk()).toBe(key);
+    s.lock();
+    expect(ldk()).toBeUndefined();
+    await s.refresh();
+    expect(ldk()).toBeUndefined();
+    await expect(s.seal('l', new Uint8Array([1]))).rejects.toBeDefined();
+  });
+});
+
 describe('storage.persist()', () => {
   const mk = (storage: unknown) =>
     Engine.create({ store: new MemoryStore(), baseUrl: 'http://x', origin: 'http://x', env: new ManualEnv(), storage: storage as never });

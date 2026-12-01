@@ -6,7 +6,7 @@ import { ApiClient, type FetchLike } from '../api/http';
 import { browserEnv } from '../api/env';
 import type { ClientFrame, ServerFrame } from '../api/types';
 import { type ConnectionDiagnostic, type WebSocketFactory, WsClient } from '../api/ws';
-import { Session, type SessionState } from '../session/session';
+import { Session, type LockKind, type LockStatus, type SessionState } from '../session/session';
 import { sign } from '../crypto/identity';
 import { encodeInvite } from '../crypto';
 import { inlineDecryptBackend } from '../sync/decrypt';
@@ -19,8 +19,11 @@ import type { Ctx } from './ctx';
 import { InviteLinks } from './invitelinks';
 import { KeyService } from './keys';
 import { PresenceService, type PresenceInfo } from './presence';
+import { OutboxMap } from './outbox-index';
+import { ProfileSync } from './profsync';
 import { MessageService } from './messages';
 import { type FwdInfo, type MessageBody, type ReplyRef, isValidAvatar, normalizeExtras } from './body';
+import type { MoveIn, MoveOut } from './move/types';
 import type { ChatSummary, ConnectionState, DeleteChatResult, DeleteResult, EngineEvents, EngineOptions, InviteLinkView, InvitePreview, MessagePage, MessageView, SafetyInfo } from './types';
 import { type LockHandle, type LockProvider, defaultLocks, noLocks } from './locks';
 import { Emitter, KeyedMutex, Pacer, type Unsubscribe, b64, randomBytes, realTimers, unb64 } from './util';
@@ -59,7 +62,7 @@ export class Engine {
   private readonly presence: PresenceService;
   private readonly frameMu = new KeyedMutex();
   private loaded = false;
-  private gone: 'missing' | 'disabled' | null = null;
+  private gone: 'missing' | 'disabled' | 'moved' | null = null;
   private authFails = 0;
   private deleting = false;
   private loginFlight: Promise<void> | undefined;
@@ -80,9 +83,11 @@ export class Engine {
   /** True from the first acquisition attempt until stop(): the engine wants the lock (queued, promoting or active). */
   private wanted = false;
   private readonly wipeHooks = new Set<() => void | Promise<void>>();
+  private readonly origin: string;
 
   private constructor(opts: EngineOptions, session: Session, origin: string) {
     this.session = session;
+    this.origin = origin;
     this.lastSessionState = session.state;
     const timers = opts.timers ?? realTimers;
     const now = opts.now ?? Date.now;
@@ -127,7 +132,7 @@ export class Engine {
       chats: new Map(),
       members: new Map(),
       contacts: new Map(),
-      outbox: new Map(),
+      outbox: new OutboxMap(),
       drafts: new Map(),
       apply: async (ops: StoreOp[]) => {
         try {
@@ -150,10 +155,11 @@ export class Engine {
     ctx.chatsvc = new ChatService(ctx);
     ctx.archive = new ChatArchive(ctx, () => this.links);
     ctx.msgs = new MessageService(ctx);
+    ctx.profsync = new ProfileSync(ctx);
     this.ctx = ctx;
     this.links = new InviteLinks(ctx);
     this.presence = new PresenceService(ctx);
-    events.on('chats', () => this.presence.onChats());
+    events.on('chats', (p) => this.presence.onChats(p.chatIds));
     events.on('removed', ({ chatId }) => void this.links.forgetChat(chatId));
     const env = opts.env ?? browserEnv();
     ctx.o = { ...opts, env };
@@ -248,6 +254,117 @@ export class Engine {
     return { userId: this.session.userId, role: this.session.role, chatId };
   }
 
+  // ---- recovery code (docs/PROTOCOL.md section 15, docs/CLIENT-ENGINE.md) -----------------------------------------
+
+  private async afterRestore(displayName?: string): Promise<{ userId: string; role: 'admin' | 'user' }> {
+    this.setSessionState();
+    await this.load();
+    await this.acquireRole();
+    void this.requestPersistence();
+    if (displayName?.trim()) await this.setProfile({ name: displayName.trim() });
+    return { userId: this.session.userId, role: this.session.role };
+  }
+
+  /**
+   * New device with a recovery code: a fresh identity continues the account (signed by the recovery key). The device starts EMPTY (no
+   * history, no verification marks); chats arrive from the server's `chat_state` on connect. The code is consumed on the server:
+   * the UI should offer `createRecovery()` straight away. Errors: RECOVERY_CODE_INVALID (data.reason), RECOVERY_NOT_FOUND, RECOVERY_THROTTLED, OFFLINE, RECOVERY_FAILED.
+   */
+  async restoreWithCode(code: string, displayName?: string): Promise<{ userId: string; role: 'admin' | 'user' }> {
+    if (this.session.state !== 'unregistered') throw new EngineError('ALREADY_REGISTERED');
+    await this.session.restoreWithCode(this.ctx.api, code);
+    return this.afterRestore(displayName);
+  }
+
+  /** New device with the operator's one-time restore link token (`/r#token`). Peers see an ordinary key-change warning. Errors as restoreWithCode (RECOVERY_NOT_FOUND = unknown, used or expired). */
+  async restoreWithLink(token: string, displayName?: string): Promise<{ userId: string; role: 'admin' | 'user' }> {
+    if (this.session.state !== 'unregistered') throw new EngineError('ALREADY_REGISTERED');
+    await this.session.restoreWithLink(this.ctx.api, token);
+    return this.afterRestore(displayName);
+  }
+
+  private async recoveryCall<T>(f: () => Promise<T>): Promise<T> {
+    try {
+      return await f();
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      if (e.isNetwork) throw new EngineError('OFFLINE');
+      throw new EngineError(e.status === 429 ? 'RECOVERY_THROTTLED' : 'SERVER', `request failed (${e.code})`);
+    }
+  }
+
+  // ---- QR move (docs/PROTOCOL.md section 16; the logic is a lazy chunk) -----------------------------------------------
+
+  private moveHost() {
+    return {
+      ctx: this.ctx,
+      session: this.session,
+      origin: this.origin,
+      stop: () => this.stop(),
+      start: () => this.start(),
+      adopt: () => this.afterRestore().then(() => undefined),
+      setProfile: (p: { name: string; avatar?: string }) => this.setProfile(p),
+      markMoved: () => this.setAccountGone('moved'),
+      lock: async () => {
+        if (!this.locks || this.moveLock) return true;
+        this.moveLock = (await this.locks.tryAcquire('move-in')) ?? undefined; // an unregistered device holds no account lock
+        return !!this.moveLock;
+      },
+      release: () => {
+        this.moveLock?.release();
+        this.moveLock = undefined;
+      },
+    };
+  }
+  /** OLD device: scan the new phone's QR, compare the six digits, commit. Throws PASSIVE_TAB / LOCKED when the engine cannot act. */
+  async moveOut(): Promise<MoveOut> {
+    this.guard();
+    if (this.session.state !== 'ready') throw new EngineError('LOCKED');
+    return (await import('./move/old')).createMoveOut(this.moveHost());
+  }
+  /** NEW device (no account yet): shows the QR and waits; resumes an unfinished move after a reload. */
+  async moveIn(): Promise<MoveIn> {
+    return (await import('./move/new')).openMoveIn(this.moveHost());
+  }
+  private moveLock: LockHandle | undefined;
+  /** True when a move of this (still unregistered) device was started and is resumable. */
+  async movePending(): Promise<boolean> {
+    if (this.session.state !== 'unregistered') return (await this.ctx.o.store.getMeta('moveImport')) !== undefined;
+    return this.session.hasKeys && (await this.ctx.o.store.getMeta('move')) !== undefined;
+  }
+
+  /** Whether a recovery code exists for this account (`createdAt` in ms). */
+  async recoveryStatus(): Promise<{ exists: false } | { exists: true; createdAt: number }> {
+    const r = await this.recoveryCall(() => this.ctx.api.getRecovery());
+    if (!r.exists) return { exists: false };
+    const at = Date.parse(r.createdAt);
+    return { exists: true, createdAt: Number.isFinite(at) ? at : 0 };
+  }
+
+  /**
+   * Creates (or replaces) the recovery code and returns it ONCE, grouped for display (`XXXX XXXX ...`). It is never stored. With an app lock
+   * set, `lockSecret` (the PIN / passphrase) is verified first through the wrong-attempt throttle (WRONG_PASSPHRASE / LOCK_THROTTLED);
+   * without one it is BAD_ARGUMENT.
+   */
+  async createRecovery(lockSecret?: string): Promise<{ code: string }> {
+    this.guard();
+    if (this.session.appLockEnabled) {
+      if (!lockSecret) throw new EngineError('BAD_ARGUMENT', 'the app lock secret is required');
+      await this.session.verifyAppLock(lockSecret);
+    }
+    const rc = await import('../crypto/recovery');
+    const s = this.session;
+    const m = await rc.makeRecovery(s.identity.privateKey, s.userIdBytes, s.deviceIdBytes);
+    await this.recoveryCall(() => this.ctx.api.putRecovery({ locator: b64(m.locator), rkPub: b64(m.rkPub), rka: b64(m.rka), rkaSig: b64(m.rkaSig), blob: b64(m.blob) }));
+    return { code: rc.formatCode(m.code) };
+  }
+
+  /** Removes the recovery code on the server (idempotent). */
+  async deleteRecovery(): Promise<void> {
+    this.guard();
+    await this.recoveryCall(() => this.ctx.api.deleteRecovery());
+  }
+
   /** Ask the browser not to evict our storage. Guarded: missing/failing API is ignored. Returns the grant, or undefined. */
   async requestPersistence(): Promise<boolean | undefined> {
     const s = this.ctx.o.storage === undefined ? (globalThis.navigator as Navigator | undefined)?.storage : this.ctx.o.storage;
@@ -271,11 +388,32 @@ export class Engine {
   get appLockStatus(): { enabled: boolean; locked: boolean } {
     return { enabled: this.session.appLockEnabled, locked: this.session.state === 'locked' };
   }
-  enableAppLock(passphrase: string): Promise<void> {
-    return this.setAppLock({ enabled: true, passphrase });
+  /** `kind` 'pin' = exactly 6 non-trivial digits (EngineError BAD_ARGUMENT, data.reason 'format' | 'trivial'). Default 'passphrase'. */
+  enableAppLock(secret: string, opts: { kind?: LockKind } = {}): Promise<void> {
+    return this.session.enableAppLock(secret, opts);
+  }
+  /** Checks the current lock secret through the wrong-attempt throttle (WRONG_PASSPHRASE / LOCK_THROTTLED), changes nothing. */
+  verifyAppLock(secret: string): Promise<void> {
+    return this.session.verifyAppLock(secret);
+  }
+  /** Verifies the current secret (through the wrong-attempt throttle), then rewraps under the new one and kind in one write. */
+  changeAppLock(oldSecret: string, newSecret: string, kind: LockKind): Promise<void> {
+    return this.session.changeAppLock(oldSecret, newSecret, kind);
   }
   disableAppLock(passphrase: string): Promise<void> {
     return this.setAppLock({ enabled: false, passphrase });
+  }
+  /** Kind of the active lock; undefined when there is none. */
+  get appLockKind(): LockKind | undefined {
+    return this.session.lockKind;
+  }
+  /** Readable while locked: kind, wrong-attempt counter, the time the next attempt is allowed. */
+  lockStatus(): Promise<LockStatus> {
+    return this.session.lockStatus();
+  }
+  /** "Erase this device after 10 wrong attempts" (off by default). The UI performs the erase when WRONG_PASSPHRASE carries `data.erase`. */
+  setEraseAfterFailures(on: boolean): Promise<void> {
+    return this.session.setEraseAfterFailures(on);
   }
   /** Stops the engine and forgets the LDK until unlock(). */
   async lock(): Promise<void> {
@@ -564,6 +702,9 @@ export class Engine {
         if (code === 'disabled') {
           this.authFails = 0;
           this.setAccountGone('disabled');
+        } else if (code === 'device_retired') {
+          this.authFails = 0; // proven by this device's own key: it moved (or was restored) elsewhere
+          this.setAccountGone('moved');
         } else if (code === 'invalid_credentials') {
           if (++this.authFails >= ACCOUNT_GONE_AFTER) this.setAccountGone('missing');
         } else this.authFails = 0;
@@ -575,7 +716,7 @@ export class Engine {
     return this.loginFlight;
   }
 
-  private setAccountGone(reason: 'missing' | 'disabled' | null): void {
+  private setAccountGone(reason: 'missing' | 'disabled' | 'moved' | null): void {
     if (this.deleting && reason) return; // the user asked for the deletion: not news
     if (this.gone === reason) return;
     this.gone = reason;
@@ -583,7 +724,7 @@ export class Engine {
   }
 
   /** Why the server refuses this device for good ('missing' = it does not know the account, 'disabled' = turned off / deleted), or null. Clears itself if a login succeeds again. */
-  get accountGone(): 'missing' | 'disabled' | null {
+  get accountGone(): 'missing' | 'disabled' | 'moved' | null {
     return this.gone;
   }
 
@@ -638,6 +779,7 @@ export class Engine {
             this.running = false;
             return;
           }
+          if (Number.isFinite(f.serverTime) && f.serverTime > 0) this.serverTimeOffset = f.serverTime - Date.now();
           c.msgs.onConnected();
           this.presence.onConnected();
           return;
@@ -647,6 +789,7 @@ export class Engine {
         case 'pong':
           c.msgs.onPong();
           await this.afterHello();
+          void this.session.clearRestorePending();
           return;
         case 'dm':
           await c.keys.receiveDm(f);
@@ -693,7 +836,7 @@ export class Engine {
     const c = this.ctx;
     if (!c.online()) return Promise.resolve();
     return (async () => {
-      for (const chat of c.chats.values()) if (chat.state === 'active') await c.keys.distribute(chat.chatId);
+      for (const chat of c.chats.values()) if (chat.state === 'active' && c.keys.distributionOwed(chat.chatId)) await c.keys.distribute(chat.chatId);
       for (const chat of c.chats.values()) if (chat.state === 'active') await c.msgs.trySeal(chat.chatId);
       await c.keys.drainHeld();
       c.keys.flushDmAcks();
@@ -831,6 +974,12 @@ export class Engine {
     return this.ctx.chatsvc.acceptKeyChange(userId);
   }
 
+  /** Dismiss the one-time notice of `ChatSummary.moved` (persisted: it is not shown again for that move). */
+  dismissMoved(userId: string): Promise<void> {
+    this.guard();
+    return this.ctx.chatsvc.dismissMoved(userId);
+  }
+
   // ---- messages -----------------------------------------------------------------------------------------------
 
   /** Queues a text message (optionally a reply and/or a forward header); resolves with its clientMsgId once it is sealed and persisted in the outbox. */
@@ -907,14 +1056,15 @@ export class Engine {
   // ---- profile / calls -----------------------------------------------------------------------------------------
 
   async getProfile(): Promise<{ name: string; avatar?: string } | undefined> {
-    return this.ctx.store.getSetting('profile');
+    const p = await this.ctx.store.getSetting<{ name: string; avatar?: string }>('profile');
+    return p && (p.avatar === undefined ? { name: p.name } : { name: p.name, avatar: p.avatar }); // the revision counters stay internal
   }
   /** A contact's profile photo (raw base64 JPEG, validated when received), or undefined. Synchronous and cheap: use it for rendering (re-read on the `profile` event). */
   contactAvatar(userId: string): string | undefined {
     return this.ctx.contacts.get(userId)?.avatar;
   }
   /**
-   * Stores the profile and sends it (encrypted) into every active chat.
+   * Stores the profile and sends it (encrypted) into every active chat: the name everywhere, the photo at once to the most recently active chats and lazily to the rest.
    * `avatar`: undefined = keep the current photo, '' = remove it, else a raw base64 JPEG (see isValidAvatar; <= 24,000 characters).
    * Calls made while a send is running are coalesced: the chats receive the latest stored profile once more, not one message per call.
    */
@@ -923,13 +1073,7 @@ export class Engine {
     if (!p.name || p.name.length > 200) throw new EngineError('BAD_ARGUMENT', 'bad name');
     if (p.avatar !== undefined && p.avatar !== '' && !isValidAvatar(p.avatar)) throw new EngineError('BAD_ARGUMENT', 'bad avatar');
     // read-modify-write under a chain: a name-only call that overlaps a photo save must read the photo, never write the old one back
-    const write = this.profileWrites.then(async () => {
-      const cur = await this.ctx.store.getSetting<{ name: string; avatar?: string }>('profile');
-      const avatar = p.avatar === undefined ? cur?.avatar : p.avatar === '' ? undefined : p.avatar;
-      const value = avatar === undefined ? { name: p.name } : { name: p.name, avatar };
-      await this.ctx.apply([{ op: 'put', table: 'settings', value: { key: 'profile', value } }]);
-      if (avatar !== cur?.avatar) this.ctx.events.emit('profile', { userIds: [this.ctx.session.userId] });
-    });
+    const write = this.profileWrites.then(() => this.ctx.profsync.save(p)); // bumps rev / avatarRev, see profsync.ts
     this.profileWrites = write.catch(() => undefined);
     await write;
     return this.flushProfile();
@@ -947,13 +1091,18 @@ export class Engine {
       try {
         do {
           this.profileDirty = false;
-          for (const c of [...this.ctx.chats.values()]) if (c.state === 'active') await this.ctx.msgs.sendProfile(c.chatId);
+          await this.ctx.profsync.fanOut(); // light to every chat that is behind, heavy to the most recently active ones (profsync.ts)
         } while (this.profileDirty);
       } finally {
         this.profileFlight = null;
       }
     };
     return (this.profileFlight = run());
+  }
+  private serverTimeOffset = 0;
+  /** Server clock (ms): the local clock corrected by the offset the last `welcome` reported. Stored message timestamps are server time. */
+  serverNow(): number {
+    return Date.now() + this.serverTimeOffset;
   }
   /** Ephemeral call relay (opaque blob, <= 32 KiB). Returns false when offline. */
   sendCallSignal(toUser: string, callId: string, blob: Uint8Array): boolean {
@@ -991,9 +1140,9 @@ export class Engine {
   }
 
   /** Queues the (sealed) call-invite message of a 1:1 call. */
-  sendCallMessage(chatId: string, c: { callId: string; callKey: string; video: boolean }): Promise<string> {
+  sendCallMessage(chatId: string, c: { callId: string; callKey: string; video: boolean; hb?: boolean }): Promise<string> {
     this.guard();
-    return this.ctx.msgs.enqueue(chatId, { v: 1, t: 'call', callId: c.callId, callKey: c.callKey, video: c.video });
+    return this.ctx.msgs.enqueue(chatId, { v: 1, t: 'call', callId: c.callId, callKey: c.callKey, video: c.video, ...(c.hb ? { hb: 1 as const } : {}) });
   }
 
   /** ECDSA-sign `data` with this device's identity key (call signalling). */

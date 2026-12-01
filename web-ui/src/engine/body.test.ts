@@ -14,6 +14,19 @@ const media = {
   size: 10,
 };
 
+describe('call body hb (caller liveness)', () => {
+  const call = { v: 1, t: 'call', callId: 'c1', callKey: 'k', video: false };
+  it('round trips hb:1 and parses an old-style body without it', () => {
+    expect(decodeBody(encodeBody({ ...call, hb: 1 } as never))).toEqual({ ...call, hb: 1 });
+    const old = parse(call);
+    expect(old).toEqual(call);
+    expect('hb' in old!).toBe(false);
+  });
+  it('drops an invalid hb instead of rejecting the call', () => {
+    for (const bad of [0, 2, true, 'yes', null, [1], {}]) expect(parse({ ...call, hb: bad }), JSON.stringify(bad)).toEqual(call);
+  });
+});
+
 describe('reply / fwd decoding', () => {
   it('old-format messages are unchanged (no extra keys appear)', () => {
     expect(parse({ v: 1, t: 'text', text: 'hi' })).toEqual({ v: 1, t: 'text', text: 'hi' });

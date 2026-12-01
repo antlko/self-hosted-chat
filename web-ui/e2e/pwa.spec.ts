@@ -320,10 +320,23 @@ async function proxy(target: string, patchSw: (orig: string) => string): Promise
   return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, server };
 }
 
-test('8. update flow: a new version waits, "Update" activates it, old caches are removed', async ({ browser, stack, browserName }) => {
+/** The built worker as a "new deployment": another build id (so another cache name) and other bytes; `broken` adds a precache file the server does not have. */
+function deployed(orig: string, version: string, broken = false): string {
+  if (version === 'v1') return orig;
+  let out = orig.replace(/`([0-9a-f]{12})`/, (_m, id: string) => '`' + id + version + '`') + '\n//' + version;
+  if (out === orig + '\n//' + version) throw new Error('deployed(): the build id pattern no longer matches the built sw.js');
+  if (broken) {
+    const before = out;
+    out = out.split('`/,/assets/').join('`/api/__no_such_file__,/,/assets/');
+    if (out === before) throw new Error('deployed(): the precache list pattern no longer matches the built sw.js');
+  }
+  return out;
+}
+
+test('8. update flow: a new version switches on by itself, "Update" reloads into it, only the previous build is kept', async ({ browser, stack, browserName }) => {
   test.skip(browserName === 'webkit', 'covered on chromium; WebKit service-worker update timing is not deterministic in the harness');
   let version = 'v1';
-  const p = await proxy(stack.url, (orig) => (version === 'v1' ? orig : orig.replace(/`shell-\$\{(\w+)\}`/, '`shell-e2e-${$1}`') + '\n//' + version));
+  const p = await proxy(stack.url, (orig) => deployed(orig, version));
   try {
     const u = await newUser(browser, { ...stack, url: p.url } as Stack, 'Alice');
     await u.page.goto(`/setup#${stack.setupToken}`);
@@ -335,16 +348,64 @@ test('8. update flow: a new version waits, "Update" activates it, old caches are
     expect(await shells()).toHaveLength(1);
     version = 'v2'; // "deploy"
     await u.page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r?.update()));
+    // no tap needed: the worker activates itself, the page (visible, just used) waits for a quiet moment and offers the button
     await expect(u.page.getByRole('button', { name: 'Update' })).toBeVisible({ timeout: 20_000 });
-    await expect(u.page.getByText('Update available')).toBeVisible();
-    expect(await shells()).toHaveLength(2); // calm: nothing was applied by itself
+    await expect(u.page.getByText('New version ready')).toBeVisible();
+    await expect.poll(async () => u.page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => !r?.waiting && !!r?.active))).toBe(true);
+    expect(await shells()).toHaveLength(2); // the previous build stays for pages that have not reloaded yet
     const nav = u.page.waitForNavigation({ timeout: 20_000 });
     await u.page.getByRole('button', { name: 'Update' }).click();
     await nav;
     await controlled(u.page);
-    await expect.poll(shells).toEqual([expect.stringMatching(/^shell-e2e-/)]);
     await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible();
-    await expect(u.page.getByText('Update available')).toHaveCount(0);
+    await expect(u.page.getByText('New version ready')).toHaveCount(0);
+    // the next deploy keeps only the one before it: v1 is gone, v2 (what this page ran) and v3 remain
+    version = 'v3';
+    await u.page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r?.update()));
+    await expect(u.page.getByRole('button', { name: 'Update' })).toBeVisible({ timeout: 20_000 });
+    await expect.poll(async () => (await shells()).sort()).toEqual([expect.stringMatching(/v2$/), expect.stringMatching(/v3$/)]);
+  } finally {
+    p.server.closeAllConnections();
+    p.server.close();
+  }
+});
+
+test('9. a broken deploy changes nothing and the next good one still arrives', async ({ browser, stack, browserName }) => {
+  test.skip(browserName === 'webkit', 'covered on chromium; WebKit service-worker update timing is not deterministic in the harness');
+  let version = 'v1';
+  const p = await proxy(stack.url, (orig) => deployed(orig, version, version === 'broken'));
+  try {
+    const u = await newUser(browser, { ...stack, url: p.url } as Stack, 'Alice');
+    await u.page.goto(`/setup#${stack.setupToken}`);
+    await u.page.getByLabel('Your name').fill('Alice');
+    await u.page.getByRole('button', { name: 'Start' }).click();
+    await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible();
+    await controlled(u.page);
+    version = 'broken';
+    const failed = await u.page.evaluate(async () => {
+      const reg = (await navigator.serviceWorker.getRegistration())!;
+      const done = new Promise<string>((resolve) => {
+        reg.addEventListener('updatefound', () => {
+          const w = reg.installing!;
+          w.addEventListener('statechange', () => {
+            if (w.state === 'redundant' || w.state === 'installed' || w.state === 'activated') resolve(w.state);
+          });
+        });
+      });
+      await reg.update();
+      return Promise.race([done, new Promise<string>((r) => setTimeout(() => r('timeout'), 15_000))]);
+    });
+    expect(failed).toBe('redundant'); // the install was abandoned
+    await expect(u.page.getByText('New version ready')).toHaveCount(0);
+    await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible(); // still the working version
+    version = 'fixed'; // the operator redeploys
+    await u.page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r?.update()));
+    await expect(u.page.getByRole('button', { name: 'Update' })).toBeVisible({ timeout: 20_000 });
+    const nav = u.page.waitForNavigation({ timeout: 20_000 });
+    await u.page.getByRole('button', { name: 'Update' }).click();
+    await nav;
+    await controlled(u.page);
+    await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible();
   } finally {
     p.server.closeAllConnections();
     p.server.close();

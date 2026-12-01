@@ -1,5 +1,5 @@
 /** Cache logic with injected dependencies so it is unit-testable without a worker. */
-import { SHELL_KEY, cacheable, runtimeCacheName, shellCacheName, staleCaches } from './routes';
+import { SHELL_KEY, cacheable, isOurCache, runtimeCacheName, shellCacheName, staleCaches } from './routes';
 
 export interface CacheLike {
   put(req: string | Request, res: Response): Promise<void>;
@@ -24,9 +24,9 @@ export async function precache(caches: CachesLike, build: string, urls: readonly
   );
 }
 
-/** Deletes caches of other builds. */
-export async function cleanup(caches: CachesLike, build: string): Promise<string[]> {
-  const stale = staleCaches(await caches.keys(), build);
+/** Deletes caches of other builds, except the builds in `keep`. */
+export async function cleanup(caches: CachesLike, build: string, keep: readonly string[] = []): Promise<string[]> {
+  const stale = staleCaches(await caches.keys(), build, keep);
   await Promise.all(stale.map((n) => caches.delete(n)));
   return stale;
 }
@@ -42,9 +42,19 @@ export async function navigate(caches: CachesLike, build: string, fetcher: Fetch
   return fetcher(req);
 }
 
+/** Hashed files never change, so any build's copy is right: a page still running the previous build keeps finding its lazy chunks. */
+async function lookupAnyBuild(caches: CachesLike, req: Request): Promise<Response | undefined> {
+  for (const n of await caches.keys()) {
+    if (!isOurCache(n)) continue;
+    const hit = await (await caches.open(n)).match(req);
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
 /** Hashed assets are immutable: cache first, store on first use (lazy chunks), never store failures or partial content. */
 export async function asset(caches: CachesLike, build: string, fetcher: Fetcher, req: Request): Promise<Response> {
-  const hit = await lookup(caches, build, req);
+  const hit = (await lookup(caches, build, req)) ?? (await lookupAnyBuild(caches, req));
   if (hit) return hit;
   const res = await fetcher(req);
   if (cacheable(res)) await (await caches.open(runtimeCacheName(build))).put(req, res.clone());

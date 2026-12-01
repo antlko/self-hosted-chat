@@ -115,7 +115,11 @@ export interface Side {
   peers: FakePeer[];
   media: FakeStream[];
   records: { callId: string; reason: EndReason; outgoing: boolean; durationMs: number }[];
-  sentMessages: { chatId: string; body: { callId: string; callKey: string; video: boolean } }[];
+  sentMessages: { chatId: string; body: { callId: string; callKey: string; video: boolean; hb?: boolean } }[];
+  /** Local clock minus server clock is -serverOffset: `serverNow()` = local + serverOffset. */
+  serverOffset: number;
+  /** Call ids the history already has an outcome for. */
+  knownIds: Set<string>;
   mediaError: unknown;
   turnFetches: number;
   fingerprint: string;
@@ -126,6 +130,8 @@ export class Net {
   /** frames in flight: from -> to */
   queue: { from: Side; to: Side; callId: string; blob: Uint8Array }[] = [];
   dropRelay = false;
+  /** Offline: `sendRelay` returns false and nothing is delivered. */
+  offline = false;
   tap: ((f: { from: Side; to: Side; callId: string; blob: Uint8Array }) => Uint8Array | null) | null = null;
   constructor(public clock = new Clock()) {}
 
@@ -140,6 +146,8 @@ export class Net {
       records: [],
       sentMessages: [],
       mediaError: null,
+      serverOffset: 0,
+      knownIds: new Set(),
       turnFetches: 0,
       fingerprint: id === 'A' ? 'AA:11' : 'BB:22',
       creds: { username: '1:a', password: 'p', ttl: 3600, urls: ['turn:t:3478'] },
@@ -147,6 +155,8 @@ export class Net {
     };
     const deps: ManagerDeps = {
       now: this.clock.now,
+      serverNow: () => this.clock.now() + side.serverOffset,
+      known: (id) => side.knownIds.has(id),
       setTimer: this.clock.setTimer,
       clearTimer: this.clock.clearTimer,
       sendCallMessage: async (chatId, body) => {
@@ -154,6 +164,7 @@ export class Net {
       },
       sendRelay: (toUser, callId, blob) => {
         const to = this.sides.find((s) => s.id === toUser)!;
+        if (this.offline) return false;
         if (to && !this.dropRelay) this.queue.push({ from: side, to, callId, blob });
         return true;
       },
@@ -205,7 +216,7 @@ export class Net {
   /** Delivers the stored call message the caller produced to the callee (the chat path). */
   deliverCallMessage(from: Side, to: Side, opts: Partial<CallMessage> = {}): void {
     const m = from.sentMessages[from.sentMessages.length - 1]!;
-    to.mgr.onCallMessage({ chatId: m.chatId, fromUserId: from.id, callId: m.body.callId, callKey: m.body.callKey, video: m.body.video, ts: this.clock.now(), outgoing: false, direct: true, ...opts });
+    to.mgr.onCallMessage({ chatId: m.chatId, fromUserId: from.id, callId: m.body.callId, callKey: m.body.callKey, video: m.body.video, hb: m.body.hb, ts: this.clock.now(), outgoing: false, direct: true, ...opts });
   }
 }
 

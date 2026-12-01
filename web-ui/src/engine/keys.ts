@@ -198,6 +198,13 @@ export class KeyService {
 
   // ---- distribution ----------------------------------------------------------------------------
 
+  /** Cheap pre-check for hot paths: false only when the sender chain is already in memory and every target device holds it (distribute() would do nothing). */
+  distributionOwed(chatId: string): boolean {
+    const st = this.senders.get(chatId);
+    if (!st || st.start || this.c.rereadSender) return true;
+    return this.targetMembers(chatId).some((t) => !st.distributed.has(t.deviceId));
+  }
+
   /** Send our SKD to every trusted active member device that has not received this skId. No-op while offline. */
   async distribute(chatId: string): Promise<void> {
     if (!this.c.online() || !this.c.isActive()) return;
@@ -321,6 +328,8 @@ export class KeyService {
     const chat = this.c.chats.get(f.chatId);
     if (!chat) return 'hold';
     if (chat.state !== 'active') return 'drop';
+    // A `dm` frame has no server time, so a sender key from the device BEFORE a verified move can never be bounded by the move: it is not accepted
+    // (the contact's new device distributes its own key after the move).
     const mem = [...(this.c.members.get(f.chatId)?.values() ?? [])].find((m) => m.deviceId === f.from);
     if (!mem) return 'hold';
     if (mem.left) return 'drop';
@@ -390,6 +399,10 @@ export class KeyService {
       return r === 'done';
     });
     if (retry) await this.c.msgs.retryPending(f.chatId);
+  }
+
+  hasHeld(): boolean {
+    return this.held.size > 0;
   }
 
   /** Retry held dms after chats/trust changed. */

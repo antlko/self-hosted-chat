@@ -205,6 +205,7 @@ func (c *conn) readLoop() {
 			return
 		}
 		idle.Reset(c.h.o.IdleTimeout)
+		c.cl.Touch()
 		if pr := c.h.o.Presence; pr != nil {
 			pr.Activity(c.p.DeviceID)
 		}

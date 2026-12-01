@@ -27,9 +27,37 @@ One image, one Postgres, one Caddy. No accounts with anyone else, no e-mail, no 
 - **Self-hosted.** `docker compose up -d` and you own the server, the database and the keys' only home: the phones.
 - **End-to-end encrypted.** The server never sees plaintext, names, chat titles or keys. A seized or compromised server yields ciphertext.
 - **Installs like an app.** A PWA: Add to Home Screen on iOS 16.4+ and Android 7+, or install from desktop Chrome/Edge/Safari. Works offline. Needs Chrome 109+, Safari 16.4+ or Firefox 115+.
-- **Fast on weak phones.** About 70 KB of JavaScript on first load, windowed message list, search over a million messages in tens of milliseconds.
+- **Fast on weak phones.** Initial JavaScript is capped at 110 KB gzip (a CI check), windowed message list, search over a million messages in tens of milliseconds.
 - **Built for hostile networks.** No third-party CDN, fonts or analytics; no IP logging; relay-only calls; a strict CSP. See [docs/SECURITY.md](docs/SECURITY.md) for what this does and does not buy you.
 - **Your data stays yours.** All state is in named Docker volumes that survive `down`, `pull` and recreate.
+
+## Features
+
+**Privacy and security**
+- End-to-end encryption for text, photos, files, voice messages and calls. The server stores ciphertext and the minimum metadata it needs to deliver it; it never sees text, names, chat titles, file contents or keys.
+- Every message has its own key and is signed by its sender. Old keys are deleted after use (forward secrecy), and keys rotate when someone leaves or is removed.
+- Contacts are verified by the invite itself (the link carries a fingerprint of the inviter's key). A changed key blocks sending until you accept it; safety numbers and QR codes let you compare keys in person.
+- Optional app lock with a 6-digit PIN (phone-style number pad) or a passphrase. *Erase this device* wipes every chat and key.
+- No accounts with anyone else, no e-mail, no phone number. No third-party CDN, fonts, analytics or IP logging.
+
+**Messaging**
+- Direct chats and groups (up to 50 members), invited by link, QR code or code. Group members can invite others.
+- Sent / delivered / read ticks, replies, forwards, emoji, *delete for everyone*, photos, files, voice messages, profile photos.
+- Archive and delete chats, last seen and an online dot (each person can switch it off).
+- Works offline: messages you write wait in an outbox and go out when the connection returns. Search over the whole history runs on the device.
+- Voice and video calls (1:1) through your own TURN relay, with a banner so you can keep using the app during a call.
+- Interface in English, Russian and Ukrainian.
+
+**Your account**
+- Optional **recovery code**: a lost phone does not have to mean a lost account. The server never sees the code.
+- **Move to another phone by QR**, with a 6-digit check on both screens so nobody can hijack the move.
+- The admin can hand a one-time restore link to a person who lost everything. Contacts see a clear security notice when a contact's device changes.
+
+**Running it**
+- One Docker image, one Postgres, one `docker-compose.yml`; Caddy gets the certificate for you. Behind a Cloudflare Tunnel or your own reverse proxy too.
+- Installs like an app on iOS, Android and desktop (PWA), works offline, and **updates itself**: a new version is downloaded in the background and applied when it is safe (see [Updates](#updates)).
+- Invite-only registration by default, an admin screen (users, registration mode, restore links), rate limits, retention of delivered ciphertext you can tune, backups with plain `pg_dump`.
+- Web Push with no content in it, calls without opening any port when you cannot (STUN-only mode), TURN over 443 for hostile networks.
 
 ## Quick start
 
@@ -282,7 +310,7 @@ Open the site on your phone, then:
 - **Desktop Chrome/Edge:** the install icon in the address bar. Safari: File, *Add to Dock*.
 
 The app shell is cached, so it opens and reloads offline; chats come from the local store, and anything you send offline goes out
-when the connection returns.
+when the connection returns. New versions install themselves in the background ([Updates](#updates)).
 
 ## First run
 
@@ -298,7 +326,7 @@ fragment, which never reaches the server, and stops working with the first admin
 start while no admin exists. Lost it? `docker compose restart app` prints a new one. (Alternatively set `ADMIN_SETUP_TOKEN` in the
 app's environment to a value of your own.)
 
-**There is no password and no account recovery.** Your identity is a key stored in this browser. See [Security](#security-notes-for-operators).
+**There is no password.** Your identity is a key stored on this device, and by default nobody has a copy. Create a **recovery code** (Settings) so a lost phone is not a lost account, or move to a new phone with a QR code: see [Your account](#your-account-lock-recovery-and-moving-phones).
 
 ## Inviting people
 
@@ -313,43 +341,259 @@ Group invites work for several people (7 days, revocable); direct invites are si
 changes the registration mode at runtime (`invite`, `open`, `closed`), lists users, disables accounts and creates a registration
 invite that is not tied to a chat.
 
+## How the chat works
+
+If you read one section, read this one. Everything below is explained in more detail in [docs/](docs/).
+
+### The big picture
+
+Your phone does all the cryptography. The server is a **mailbox that cannot read the letters**: it accepts sealed envelopes, puts a number on them, keeps them until everyone has collected them, and tells people when new ones arrive.
+
+```mermaid
+flowchart LR
+  subgraph phones["Your devices: the web app, installed as a PWA"]
+    A["Alice<br/>keys, plaintext and the local database live only here"]
+    B["Bob"]
+  end
+  subgraph srv["Your server: docker compose"]
+    C["Caddy<br/>HTTPS and certificates"]
+    APP["app, written in Go<br/>REST + WebSocket + serves the web app"]
+    PG[("Postgres<br/>ciphertext and minimal metadata")]
+    M[("media volume<br/>encrypted files")]
+    T["coturn, optional<br/>relays call media"]
+  end
+  PUSH["Browser vendor push service<br/>FCM, APNs or Mozilla"]
+  A <-->|"HTTPS and WebSocket"| C
+  B <-->|"HTTPS and WebSocket"| C
+  C --> APP
+  APP --- PG
+  APP --- M
+  A <-.->|"call media, end-to-end encrypted"| T
+  T <-.-> B
+  APP -.->|"empty wake-up marker, no content"| PUSH
+  PUSH -.-> A
+```
+
+| The server can see | The server cannot see |
+|---|---|
+| Which accounts share a chat, when messages were sent, roughly how big they are (padded) | Message text, captions, names, chat titles, avatars |
+| Which devices are online (in memory only) | File and photo contents, voice messages |
+| Public keys | Any private key, call media, call keys |
+
+### Joining: how two people become contacts
+
+The invite is the trust anchor. It travels over a channel **you** choose (a messenger, in person, a printed QR), and the secret part stays in the URL fragment, which browsers never send to a server.
+
+```mermaid
+sequenceDiagram
+  participant A as Alice
+  participant S as Server
+  participant B as Bob
+  A->>S: create the chat and an invite
+  A-->>B: link or QR over any channel you trust
+  Note over A,B: the code holds an invite id, a secret and a fingerprint of Alice's key
+  B->>B: opens the link, types a name, creates his keys on his phone
+  B->>S: register with his public keys and the invite id
+  B->>S: ask for Alice's public key
+  S-->>B: Alice's key
+  Note over B: the key must match the fingerprint from the link, so a server that swaps keys is caught
+  B->>S: join with a proof computed from the invite secret
+  S-->>A: Bob joined, here is his public key
+  Note over A: Alice checks Bob's proof, pins his key and the chat is marked Verified
+```
+
+### Sending a message
+
+Each person in a chat has a **sender key** for that chat. Alice gives hers to every member once (sealed so only that member can open it). After that, every message costs one small step and needs no extra round trips.
+
+```mermaid
+sequenceDiagram
+  participant A as Alice's phone
+  participant S as Server
+  participant B as Bob's phone
+  Note over A: first message in a chat, or after a rotation
+  A->>A: make a new sender key
+  A->>S: the sender key, sealed to Bob's prekey and signed by Alice
+  S-->>B: kept until Bob's phone collects it, cannot be opened by the server
+  Note over A: every message
+  A->>A: pad it, encrypt with the next key of the chain, sign with the identity key
+  A->>S: envelope: opaque bytes
+  S->>S: give it a sequence number and store it
+  S-->>A: sent, so Alice sees one tick
+  S-->>B: envelope
+  B->>B: check the signature, decrypt, save to the local database
+  B->>S: ack, then read
+  S-->>A: delivered and read, so two ticks, then accent colour
+```
+
+### Offline, reconnecting and catching up
+
+Nothing is lost when a phone is offline for a day. The phone remembers the last number it saw in each chat and asks for everything newer.
+
+```mermaid
+sequenceDiagram
+  participant U as You, offline
+  participant O as Outbox on your phone
+  participant S as Server
+  U->>O: write a message
+  Note over O: encrypted once, the same bytes are re-sent until acknowledged, the tick shows a clock
+  O->>S: connection is back: hello with the last number seen in every chat
+  S-->>O: sent, now the message has a number
+  S-->>O: everything newer than your numbers, in batches
+  O->>O: decrypt and save to the local database first
+  O->>S: ack, only after it is saved
+```
+
+The server deletes a message after **everyone** in the chat has received it **and** `MESSAGE_RETENTION_DAYS` have passed. Messages nobody has collected yet are never deleted.
+
+### Photos, files and voice messages
+
+```mermaid
+flowchart LR
+  F["photo, file or voice message"] --> K["random file key"]
+  F --> CH["split into 64 KiB chunks"]
+  K --> ENC["encrypt each chunk with AES-256-GCM<br/>chunk number and 'last chunk' flag are authenticated"]
+  CH --> ENC
+  ENC --> UP["upload the ciphertext"]
+  UP --> SRV[("server stores an opaque blob")]
+  K --> MSG["the file key is sent inside the encrypted message"]
+```
+
+A truncated, reordered or extended download fails authentication instead of showing a broken picture.
+
 ## How encryption works
 
-Everything is done with the browser's WebCrypto on P-256 curves. A short, accurate version (full spec: [docs/PROTOCOL.md](docs/PROTOCOL.md)):
+Everything uses the browser's WebCrypto on P-256 curves. A short, accurate version (full spec and test vectors: [docs/PROTOCOL.md](docs/PROTOCOL.md)).
 
-```
- Alice's browser                              Server                               Bob's browser
- ---------------                              ------                               -------------
- identity key (ECDSA P-256, never leaves)                                          identity key
- signed prekey (ECDH P-256)                                                        signed prekey
+### Keys on a device
 
- per chat: a random "sender key"
-   (a hash chain; one new key per message,
-    old keys deleted = forward secrecy)
-        |
-        | sender key, sealed to each member's        stores it until Bob's           opens it with his
-        | prekey (ECDH + AES-GCM), signed  ------->  device collects it  ---------->  prekey, verifies Alice's
-        |                                            (cannot read it)                 signature
-        v
- message  ->  pad  ->  AES-256-GCM(key from chain)  ->  sign with identity key
-                                |
-                                v
-                       opaque bytes + chat id + seq + time   ---------->  verify signature, decrypt, show
-                       (what the server keeps for you)
+```mermaid
+flowchart TB
+  subgraph dev["Created on the device, never leave it"]
+    IK["Identity key<br/>ECDSA P-256<br/>signs messages, prekeys and links"]
+    SPK["Signed prekey<br/>ECDH P-256<br/>receives sealed sender keys"]
+    LDK["Local data key<br/>AES-256<br/>encrypts the on-device database"]
+  end
+  IK -->|"signs, so others can trust it"| SPK
+  IK -->|"SHA-256"| FP["Fingerprint<br/>shown as a safety number or QR"]
+  LOCK["Optional lock: 6-digit PIN or passphrase"] -->|"PBKDF2-SHA256 wraps"| LDK
 ```
 
-- **Per message:** a fresh AES-256-GCM key from a one-way chain; the message id, chat and sender are bound as authenticated data, and every message is signed by the sender's identity key.
+Private keys are non-extractable `CryptoKey` objects: page scripts can use them but not read them out.
+
+### One key per message: the sender-key chain
+
+```mermaid
+flowchart LR
+  CK0["chain key 0"] -->|"HMAC, one way"| CK1["chain key 1"]
+  CK1 -->|"HMAC, one way"| CK2["chain key 2"]
+  CK0 -->|"HMAC"| MK0["message key 0"]
+  CK1 -->|"HMAC"| MK1["message key 1"]
+  CK2 -->|"HMAC"| MK2["message key 2"]
+  MK0 -->|"HKDF"| E0["AES-256-GCM key and nonce<br/>for message 0"]
+  MK1 -->|"HKDF"| E1["for message 1"]
+  MK2 -->|"HKDF"| E2["for message 2"]
+```
+
+Each chain key is overwritten as soon as the next one exists, so a stolen phone cannot decrypt messages it has already used (**forward secrecy**). The receiver keeps a bounded list of skipped keys, so messages that arrive out of order still open.
+
+- **Per message:** a fresh AES-256-GCM key from the one-way chain; the message id, chat and sender are bound as authenticated data, and every message is signed by the sender's identity key. Messages are padded to a multiple of 256 bytes.
 - **Rotation:** a new sender key is created when someone leaves or is removed, after 7 days, and after 1000 messages.
-- **Trust:** keys are pinned on first contact (through the invite). A changed key blocks sending until you accept it; the safety number screen compares keys by number or QR.
-- **Media:** every file gets its own random key, encrypted in 64 KiB chunks (a truncated or reordered download is rejected). The key travels inside the encrypted message.
-- **On the device:** the local database is encrypted with a device key; the optional app-lock passphrase (PBKDF2-SHA256, 600k iterations) wraps it.
-- **Not implemented:** Double Ratchet (there is no post-compromise healing beyond rotation), deniability (messages are signed), multi-device in v1.
+- **Not implemented:** Double Ratchet (there is no post-compromise healing beyond rotation) and deniability (messages are signed).
+
+### Who is who: trust
+
+```mermaid
+stateDiagram-v2
+  [*] --> Verified: joined by an invite link, the link carried the key's fingerprint
+  [*] --> Unverified: key accepted without a link
+  Unverified --> Verified: you compared the safety number
+  Verified --> KeyChanged: the contact's key changed
+  Unverified --> KeyChanged: the contact's key changed
+  KeyChanged --> Unverified: you accept the new key
+  Verified --> Verified: a signed move or recovery proves it is the same person
+```
+
+Keys are pinned on first contact. A key that changes **without** a valid signed chain blocks sending until you accept it. When the person really moved to a new phone (see [Your account](#your-account-lock-recovery-and-moving-phones)), their old key signs the handover, your phone checks the chain, keeps the trust level, and shows one calm notice instead of a warning.
+
+### On the device
+
+- The local database is encrypted with a device key. With the app lock on, that key is wrapped by your PIN or passphrase (PBKDF2-SHA256, 600k iterations for a passphrase and 1M for a 6-digit PIN). Wrong guesses are rate-limited with growing waits.
+- Search index: encrypted at rest, built on the device ([docs/SEARCH.md](docs/SEARCH.md)).
+- *Erase this device* deletes every chat and key on that device.
+
+## Your account: lock, recovery and moving phones
+
+Your identity is a key stored on your phone. By default **nobody else has a copy, not even the server**, which is the point, and which is why a lost phone used to mean a lost account. Two optional features fix that without giving anything to the server.
+
+### Recovery code
+
+```mermaid
+sequenceDiagram
+  participant D as Your phone
+  participant S as Server
+  participant N as A new phone
+  Note over D: Settings, Recovery code
+  D->>D: make a random 32-character code, shown once, write it down
+  D->>S: store: a hash of a lookup value, a public recovery key, the recovery private key encrypted with the code, a signature by your identity key
+  Note over S: it cannot decrypt anything, the code never reaches it
+  Note over D: the phone is lost
+  N->>S: the code, turned into a lookup value
+  S-->>N: the encrypted recovery key
+  N->>N: decrypt it with the code, make new device keys, sign a handover link with the recovery key
+  N->>S: send the link
+  S->>S: the old device is retired, the new one becomes the account's device
+  Note over S,N: contacts receive the new key plus the signed chain, and their phones verify it
+```
+
+History does not come back (it only ever lived on the lost phone, and the server keeps no readable copy); contacts, groups and verifications do. If you have no code, the admin can create a **restore link** that works once for 24 hours; contacts then see a security warning because the admin is not you.
+
+### Move to another phone with a QR code
+
+```mermaid
+sequenceDiagram
+  participant N as New phone
+  participant S as Server, a blind relay
+  participant O as Old phone
+  N->>S: open a move session
+  N->>N: show a QR: session id and a one-time public key
+  O->>N: scan the QR with the app's own camera
+  O->>S: send the old phone's one-time public key
+  Note over N,O: both phones now know the same secret and show the same 6 digits
+  N->>S: sealed answer with the new phone's keys
+  Note over N,O: you confirm that the digits are identical on BOTH phones
+  O->>S: a signed handover link and an encrypted package: contacts, groups, verifications, profile
+  S->>S: retire the old phone and activate the new one in one step
+  N->>S: sign in and collect the package once
+  Note over O: the old phone erases itself
+```
+
+The 6-digit check is what stops a stranger who photographed your QR code from taking over: with different secrets the two screens show different digits. Message history stays on the old phone and is erased with it.
 
 ## Calls
 
 One-to-one voice and video calls. Media is WebRTC (DTLS-SRTP); the signalling that carries the keys' fingerprints is sealed and signed
 with the identity keys, so the server cannot swap them. Calls go through your own TURN relay (coturn) and hide both IP addresses by default
 (*Direct connection* in Settings trades that for latency).
+
+```mermaid
+sequenceDiagram
+  participant A as Caller
+  participant S as Server
+  participant B as Callee
+  A->>S: an encrypted call message: call id and a random call key
+  S-->>B: rings, or sends an empty push if the app is closed
+  B->>S: accept, sealed with the call key and signed
+  S-->>A: accept
+  A->>S: offer with the connection details
+  S-->>B: offer
+  B->>S: answer
+  S-->>A: answer
+  Note over A,B: the signed details contain the DTLS fingerprint, so the server cannot put itself in the middle
+  A-->>B: voice and video, encrypted end to end, through the TURN relay (IPs hidden) or directly
+```
+
+The caller keeps sending a small heartbeat while it rings, so a callee that was offline never rings for a call that is already over.
 
 ```bash
 # .env: TURN_SECRET=<openssl rand -hex 32>   COMPOSE_PROFILES=caddy,calls
@@ -382,6 +626,27 @@ Global and in-chat search runs entirely on the device. The index is encrypted at
 built in the background in a worker, resumable, and tolerant of typos and Cyrillic variants (ё/е, і/и). Measured on a synthetic 1,000,000-message
 corpus: query p95 about 12 ms on a laptop and about 46 ms with a 4x CPU slowdown, 22 MB on disk ([docs/SEARCH.md](docs/SEARCH.md)).
 
+## Updates
+
+**The app updates itself.** After you run `docker compose pull && docker compose up -d`, every installed phone picks up the new version without anyone tapping anything:
+
+```mermaid
+flowchart TD
+  D["You deploy a new image"] --> C["The app looks for a new version: on every start, when you come back to it, when the network returns, every 30 minutes while it is open"]
+  C -->|"same version"| N["nothing to do"]
+  C -->|"new version"| I["download the whole new app into a separate cache"]
+  I -->|"any file fails or the server is half-deployed"| R["install is abandoned, the current version keeps working, the check is simply repeated later"]
+  I -->|"complete"| A["the new version switches on by itself, no tap and no help from the old page"]
+  A --> P{"safe moment?"}
+  P -->|"a call, a voice recording or the first-run screens are open"| W["wait, a small 'New version ready' bar with an Update button stays on screen"]
+  W --> P
+  P -->|"the app has been in the background for 2 seconds, or you have been idle for 45 seconds"| L["reload into the new version, drafts and chats are kept"]
+```
+
+**A broken release does not trap anyone.** The check does not depend on the page being healthy: the switch-over is done by the service worker itself, so a version that crashes on start is replaced the next time the app looks for an update, as soon as you deploy a fixed image. A half-downloaded or failed update never replaces the working version, and it is retried automatically. If two reloads would follow each other within 30 seconds, the automatic one is skipped (no reload loops) and the *Update* button stays.
+
+**Trade-off, stated plainly.** Because updates are automatic, whoever controls your server can ship new code to installed apps without anyone tapping *Update*. A web app always trusts the server that serves it ([Security notes](#security-notes-for-operators)); automatic updates just remove the grace period that a manual button used to give. Run the server you trust, pin `APP_TAG`, and read [docs/SECURITY.md](docs/SECURITY.md) section 3.
+
 ## Backups and upgrades
 
 All state is in named volumes: `chat_pgdata` (Postgres 17), `chat_media` (encrypted uploads), `caddy_data` (certificates), `caddy_config`.
@@ -403,7 +668,7 @@ docker run --rm -v chat_media:/data -v "$PWD":/in:ro alpine tar xzf /in/chat-med
 `scripts/verify-compose.sh` runs exactly this dump, restores it into a second database and compares the rows.
 
 **Upgrade:** `docker compose pull && docker compose up -d`. Migrations run at startup; only the app container is replaced and the
-database and media stay. Take a dump first for major releases. `docker compose up -d` after `pull` never touches the volumes.
+database and media stay. Installed apps then update themselves ([Updates](#updates)). Take a dump first for major releases. `docker compose up -d` after `pull` never touches the volumes.
 
 **Postgres major upgrade (17 to 18 and later):** the image is pinned to 17 because data directories are not compatible across majors.
 Dump with the old version, stop the stack (`docker compose down`, never `-v`), point `postgres` at the new image and at a **new,
@@ -458,8 +723,8 @@ The short list; the full threat model and a hardening checklist are in [docs/SEC
 - **Logs.** The app logs no IP addresses and Caddy's access log is discarded. Docker's own log driver and your host still see what you configure them to. The container log shows the admin setup link until the first admin registers; finish setup right away (see [docs/SECURITY.md](docs/SECURITY.md)).
 - **Retention.** Ciphertext is deleted after delivery to everyone plus `MESSAGE_RETENTION_DAYS`. Lower it if you can.
 - **What the server can see:** who talks to whom (account and chat ids), when, how big (padded) messages and files are, which devices are online, and IPs on the network layer. **What it cannot see:** message text, names, titles, file contents, keys.
-- **A web app trusts its server for code.** A malicious or compromised server can serve modified JavaScript. Mitigations (a strict CSP, which is the main defence; Trusted Types, which only browsers that implement `require-trusted-types-for` enforce, currently the Chromium-based ones, so it is not enforced everywhere; no third-party code, an installed app that updates only when you tap Update) reduce but do not remove this. Run the server you trust, from the image you built or verified.
-- **One device per account, no recovery.** A lost phone is a lost account in v1.
+- **A web app trusts its server for code.** A malicious or compromised server can serve modified JavaScript. Mitigations (a strict CSP, which is the main defence; Trusted Types, which only browsers that implement `require-trusted-types-for` enforce, currently the Chromium-based ones, so it is not enforced everywhere; no third-party code, an installed app that downloads a new version completely before switching to it) reduce but do not remove this. Updates are automatic, so a compromised server can also replace the code of installed apps without a tap; see [Updates](#updates). Run the server you trust, from the image you built or verified.
+- **One active device per account.** Without a recovery code a lost phone is a lost account; with one (or an admin restore link), or by moving with a QR code while you still have the old phone, you continue on a new device. Message history never leaves the phone it was received on.
 - **Seized or sold phone:** Settings, *Erase this device* deletes every chat and key on that device (the server keeps ciphertext until retention removes it). Limits: [docs/SECURITY.md](docs/SECURITY.md).
 - **Browser floor.** The build targets Chrome 109+, Safari 16.4+ and Firefox 115+. Android 7 phones qualify only if they can still update Chrome through Google Play to such a version; otherwise the app will not run there.
 - Third-party licences: [THIRD-PARTY.md](THIRD-PARTY.md).
@@ -505,8 +770,9 @@ What each feature is tested with: [docs/TESTING.md](docs/TESTING.md). Releasing 
 - [x] Photos, files, voice messages
 - [x] Global and in-chat search
 - [x] 1:1 voice and video calls, push notifications, installable PWA
-- [ ] Link another device by QR (multi-device)
-- [ ] Encrypted key backup, so a lost phone is not a lost account
+- [x] Move to another phone by QR, recovery code, admin restore link, PIN app lock, automatic updates
+- [ ] Several devices at once on one account (multi-device)
+- [ ] Message history that follows you to a new phone
 - [ ] Group calls
 - [ ] Message editing and deletion, disappearing messages
 - [ ] Independent security audit

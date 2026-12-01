@@ -1,15 +1,36 @@
 import { signal } from '@preact/signals';
+import { isBusy } from './busy';
+import { createUpdater, type Updater } from './updater';
 
-/** True while a new version is installed and waiting; the UI offers "Update". */
+/** True while a new version is active in the worker but this page still runs the old code; the UI offers "Update". */
 export const updateReady = signal(false);
 
-let waiting: ServiceWorker | null = null;
 let hadController = false;
-let reloading = false;
+
+const updater: Updater = createUpdater(
+  {
+    now: Date.now,
+    busy: isBusy,
+    hidden: () => document.visibilityState === 'hidden',
+    reload: () => location.reload(),
+    setTimer: (fn, ms) => setTimeout(fn, ms),
+    clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
+    store: (() => {
+      try {
+        return sessionStorage;
+      } catch {
+        return undefined;
+      }
+    })(),
+  },
+  (v) => {
+    updateReady.value = v;
+  },
+);
 
 /** "Erase this device" unregisters the worker; that must not reload the page half way through the wipe. */
 export function suppressUpdateReload(): void {
-  reloading = true;
+  updater.stop();
 }
 
 interface TT {
@@ -32,54 +53,62 @@ function scriptURL(): string {
   return '/sw.js';
 }
 
-function track(reg: ServiceWorkerRegistration): void {
-  const check = (): void => {
-    if (reg.waiting && navigator.serviceWorker.controller) {
-      waiting = reg.waiting;
-      updateReady.value = true;
-    }
-  };
-  check();
-  reg.addEventListener('updatefound', () => {
-    const w = reg.installing;
-    w?.addEventListener('statechange', () => {
-      if (w.state === 'installed') check();
-    });
-  });
+/** A worker left waiting by an older build of this app (it had no self-activation): activate it now. */
+function activateWaiting(reg: ServiceWorkerRegistration): void {
+  if (reg.waiting && navigator.serviceWorker.controller) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
 }
 
-/** Registers /sw.js (production only). Safe to call when service workers are unavailable. */
+export const CHECK_MIN_MS = 10 * 60_000;
+export const CHECK_EVERY_MS = 30 * 60_000;
+
+/**
+ * Registers /sw.js (production only). Safe to call when service workers are unavailable.
+ * The new version is looked for on every start (the browser does it on navigation), when the app returns to the foreground
+ * (at most every 10 min), when the network comes back and every 30 min while the page is open. A failed check or a failed install
+ * changes nothing and is simply tried again at the next trigger, so a bad deploy followed by a fixed one still reaches every client.
+ */
 export async function registerSW(): Promise<ServiceWorkerRegistration | null> {
   if (!('serviceWorker' in navigator) || !import.meta.env.PROD) return null;
-  hadController = !!navigator.serviceWorker.controller;
+  // a hard reload (Shift-reload) leaves the page without a controller although a worker is active: its first controllerchange is a real update
+  hadController = !!navigator.serviceWorker.controller || !!(await navigator.serviceWorker.getRegistration().catch(() => undefined))?.active;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    // first install claims the page: not an update. A real update (we asked for it) reloads once into the new version.
+    // first install claims the page: not an update. A real update (the worker activated itself) reloads at a safe moment.
     if (!hadController) {
       hadController = true;
       return;
     }
-    if (reloading) return;
-    reloading = true;
-    location.reload();
+    updater.pending();
   });
+  for (const ev of ['pointerdown', 'keydown', 'touchstart', 'wheel'] as const) document.addEventListener(ev, () => updater.activity(), { passive: true, capture: true });
   try {
     const reg = await navigator.serviceWorker.register(scriptURL() as string, { scope: '/', updateViaCache: 'none' });
-    track(reg);
-    // long-lived sessions: look for a new version when the app comes back to the foreground (at most hourly)
-    let last = Date.now();
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && Date.now() - last > 3_600_000) {
-        last = Date.now();
-        void reg.update().catch(() => undefined);
-      }
+    activateWaiting(reg);
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w?.addEventListener('statechange', () => {
+        if (w.state === 'installed') activateWaiting(reg);
+      });
     });
+    let last = Date.now();
+    const check = (): void => {
+      last = Date.now();
+      void reg.update().catch(() => undefined);
+    };
+    document.addEventListener('visibilitychange', () => {
+      updater.visibility();
+      if (document.visibilityState === 'visible' && Date.now() - last > CHECK_MIN_MS) check();
+    });
+    window.addEventListener('online', check);
+    setInterval(() => {
+      if (document.visibilityState === 'visible') check();
+    }, CHECK_EVERY_MS);
     return reg;
   } catch {
     return null;
   }
 }
 
-/** The user tapped "Update": activate the waiting worker; controllerchange reloads. */
+/** The user tapped "Update": reload into the new version now. */
 export function applyUpdate(): void {
-  waiting?.postMessage({ type: 'SKIP_WAITING' });
+  updater.now();
 }

@@ -36,6 +36,7 @@ async function signUp(u: Awaited<ReturnType<typeof newUser>>, stackUrlToken: str
   await u.ctx.addInitScript((seedInstall) => {
     if (localStorage.getItem('lang') === null) localStorage.setItem('lang', 'en');
     if (seedInstall) localStorage.setItem('install-asked', '1'); // the install step has its own test
+    localStorage.setItem('lock-asked', '1'); // so has the "Protect this app" step (pin.spec.ts)
   }, install !== 'event');
   await u.page.goto(`/setup#${stackUrlToken}`);
   await u.page.getByLabel('Your name').fill('Alice');

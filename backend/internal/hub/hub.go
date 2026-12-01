@@ -2,8 +2,11 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"sync"
+	"sync/atomic"
+	"time"
 )
 
 // Client is one live connection. Send never blocks: a full queue closes the client (it resyncs on reconnect).
@@ -14,12 +17,24 @@ type Client struct {
 	once             sync.Once
 	onClose          func()
 	seq              uint64
+	lastIn           atomic.Int64 // unix nanoseconds of the last inbound frame (or of the creation)
 }
 
 // NewClient creates a client with a queue of queueLen frames; onClose (optional) runs once when closed.
 func NewClient(userID, deviceID string, queueLen int, onClose func()) *Client {
-	return &Client{UserID: userID, DeviceID: deviceID, out: make(chan []byte, queueLen), done: make(chan struct{}), onClose: onClose}
+	c := &Client{UserID: userID, DeviceID: deviceID, out: make(chan []byte, queueLen), done: make(chan struct{}), onClose: onClose}
+	c.lastIn.Store(time.Now().UnixNano())
+	return c
 }
+
+// Touch records an inbound frame from the client (the connection read loop calls it for every frame, pings included).
+func (c *Client) Touch() { c.lastIn.Store(time.Now().UnixNano()) }
+
+// TouchAt is Touch with an explicit time (tests).
+func (c *Client) TouchAt(t time.Time) { c.lastIn.Store(t.UnixNano()) }
+
+// Silent reports whether no frame has arrived from the client for at least d.
+func (c *Client) Silent(d time.Duration) bool { return time.Since(time.Unix(0, c.lastIn.Load())) >= d }
 
 // Out is the queue the connection's writer drains.
 func (c *Client) Out() <-chan []byte { return c.out }
@@ -79,7 +94,13 @@ type Hub struct {
 	// connection / loses their last one (presence, docs/decisions/ADR-003-presence.md). They must not block.
 	OnFirstConn func(userID string)
 	OnLastConn  func(userID string)
+	// CallStale (0 = off) is how long a connection may be silent (no inbound frame, the client pings every 25 s) before `call`
+	// frames treat it as not there: such a socket is half dead or a throttled background tab, a ring on it would never be heard.
+	// The frame is still delivered to it, and OnOffline (the push) fires when no connection is fresh.
+	CallStale time.Duration
 }
+
+var callFramePrefix = []byte(`{"t":"call"`)
 
 // DefaultMaxPerUser is the default per-user connection cap.
 const DefaultMaxPerUser = 5
@@ -153,11 +174,34 @@ func (h *Hub) snapshot(userID string) []*Client {
 func (h *Hub) SendUser(userID string, b []byte, except *Client) int {
 	n := 0
 	cs := h.snapshot(userID)
-	if len(cs) == 0 && h.OnOffline != nil {
+	if h.OnOffline != nil && (len(cs) == 0 || (h.CallStale > 0 && bytes.HasPrefix(b, callFramePrefix) && h.allSilent(cs))) {
 		h.OnOffline(userID, b)
 	}
 	for _, c := range cs {
 		if c != except && c.Send(b) {
+			n++
+		}
+	}
+	return n
+}
+
+func (h *Hub) allSilent(cs []*Client) bool {
+	for _, c := range cs {
+		if !c.Silent(h.CallStale) {
+			return false
+		}
+	}
+	return true
+}
+
+// OnlineForCall is Online for call pushes: connections silent for CallStale do not count.
+func (h *Hub) OnlineForCall(userID string) int {
+	if h.CallStale <= 0 {
+		return h.Online(userID)
+	}
+	n := 0
+	for _, c := range h.snapshot(userID) {
+		if !c.Silent(h.CallStale) {
 			n++
 		}
 	}
@@ -191,6 +235,15 @@ func (h *Hub) SendDevice(userID, deviceID string, b []byte) int {
 func (h *Hub) DropUser(userID string) {
 	for _, c := range h.snapshot(userID) {
 		c.Close()
+	}
+}
+
+// DropUserExceptDevice closes the connections of a user that do not belong to keepDevice (a retired device's sockets).
+func (h *Hub) DropUserExceptDevice(userID, keepDevice string) {
+	for _, c := range h.snapshot(userID) {
+		if c.DeviceID != keepDevice {
+			c.Close()
+		}
 	}
 }
 

@@ -5,7 +5,6 @@ import { goBack, navigate, parse, path } from '../../app/router';
 import { toast } from '../../app/toast';
 import type { ChatSummary } from '../../engine';
 import { plural, t } from '../../i18n';
-import { Avatar } from '../../ui/Avatar';
 import { IconBack, IconShare, IconShield } from '../../ui/Icons';
 import type { VListApi } from '../../ui/VirtualList';
 import { headerActions } from '../../ui/extensions';
@@ -14,7 +13,11 @@ import { openDeleteChatDialog } from '../chats/rowMenu';
 import { ar } from '../chats/archiveStrings';
 import { isUnreachable } from '../chats/ConnBar';
 import { usePresenceText } from './usePresenceText';
+import { Marquee } from '../../ui/Marquee';
+import { PresenceAvatar } from '../../ui/PresenceAvatar';
 import { MessageList } from './MessageList';
+import { MovedNotice } from './MovedNotice';
+import { PendingNotice } from './PendingNotice';
 
 export function isVerified(chat: ChatSummary): boolean {
   const others = chat.members.filter((m) => !m.self && !m.left);
@@ -69,10 +72,10 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
           <IconBack />
         </button>
         <button type="button" class="who" onClick={() => navigate(`/c/${encodeURIComponent(chatId)}/info`)}>
-          <Avatar id={chatId} name={title} size={40} src={peerAvatarSrc(peer)} />
+          <PresenceAvatar peerId={peer} id={chatId} name={title} size={40} src={peerAvatarSrc(peer)} />
           <span class="who-text">
             <span class="who-title"><bdi>{title}</bdi></span>
-            <span class="who-status">{statusLine(chat, conn, presence)}</span>
+            <span class="who-status"><Marquee text={statusLine(chat, conn, presence)} /></span>
           </span>
         </button>
         <div class="header-actions">
@@ -103,6 +106,8 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
           </div>
         )}
       </div>
+      {!blocked && <MovedNotice chat={chat} />}
+      {!blocked && <PendingNotice chat={chat} />}
       {blocked ? (
         <div class="banner" role="alert">
           <span class="banner-text">{t('chat.keyChanged', { name: blockedName })}</span>

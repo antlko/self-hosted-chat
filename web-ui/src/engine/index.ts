@@ -1,6 +1,8 @@
 export { Engine, createEngine, type OnboardInput } from './engine';
 export * from './types';
 export * from './errors';
+export type { LockKind, LockStatus } from '../session/session';
+export { pinProblem, PIN_LEN, type PinProblem } from '../session/pin';
 export { type MessageBody, type MessageKind, type TextBody, type MetaBody, type ProfileBody, type MemberAddBody, type CallBody, type PhotoBody, type FileBody, type VoiceBody, type DeleteBody, type ReplyRef, type FwdInfo, PREVIEWABLE, DELETABLE, mediaIdsOf, sanitizeFwdName, MAX_FWD_NAME, isValidAvatar, AVATAR_MAX_B64 } from './body';
 export { ManualEnv, browserEnv, type EnvSources } from '../api/env';
 export { type FetchLike } from '../api/http';
@@ -10,3 +12,4 @@ export { outgoingStatus, type StatusMember } from '../sync/status';
 export { MemoryStore } from '../store/memory';
 export { openIdbStore } from '../store/idb';
 export type { LocalStore } from '../store/types';
+export type { MoveFailure, MoveIn, MoveInState, MoveOut, MoveOutState, MoveReadiness } from './move/types';

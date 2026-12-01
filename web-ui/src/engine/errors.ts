@@ -3,7 +3,8 @@ export type EngineErrorCode =
   | 'NOT_REGISTERED' // no identity yet: call onboard()
   | 'ALREADY_REGISTERED'
   | 'LOCKED' // app-lock enabled and not unlocked
-  | 'WRONG_PASSPHRASE'
+  | 'WRONG_PASSPHRASE' // wrong passphrase or PIN; data {failures, nextAllowedAt, erase}
+  | 'LOCK_THROTTLED' // too many wrong attempts: refused without running the KDF; data {until, failures}
   | 'BAD_INVITE' // malformed invite code
   | 'INVITE_INVALID' // expired / revoked / used / unknown
   | 'INVITE_FP_MISMATCH' // inviter key does not match the fingerprint prefix in the code: HARD STOP
@@ -18,6 +19,11 @@ export type EngineErrorCode =
   | 'NOT_GROUP'
   | 'MESSAGE_TOO_LARGE'
   | 'BAD_ARGUMENT'
+  | 'RECOVERY_CODE_INVALID' // the typed recovery code is malformed (checked offline); data {reason: 'empty'|'length'|'chars'|'checksum', got?, at?}
+  | 'RECOVERY_NOT_FOUND' // the server does not know this code (or the link): deliberately generic, never says which
+  | 'RECOVERY_THROTTLED' // 429: too many attempts, try later
+  | 'RECOVERY_FAILED' // the server refused the final step; data {code, status}
+  | 'MOVE_FAILED' // QR move (docs/PROTOCOL.md 16): data {reason: MoveFailure, missing?: 'offline'|'syncing'|'outbox'}
   | 'AUTH' // session could not be (re)established
   | 'OFFLINE' // network unreachable for a REST call
   | 'SERVER' // unexpected server answer

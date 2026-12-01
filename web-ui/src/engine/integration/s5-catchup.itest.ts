@@ -34,16 +34,23 @@ describe.skipIf(!!skipReason())('S5: B offline while A sends 1200 messages (catc
     b.env.fireOnline();
     await waitFor('B received all', async () => (await b.engine.loadLatest(chatId, 1)).messages.at(-1)?.body !== undefined && (await b.texts(chatId)).length === N, 90_000, 200);
 
-    const all: string[] = [];
-    let page = await b.engine.loadLatest(chatId, 200);
-    const stepsNewestFirst: string[][] = [];
-    for (;;) {
-      stepsNewestFirst.push(page.messages.filter((m) => m.kind === 'text').map((m) => (m.body as { text: string }).text));
-      if (!page.hasMore) break;
-      page = await b.engine.loadBefore(chatId, page.messages[0]!.seq!, 200);
-    }
-    for (const s of stepsNewestFirst.reverse()) all.push(...s);
-    expect(all).toEqual(expected); // pagination API: contiguous, ordered, nothing duplicated
+    // The chat order is the order the server stored the frames in. A frame the server refuses (`rate_limited` when the machine is slow and
+    // frames arrive in a burst) is retried later and lands after frames that were already in flight, so the SEND order is not a guarantee.
+    // What must hold: nothing lost, nothing duplicated, and the receiver pages exactly the sequence the server stored (= what the sender sees).
+    const pageAll = async (cl: typeof a): Promise<string[]> => {
+      const stepsNewestFirst: string[][] = [];
+      let page = await cl.engine.loadLatest(chatId, 200);
+      for (;;) {
+        stepsNewestFirst.push(page.messages.filter((m) => m.kind === 'text').map((m) => (m.body as { text: string }).text));
+        if (!page.hasMore) break;
+        page = await cl.engine.loadBefore(chatId, page.messages[0]!.seq!, 200);
+      }
+      return stepsNewestFirst.reverse().flat();
+    };
+    const sentOrder = await pageAll(a);
+    expect([...sentOrder].sort()).toEqual([...expected].sort()); // every message exactly once on the sender's side
+    const all = await pageAll(b);
+    expect(all).toEqual(sentOrder); // pagination API: contiguous, in the server's order, nothing duplicated
 
     // paging: first page came with hello, the rest was pulled with sync_more; the server sent <= 500 per page
     const pages = b.net.inbound.filter((f) => f.t === 'msgs');

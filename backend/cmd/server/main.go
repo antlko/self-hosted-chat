@@ -110,6 +110,7 @@ func run() error {
 		slog.Warn("PUSH_TEST_ALLOW_PRIVATE_TARGETS is set: the push SSRF guard is DISABLED (tests only, never in production)")
 	}
 	liveHub := hub.New()
+	liveHub.CallStale = 35 * time.Second // a socket silent that long (client pings every 25 s) does not stop the call push
 	pushSvc := push.New(ctx, push.Options{Pool: pool, Hub: liveHub, VAPID: vapid, AllowPrivateTargets: env("PUSH_TEST_ALLOW_PRIVATE_TARGETS") == "1"})
 	liveHub.OnOffline = pushSvc.HubHook
 	apiSrv := api.New(api.Config{

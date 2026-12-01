@@ -12,6 +12,13 @@ const NonceTTL = 60 * time.Second
 
 const maxNonces = 100_000
 
+// RecoveryNonceTTL is how long a recovery challenge stays valid; the recovery store holds far fewer entries (it is rate limited
+// to 50 issues per hour globally).
+const (
+	RecoveryNonceTTL = 5 * time.Minute
+	maxRecoveryNonce = 10_000
+)
+
 type nonceEntry struct {
 	device  string
 	expires time.Time
@@ -31,11 +38,18 @@ type NonceStore struct {
 	head  int
 	Now   func() time.Time
 	limit int
+	ttl   time.Duration
 }
 
 // NewNonceStore creates a store using the wall clock.
 func NewNonceStore() *NonceStore {
-	return &NonceStore{m: map[string]nonceEntry{}, Now: time.Now, limit: maxNonces}
+	return &NonceStore{m: map[string]nonceEntry{}, Now: time.Now, limit: maxNonces, ttl: NonceTTL}
+}
+
+// NewRecoveryNonceStore creates the store for recovery challenges (TTL 5 minutes). It is a SEPARATE instance from the login
+// store: a nonce issued by one can never be consumed at the other, and the binding is the locator hash instead of a device id.
+func NewRecoveryNonceStore() *NonceStore {
+	return &NonceStore{m: map[string]nonceEntry{}, Now: time.Now, limit: maxRecoveryNonce, ttl: RecoveryNonceTTL}
 }
 
 // Len reports the number of queued nonces (tests).
@@ -61,7 +75,7 @@ func (s *NonceStore) Issue(deviceID string) (nonce []byte, ok bool) {
 		return nil, false
 	}
 	k := base64.RawURLEncoding.EncodeToString(b)
-	exp := now.Add(NonceTTL)
+	exp := now.Add(s.ttl)
 	s.m[k] = nonceEntry{deviceID, exp}
 	s.q = append(s.q, queued{k, exp})
 	return b, true

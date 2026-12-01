@@ -86,6 +86,12 @@ export class MemoryStore implements LocalStore {
     this.assertOpen();
     return [...this.t<MemberRecord>('members').values()].filter((m) => m.chatId === chatId).map(clone);
   }
+  async listAllMembers(): Promise<Map<string, MemberRecord[]>> {
+    this.assertOpen();
+    const out = new Map<string, MemberRecord[]>();
+    for (const m of this.t<MemberRecord>('members').values()) (out.get(m.chatId) ?? out.set(m.chatId, []).get(m.chatId)!).push(clone(m));
+    return out;
+  }
   async listContacts(): Promise<ContactRecord[]> {
     this.assertOpen();
     return [...this.t<ContactRecord>('contacts').values()].map(clone);

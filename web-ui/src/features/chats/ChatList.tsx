@@ -12,6 +12,9 @@ import { ConnBar } from './ConnBar';
 
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+/** Only the first rows are animated (about two screens): FLIP reads the layout of every row it is given, and reorders happen at the top. */
+const FLIP_ROWS = 40;
+
 /** Chat list, newest activity first. Reordering is animated with FLIP (transform only). */
 export function ChatList() {
   const list = mainChats.value;
@@ -27,7 +30,7 @@ export function ChatList() {
   useLayoutEffect(() => {
     const el = ul.current;
     if (!el) return;
-    const items = [...el.children].map((li) => ({ id: (li as HTMLElement).dataset.id!, el: li as HTMLElement }));
+    const items = [...el.children].slice(0, FLIP_ROWS).map((li) => ({ id: (li as HTMLElement).dataset.id!, el: li as HTMLElement }));
     flip.current.play(items);
   }, [order]);
 

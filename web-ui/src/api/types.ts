@@ -27,6 +27,38 @@ export interface RegisterResponse {
   role: 'admin' | 'user';
 }
 
+/** docs/PROTOCOL.md section 15; every binary field is unpadded base64url. */
+export interface PutRecoveryRequest {
+  locator: string;
+  rkPub: string;
+  rka: string;
+  rkaSig: string;
+  blob: string;
+}
+export type RecoveryStatusResponse = { exists: false } | { exists: true; createdAt: string };
+export interface RecoveryStartResponse {
+  userId: string;
+  activeDeviceId: string;
+  blob: string;
+  nonce: string;
+}
+export interface RecoveryCompleteRequest {
+  locator: string;
+  nonce: string;
+  link: string;
+  linkSig: string;
+  recoverySig: string;
+  deviceId: string;
+  identityPub: string;
+  spk: WireSpk;
+}
+export interface RestoreCompleteRequest {
+  token: string;
+  deviceId: string;
+  identityPub: string;
+  spk: WireSpk;
+}
+
 export interface MeResponse {
   userId: string;
   deviceId: string;
@@ -66,6 +98,17 @@ export interface WireMember {
   joinProof?: string;
   invitedBy?: string;
   left: boolean;
+  /** Signed continuity links (oldest first, at most 8) from older keys of this user to the announced one; absent when none. Evaluation-time only, never persisted. */
+  links?: WireLink[];
+}
+
+/** docs/PROTOCOL.md section 14; every binary field is unpadded base64url. */
+export interface WireLink {
+  kind: 'move' | 'recovery';
+  link: string;
+  sig: string;
+  rka?: string;
+  rkaSig?: string;
 }
 
 export interface ChatStateFrame {

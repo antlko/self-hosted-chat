@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { settingsTarget } from '../../app/drawer';
-import { appLock, engine } from '../../app/state';
+import { unconfirmedCode } from '../../app/recovery';
+import { connection, engine } from '../../app/state';
 import { chooseLang, chooseTheme, theme, type Theme } from '../../app/prefs';
 import { toast } from '../../app/toast';
-import { EngineError } from '../../engine';
 import { type Lang, lang, t } from '../../i18n';
 import { Lazy } from '../../ui/Lazy';
 import { Screen } from '../../ui/Screen';
@@ -13,6 +13,7 @@ import { openOverlay } from '../../ui/overlays';
 import { deleteAccountAndErase, eraseThisDevice, signOutKeepingAccount } from '../../app/erase';
 import { PhotoControl } from '../profile/PhotoControl';
 import { ActiveInvites } from './ActiveInvites';
+import { AppLock } from './AppLock';
 import { PresenceToggle } from './PresenceToggle';
 import { settingsItems } from './slots';
 
@@ -73,77 +74,68 @@ function NameField() {
   );
 }
 
-function AppLock() {
-  const enabled = appLock.value.enabled;
-  const [mode, setMode] = useState<'idle' | 'set' | 'change' | 'off'>('idle');
-  const [oldP, setOldP] = useState('');
-  const [newP, setNewP] = useState('');
-  const [err, setErr] = useState('');
-  const reset = () => {
-    setMode('idle');
-    setOldP('');
-    setNewP('');
-    setErr('');
-  };
-  const run = async (e: Event) => {
-    e.preventDefault();
-    try {
-      if (mode === 'set') await engine.enableAppLock(newP);
-      else if (mode === 'off') await engine.disableAppLock(oldP);
-      else if (mode === 'change') {
-        await engine.disableAppLock(oldP);
-        await engine.enableAppLock(newP);
-      }
-      appLock.value = { enabled: mode !== 'off' };
-      reset();
-    } catch (x) {
-      setErr(x instanceof EngineError && x.code === 'WRONG_PASSPHRASE' ? t('lock.wrong') : t('on.err.generic'));
-    }
-  };
-  if (mode !== 'idle') {
-    return (
-      <form class="stack" onSubmit={run}>
-        {mode !== 'set' && <input class="input" type="password" autocomplete="current-password" aria-label={t('lock.pass')} placeholder={t('lock.pass')} autofocus value={oldP} onInput={(e) => setOldP((e.target as HTMLInputElement).value)} />}
-        {mode !== 'off' && <input class="input" type="password" autocomplete="new-password" aria-label={t('lock.new')} placeholder={t('lock.new')} autofocus={mode === 'set'} value={newP} onInput={(e) => setNewP((e.target as HTMLInputElement).value)} />}
-        {err && <p class="error" role="alert">{err}</p>}
-        <span class="confirm">
-          <button type="submit" class="btn primary" disabled={(mode !== 'set' && !oldP) || (mode !== 'off' && !newP)}>
-            {t('common.save')}
-          </button>
-          <button type="button" class="btn text" onClick={reset}>
-            {t('common.cancel')}
-          </button>
-        </span>
-      </form>
-    );
-  }
-  return enabled ? (
-    <div class="stack">
-      <button type="button" class="btn secondary" onClick={() => setMode('change')}>{t('lock.change')}</button>
-      <button type="button" class="btn secondary" onClick={() => setMode('off')}>{t('lock.off')}</button>
-      <button type="button" class="btn secondary" onClick={() => void engine.lock()}>{t('lock.now')}</button>
+type RecState = 'loading' | 'none' | 'has' | 'unknown';
+
+/** The "Move to another device" flow (lazy chunk) in the same frame as the erase warning. */
+function MoveDialog({ close }: { close: () => void }) {
+  return (
+    <div class="erase-dialog">
+      <div class="card">
+        <Lazy load={() => import('../move/OldDevice')} pick={(m) => m.OldDevice} onClose={close} />
+      </div>
     </div>
-  ) : (
-    <button type="button" class="btn secondary" onClick={() => setMode('set')}>{t('lock.set')}</button>
   );
 }
 
 function EraseDialog({ close }: { close: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [rec, setRec] = useState<RecState>('loading');
+  const [creating, setCreating] = useState(false);
+  const [moving, setMoving] = useState(false);
   const cancel = useRef<HTMLButtonElement>(null);
+  const loadRec = () =>
+    void Promise.resolve()
+      .then(() => engine.recoveryStatus())
+      .then((r) => setRec(r.exists && !unconfirmedCode() ? 'has' : 'none'), () => setRec('unknown'));
+  useEffect(loadRec, []);
   // the overlay host focuses the dialog itself after mount: take the focus afterwards so Cancel is the default
   useEffect(() => {
     const id = setTimeout(() => cancel.current?.focus(), 0);
     return () => clearTimeout(id);
   }, []);
+  if (moving) return <MoveDialog close={() => setMoving(false)} />;
+  if (creating) {
+    const back = () => {
+      setCreating(false);
+      loadRec();
+    };
+    return (
+      <div class="erase-dialog">
+        <div class="card">
+          <Lazy load={() => import('../recovery/CreateCode')} pick={(m) => m.CreateCode} onDone={back} onCancel={back} />
+        </div>
+      </div>
+    );
+  }
   return (
     <div class="erase-dialog">
       <div class="card">
         <h3>{t('erase.title')}</h3>
         <p>{t('erase.body')}</p>
+        {rec !== 'loading' && <p class="erase-warn">{t(rec === 'has' ? 'erase.warn.has' : rec === 'none' ? 'erase.warn.none' : 'erase.warn.unknown')}</p>}
         <div class="stack">
-          <button type="button" class="btn danger" disabled={busy} onClick={() => { setBusy(true); void eraseThisDevice(); }}>
-            {t(busy ? 'erase.working' : 'erase.confirm')}
+          {rec === 'none' && (
+            <button type="button" class="btn primary" disabled={busy} onClick={() => setCreating(true)}>
+              {t('erase.createCode')}
+            </button>
+          )}
+          {connection.value === 'connected' && (
+            <button type="button" class="btn primary" disabled={busy} onClick={() => setMoving(true)}>
+              {t('move.toOther')}
+            </button>
+          )}
+          <button type="button" class="btn danger" disabled={busy || rec === 'loading'} onClick={() => { if (rec === 'loading') return; setBusy(true); void eraseThisDevice(); }}>
+            {t(busy ? 'erase.working' : rec === 'none' ? 'erase.anyway' : 'erase.confirm')}
           </button>
           <button ref={cancel} type="button" class="btn secondary" disabled={busy} onClick={close}>
             {t('common.cancel')}
@@ -206,6 +198,9 @@ function AccountSection() {
       <h4 class="section">{t('acct.title')}</h4>
       <p class="set-hint">{t('acct.signout.hint')}</p>
       <div class="stack">
+        <button type="button" class="btn secondary" onClick={() => openOverlay({ id: 'move-device', label: t('move.toOther'), render: (close) => <MoveDialog close={close} /> })}>
+          {t('move.toOther')}
+        </button>
         <button type="button" class="btn secondary" onClick={() => openOverlay({ id: 'erase-device', label: t('erase.title'), render: (close) => <EraseDialog close={close} /> })}>
           {t('acct.signout')}
         </button>
@@ -243,6 +238,7 @@ export function Settings() {
           <p class="set-hint">{t('lock.desc')}</p>
           <AppLock />
         </section>
+        <Lazy load={() => import('../recovery/RecoverySettings')} pick={(m) => m.RecoverySettings} />
         <section>
           <h4 class="section">{t('settings.fingerprint')}</h4>
           <button type="button" class="fingerprint" onClick={() => void copyText(engine.me.fingerprint).then((ok) => ok && toast(t('common.copied')))}>

@@ -898,3 +898,56 @@ func TestHookIgnoresOtherFramesWithoutParsing(t *testing.T) {
 		t.Fatal("pushed for a non-message frame")
 	}
 }
+
+// A second call 20 s after a missed one must ring again (no per-user 60 s throttle for calls); frames of the same call id never do.
+func TestCallsRingAgainWithinTheMessageCoalesceWindow(t *testing.T) {
+	r := newRig(t, nil)
+	_, _, b := r.pair()
+	r.subscribe(b, newBrowser(r.fake, "/sub/b"))
+	call := func(id string) {
+		r.hub.SendUser(b.UserID, []byte(`{"t":"call","fromUser":"u","callId":"`+id+`","blob":"x"}`), nil)
+		r.svc.WaitIdle(3 * time.Second)
+	}
+	call("call-a")
+	if r.fake.count() != 1 {
+		t.Fatalf("first call did not ring: %d", r.fake.count())
+	}
+	r.adv(20 * time.Second)
+	call("call-a") // same call id: one push only
+	if r.fake.count() != 1 {
+		t.Fatalf("same call id rang twice: %d", r.fake.count())
+	}
+	call("call-b")
+	eventually(t, func() bool { return r.fake.count() == 2 }, "second call 20 s later")
+	// a flood of new call ids inside the floor is still limited
+	call("call-c")
+	call("call-d")
+	if r.fake.count() != 2 {
+		t.Fatalf("floor not applied: %d", r.fake.count())
+	}
+}
+
+// A socket that has been silent for longer than Hub.CallStale does not keep the call push away (a background tab, a half-open socket).
+func TestCallPushesToUserWithSilentSocket(t *testing.T) {
+	r := newRig(t, nil)
+	r.hub.CallStale = 35 * time.Second
+	_, _, b := r.pair()
+	r.subscribe(b, newBrowser(r.fake, "/sub/b"))
+	cl := hub.NewClient(b.UserID, "dev-silent", 16, nil)
+	r.hub.Register(cl)
+	t.Cleanup(cl.Close)
+
+	r.hub.SendUser(b.UserID, []byte(`{"t":"call","fromUser":"u","callId":"c-live","blob":"x"}`), nil)
+	r.svc.WaitIdle(time.Second)
+	if r.fake.count() != 0 {
+		t.Fatalf("a live socket got a push: %d", r.fake.count())
+	}
+	cl.TouchAt(time.Now().Add(-40 * time.Second))
+	r.hub.SendUser(b.UserID, []byte(`{"t":"call","fromUser":"u","callId":"c-silent","blob":"x"}`), nil)
+	eventually(t, func() bool { return r.fake.count() == 1 }, "call push to a silent socket")
+	r.hub.SendUser(b.UserID, []byte(`{"t":"msg","chatId":"c","seq":1}`), nil)
+	r.svc.WaitIdle(time.Second)
+	if r.fake.count() != 1 {
+		t.Fatalf("messages keep the old rule: %d", r.fake.count())
+	}
+}

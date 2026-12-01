@@ -1,4 +1,6 @@
 import { expect, pair, settled, test } from './fixtures';
+import { denyMicrophone } from './denyMic';
+import { watchText } from './observe';
 
 // Firefox does not know the 'microphone' permission name (hence the conditional below).
 // Chromium: its own fake capture device (the launch flags are in playwright.config.ts: Linux WebKit refuses Chromium flags and does not start).
@@ -49,11 +51,11 @@ test('hold to record sends; B plays it; slide-left cancels; tap locks', async ({
 test('microphone denied shows one calm line', async ({ browser, stack }) => {
   const { a } = await pair(browser, stack);
   test.skip(await a.page.evaluate(() => typeof MediaRecorder === 'undefined'), 'this browser build has no MediaRecorder (Playwright WebKit on Linux)');
-  await a.page.evaluate(() => {
-    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException('no', 'NotAllowedError'));
-  });
+  await denyMicrophone(a.page);
+  // the toast lives 2.8 s: observe it instead of polling for it (a slow machine can poll past it)
+  const shown = await watchText(a.page, '.toast', 'Microphone is off. Allow it in browser settings.');
   await a.page.getByRole('button', { name: 'Voice message' }).click();
-  await expect(a.page.getByText('Microphone is off. Allow it in browser settings.')).toBeVisible();
+  await expect.poll(shown).toBe(1); // one calm line, once
   await expect(a.page.locator('.rec')).toHaveCount(0);
 });
 

@@ -41,3 +41,35 @@ describe('lock', () => {
     expect(ownProfile.value).toBeNull();
   });
 });
+
+describe('avatar URL cache keyed by the photo key', () => {
+  it('holds a whole 1000-chat list, shares one entry between users with the same photo, and never serves a different photo under a colliding key', () => {
+    clearAvatarCache();
+    for (let i = 0; i < 1000; i++) avatarSrc('u' + i, 'QUJD' + i, 'k' + i);
+    expect(avatarCacheSize()).toBe(1000);
+    const a = avatarSrc('x', 'SAME', 'ks');
+    expect(avatarSrc('y', 'SAME', 'ks')).toBe(a);
+    expect(avatarCacheSize()).toBe(1001);
+    expect(avatarSrc('x', 'OTHER', 'ks')).toBe('data:image/jpeg;base64,OTHER'); // same key, different photo: rebuilt, never the old one
+    expect(avatarCacheSize()).toBe(1001);
+  });
+  it('is bounded by entries (1024, least recently used first) and by characters', () => {
+    clearAvatarCache();
+    for (let i = 0; i < 1100; i++) avatarSrc('u', 'A' + i, 'k' + i);
+    expect(avatarCacheSize()).toBe(1024);
+    clearAvatarCache();
+    avatarSrc('keep', 'Z', 'zz');
+    avatarSrc('u', 'Z'.repeat(5_000_000), 'big1');
+    avatarSrc('u', 'Z'.repeat(5_000_000), 'big2'); // over 8M characters: the oldest go, the newest stays
+    expect(avatarCacheSize()).toBe(1);
+    expect(avatarSrc('u', 'Z'.repeat(5_000_000), 'big2')!.length).toBeGreaterThan(5_000_000);
+  });
+  it('the least recently USED entry goes first', () => {
+    clearAvatarCache();
+    for (let i = 0; i < 1024; i++) avatarSrc('u', 'A' + i, 'k' + i);
+    avatarSrc('u', 'A0', 'k0'); // touch the oldest
+    avatarSrc('u', 'NEW', 'knew');
+    expect(avatarSrc('u', 'A0', 'k0')).toBe('data:image/jpeg;base64,A0');
+    expect(avatarCacheSize()).toBe(1024);
+  });
+});

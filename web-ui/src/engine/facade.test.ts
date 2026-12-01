@@ -60,6 +60,18 @@ describe('public engine facade (replaces engine.internals in features)', () => {
     expect(msgs.map((m) => m.kind)).toEqual(['call', 'text']);
   });
 
+  it('serverNow follows the server clock reported by welcome (a skewed device clock must not break call freshness)', async () => {
+    const { e, be } = await fresh();
+    expect(Math.abs(e.serverNow() - Date.now())).toBeLessThan(50);
+    be.serverClockSkew = 90_000;
+    await e.start();
+    await vi.waitFor(() => expect(e.connectionState).toBe('connected'), { timeout: 10_000 });
+    const d = e.serverNow() - Date.now();
+    expect(d).toBeGreaterThan(89_000);
+    expect(d).toBeLessThan(91_000);
+    await e.stop();
+  });
+
   it('turnCredentials goes to the API (error propagates)', async () => {
     const { e } = await fresh();
     await expect(e.turnCredentials()).rejects.toBeDefined();

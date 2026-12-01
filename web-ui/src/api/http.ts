@@ -1,5 +1,5 @@
 import { ApiError } from '../engine/errors';
-import type { ChatKind, InviteInfo, JoinResponse, MeResponse, RegisterRequest, RegisterResponse, WireBundle, WireInviteListItem, WirePresence, WireSpk } from './types';
+import type { ChatKind, InviteInfo, JoinResponse, MeResponse, PutRecoveryRequest, RecoveryCompleteRequest, RecoveryStartResponse, RecoveryStatusResponse, RegisterRequest, RegisterResponse, RestoreCompleteRequest, WireBundle, WireInviteListItem, WirePresence, WireSpk } from './types';
 
 export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal; credentials?: 'same-origin' | 'include' | 'omit' }) => Promise<{
   ok: boolean;
@@ -23,14 +23,14 @@ export interface ApiClientOptions {
 export class ApiClient {
   constructor(private readonly o: ApiClientOptions) {}
 
-  private async raw<T>(method: string, path: string, body?: unknown): Promise<T> {
+  private async raw<T>(method: string, path: string, body?: unknown, extra?: Record<string, string>): Promise<T> {
     const ctl = new AbortController();
     const timer = globalThis.setTimeout(() => ctl.abort(), this.o.timeoutMs ?? 15_000);
     try {
       const res = await this.o.fetch(this.o.baseUrl + path, {
         method,
         credentials: 'same-origin',
-        headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+        headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...extra },
         body: body === undefined ? undefined : JSON.stringify(body),
         signal: ctl.signal,
       });
@@ -65,6 +65,11 @@ export class ApiClient {
     }
   }
 
+  /** Generic JSON call for lazy feature modules (QR move, docs/PROTOCOL.md 16): the same error mapping as every other call. `auth` = retry once after a silent re-login on 401. */
+  request<T>(method: string, path: string, o: { body?: unknown; headers?: Record<string, string>; auth?: boolean } = {}): Promise<T> {
+    return o.auth ? this.authed<T>(method, path, o.body) : this.raw<T>(method, path, o.body, o.headers);
+  }
+
   register(req: RegisterRequest): Promise<RegisterResponse> {
     return this.raw('POST', '/api/register', req);
   }
@@ -74,6 +79,31 @@ export class ApiClient {
   login(deviceId: string, nonce: string, sig: string): Promise<{ userId: string; deviceId: string }> {
     return this.raw('POST', '/api/auth/login', { deviceId, nonce, sig });
   }
+  // ---- recovery code (docs/PROTOCOL.md section 15) ------------------------------------------------------
+  getRecovery(): Promise<RecoveryStatusResponse> {
+    return this.authed('GET', '/api/me/recovery');
+  }
+  putRecovery(req: PutRecoveryRequest): Promise<{ exists: true; createdAt: string }> {
+    return this.authed('PUT', '/api/me/recovery', req);
+  }
+  deleteRecovery(): Promise<void> {
+    return this.authed('DELETE', '/api/me/recovery');
+  }
+  /** No session: a new device. 404 not_found is deliberately generic (unknown code and deleted account look the same). */
+  recoveryStart(locator: string): Promise<RecoveryStartResponse> {
+    return this.raw('POST', '/api/recovery/start', { locator });
+  }
+  recoveryComplete(req: RecoveryCompleteRequest): Promise<RegisterResponse> {
+    return this.raw('POST', '/api/recovery/complete', req);
+  }
+  restoreComplete(req: RestoreCompleteRequest): Promise<RegisterResponse> {
+    return this.raw('POST', '/api/restore/complete', req);
+  }
+  /** Admin session: a one-time restore token for a user (24 h). */
+  adminRestore(userId: string): Promise<{ token: string; expiresAt: string | number }> {
+    return this.authed('POST', `/api/admin/users/${userId}/restore`);
+  }
+
   logout(): Promise<void> {
     return this.raw('POST', '/api/logout');
   }

@@ -1,10 +1,11 @@
 import { signal } from '@preact/signals';
+import { engine } from '../../app/state';
 import { CallManager } from '../../calls/manager';
 import { createPeer, getMedia as rawGetMedia, iceMode, type GetMedia } from '../../calls/rtc';
 import { IDLE, type CallState } from '../../calls/types';
 import { hintAudioSession } from './audio';
 import { engineDeps } from './host';
-import { recordOutcome } from './log';
+import { hasOutcome, recordOutcome } from './log';
 
 /** getUserMedia with the audio-session hint set first (feature-detected, never throws). */
 const getMedia: GetMedia = (video, facing) => {
@@ -20,6 +21,8 @@ export function manager(): CallManager {
   if (!mgr) {
     mgr = new CallManager({
       now: Date.now,
+      serverNow: () => engine?.serverNow?.() ?? Date.now(),
+      known: hasOutcome,
       setTimer: (fn, ms) => setTimeout(fn, ms),
       clearTimer: (h) => clearTimeout(h as ReturnType<typeof setTimeout>),
       getMedia,

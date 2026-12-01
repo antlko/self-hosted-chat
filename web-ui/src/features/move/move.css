@@ -1,0 +1,33 @@
+/* QR move: the comparison code and the small lists. Logical properties only (RTL-safe). */
+.move-sas {
+  font-size: 2.6rem;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+  margin-block: 12px;
+}
+.move-checks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.move-checks li {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+.move-checks .no {
+  color: var(--danger, #c62828);
+}
+.move-link {
+  font-size: 0.7rem;
+  word-break: break-all;
+  user-select: all;
+  text-align: start;
+}
+.move-time {
+  text-align: center;
+}

@@ -23,6 +23,7 @@ export interface SwScope {
   registration: {
     scope: string;
     showNotification(title: string, o?: Record<string, unknown>): Promise<void>;
+    getNotifications(o?: { tag?: string }): Promise<{ close(): void; data?: unknown }[]>;
     pushManager: { subscribe(o: { userVisibleOnly: boolean; applicationServerKey: BufferSource | string }): Promise<{ toJSON(): unknown }> };
   };
   location: Location;

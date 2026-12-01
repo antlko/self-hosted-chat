@@ -6,6 +6,7 @@ vi.mock('../../app/erase', () => erase);
 
 import { loadEraseNote, eraseNote } from '../../app/eraseNote';
 import * as state from '../../app/state';
+import type { Engine } from '../../engine';
 import { setDict } from '../../i18n';
 import en from '../../i18n/en.json';
 import ru from '../../i18n/ru.json';
@@ -15,6 +16,8 @@ import { Unlock } from './Unlock';
 
 beforeEach(() => {
   setDict(en, 'en');
+  // the lock screen reads the kind and the wrong-attempt state from the engine
+  state.setEngineForTests({ appLockKind: 'passphrase', lockStatus: async () => ({ enabled: true, kind: 'passphrase', failures: 0, nextAllowedAt: 0, eraseAfter10: false }) } as unknown as Engine);
   erase.eraseThisDevice.mockClear();
   erase.deleteAccountAndErase.mockReset();
   erase.deleteAccountAndErase.mockResolvedValue(undefined);

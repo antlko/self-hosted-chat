@@ -75,12 +75,13 @@ fwd:   { "name": string }     // snapshot of the ORIGINAL sender's display name,
 * **Vectors.** `PROTOCOL-vectors.json` covers the crypto envelope only, not body encodings; the decoding rules are covered by `engine/body.test.ts` (table tests: valid, wrong types, huge strings, `__proto__`, extra keys, old format unchanged) and `engine/reply.test.ts`.
 
 ### 5c. Body kind `profile`: name and photo
-Plaintext body: `{"v":1,"t":"profile","name":string (<= 200 chars),"avatar"?:string}`. Sent by each user into every active chat on change, on chat creation and on joining. No crypto change, the server stays blind and unchanged (it only ever sees the sealed envelope).
+Plaintext body: `{"v":1,"t":"profile","name":string (<= 200 chars),"avatar"?:string}`. Sent by each user into chats on change, on chat creation and on joining. The body is UNCHANGED by lazy sync: a **light** profile has no `avatar` field (or `avatar:""` for a removal) and is under 1 KB, a **heavy** one carries the photo. A light profile means "name changed, photo as you have it"; senders push the photo at once only to their most recently active chats and lazily to the rest (see CLIENT-ENGINE.md "Profile sync"). A receiver applies a profile only if the message's server timestamp is not older than the last one it applied for that user. No crypto change, the server stays blind and unchanged (it only ever sees the sealed envelope).
 * **`avatar` semantics.** Raw standard base64 (RFC 4648, padded, no whitespace) of ONE JPEG: never a `data:` URL, never a URL, never another type. **Absent = unchanged** (what old clients send, so they never erase a photo). **`""` (empty string) = the photo was removed.** Anything else is a photo that replaces the previous one. A current client always sends the field: the photo, or `""` when it has none.
 * **Size.** The string is at most **24,000 characters** (hard cap; the sender makes a 128x128 JPEG, typically 3-12 KB, quality lowered until it fits). The whole body stays far below the 60,000 byte client body cap and the 64 KiB envelope cap. Because the profile is re-sent into EVERY active chat on change, the photo is deliberately tiny (N chats x its size); rapid changes are coalesced (only the latest stored profile is sent again).
 * **Validation (receiver, `engine/body.ts::isValidAvatar`).** A string; characters only `A-Za-z0-9+/` plus up to two `=` at the end; length a multiple of 4 and <= 24,000; decodes to bytes that start with `FF D8 FF` and end with `FF D9`. A PNG, SVG-as-base64, a `data:` prefix, url-safe base64, truncated or oversized data fails. **A failing avatar is dropped while the profile message is kept**: the name still applies and the previous photo stays. Only after validation does the UI build `data:image/jpeg;base64,<string>` itself.
 * **Whose photo.** The receiver stores it under the AUTHENTICATED sender (the user whose verified device signed the envelope), exactly like the name: there is no userId field in the body and none is read. A member cannot set another member's photo.
 * **Storage.** Local only, in the sealed contact record (`contacts`, sealed together with the name); never fetched from the server. Server retention (30 days) therefore does not affect it. Forwards never carry an avatar (5b).
+* **Ordering.** Per user the receiver keeps the server `ts` of the newest profile applied (`profileTs`); a profile with an older `ts` is ignored, whatever order it is processed in.
 * **Compatibility.** Old clients decoded `avatar` as an unused string and ignored it: they keep working and show initials. New clients treat an old `profile` (no `avatar`) as "name only, photo unchanged".
 
 ## 6. Sender-key distribution (SKD)
@@ -144,9 +145,171 @@ The Go reference does not NFKC-normalise (vectors use ASCII passphrases).
   `cd web-ui && WRITE_FIXTURES=1 npx vitest run src/crypto/interop`.
 
 ## 13. Call signalling labels (S7)
+Stored call invite body: `{"v":1,"t":"call","callId","callKey","video","hb":1?}`. `hb:1` is optional (absent = an older caller): the caller sends a sealed `ring` relay frame every 5 s while the call rings and the callee ends the ring as missed after 15 s without a valid frame. Decoders accept `hb` only when it is exactly the number 1 and otherwise drop it (the call itself stays valid); old decoders drop it. No new frame type: `ring` already existed and is ignored by receivers in every state.
 Ephemeral `call` relay frames (see docs/CALLS.md): blob = `ver(2) || seq(u32 BE) || ct+tag || sig(64)`.
 - `call-v2`: HKDF salt (`key = HKDF-SHA256(callKey, salt="call-v2", info=callId)`) and AAD prefix. AAD = `"call-v2" || len(callId)(1) || callId || len(senderDeviceId)(1) || senderDeviceId || dir(1) || seq(u32)`; dir 0 = caller to callee, 1 = reverse (implied by role, never sent).
 - Nonce (12 B) = `SHA-256("call-nonce-v2" || senderDeviceId)[0..4] || seq(u32) || dir(1) || 0 0 0`.
 - `call-sig-v2`: signature (ECDSA P-256 P1363, sender identity key) over `"call-sig-v2" || AAD || ct+tag`.
 - `call-v1` / `call-sig-v1` (version byte 1, nonce without device id, never shipped to users) are retired: v1 blobs are rejected as unsupported.
 - Receive rule: `seq` strictly increasing per direction; signature verified before decrypt; the peer key is the contact's pinned identity key and device.
+
+## 14. Continuity links (phase 2 of move/recovery; backend foundation)
+A continuity link is a statement, signed by the previous key, that a user's account continues on a new device and identity key. The server stores and republishes links; it holds no key that could sign one. Producers (recovery code, QR move) are later phases; this section pins the bytes.
+
+Encodings. `userId`, `oldDeviceId`, `newDeviceId` are the 16 raw bytes of the UUID (the same as `deviceId` elsewhere in this file; the REST/WS JSON carries the text form, the link carries the raw bytes). Points are 65 B uncompressed, signatures 64 B IEEE-P1363, `ts` is u64 big-endian milliseconds since the epoch. On the wire (JSON) every binary field is unpadded base64url.
+
+```
+link = 0x01 || kind(1) || userId(16) || oldDeviceId(16) || newDeviceId(16) || IK_new(65) || ts(u64)     123 bytes
+       kind: 0x01 move, 0x02 recovery
+move:     sig = Sign(IK_old, "cont-v1" || link)                  verified under the OLD device's identity pub
+recovery: sig = Sign(RK,     "cont-v1" || link)                  verified under RK_pub taken from rka
+          rka     = 0x01 || userId(16) || deviceId(16) || RK_pub(65) || ts(u64)       106 bytes (recovery-key attestation)
+          rka_sig = Sign(IK, "rk-v1" || rka)                     IK = identity key of the device named in rka (a device on the chain)
+```
+Verification (all must hold): lengths and version byte; kind byte equals the stored kind; for recovery `rka.userId == link.userId`, `rka.deviceId` is the attesting device whose IK verifies `rka_sig`, and the link signature verifies under `rka.RK_pub`. A chain starts at the identity key a peer has pinned, each link's `oldDeviceId`/signing key must be the previous link's `newDeviceId`/`IK_new` (for recovery: the device named in `rka`), `ts` strictly increases, and the last `IK_new` must equal the key the server announces. Anything else is treated as an ordinary key change.
+
+Server-side admission (`store.RebindDevice`): the link must repeat the request (userId, oldDeviceId = the user's ACTIVE device, newDeviceId, IK_new = the new identity pub), the signature chain must verify (move: against the stored identity pub of the old device; recovery: `rka.userId` must be the user and `rka.deviceId` must be the ACTIVE device or ANY EARLIER (retired) device of the same user, whose stored `identity_pub` verifies `rka_sig`; so a recovery code made before a move still works after it), `ts` must be strictly greater than the user's previous link and at most 10 minutes ahead of the server clock, and the new signed prekey must pass the usual `spk-v1` check. The old device row is retired, never deleted.
+
+Wire: each member object of `chat_state` (hello, invite join, and the re-send after a rebind) may carry `"links":[{"kind":"move"|"recovery","link":"<b64>","sig":"<b64>","rka":"<b64>"?,"rkaSig":"<b64>"?}]`: the user's latest 8 links not older than 400 days, oldest first; the field is omitted when there are none (old clients ignore it). No new frame type and no new `member` op exist: after a rebind the server re-sends the existing `chat_state`.
+
+Vectors: section `continuity` of `PROTOCOL-vectors.json` (fixed keys/ids/ts; randomised signatures `sig_hex`, `rka_sig_hex`): one move link, one recovery link with attestation, and `tampered_link` lists (wrong userId, wrong kind byte, wrong new device, wrong IK_new, wrong ts, truncated) that must FAIL under the committed signature. Generated by `backend/internal/e2eref/continuity.go`, verified by e2eref tests and by the production verifier (`backend/internal/continuity`).
+
+Messages that were queued for the OLD device (`device_messages` addressed to it) are not delivered after a rebind: the retired device cannot be resolved (`AddDM` filters it, its bundle answers 404) and the rows are purged with the normal retention. Senders get `not_member`/a failed send and must send again after the peer's key change; history is never recoverable by design.
+
+## 15. Recovery code and admin restore (phase 3)
+An OPTIONAL recovery code lets the user continue the account on a new device after losing the only one; the operator can issue a one-time restore link as a fallback. The server never sees the secret.
+
+Keys and wrap. The device creates a random recovery key RK (ECDSA P-256) and a random 128-bit `secret`. `rka` (section 14, 106 B) is signed by the device identity key: `rkaSig = Sign(IK, "rk-v1" || rka)`; `rka.deviceId` is the device creating the code (it must be the ACTIVE device when registering). Derivations (HKDF-SHA-256, empty salt, output length in brackets):
+```
+wrapKey = HKDF(secret, info = "rec-wrap-v1")  [32]       blob    = AES-256-GCM(wrapKey, iv(12) random, aad = "rec-v1" || userId(16 raw), RK pkcs8)   -> iv || ct||tag, at most 512 B
+locator = HKDF(secret, info = "rec-loc-v1")   [32]       the server stores only SHA-256(locator) (UNIQUE)
+```
+Code format (client side only; the server never parses it). 32 characters of Crockford base32 (alphabet `0123456789ABCDEFGHJKMNPQRSTVWXYZ`, case-insensitive on input, `I L` read as `1`, `O` as `0`, `U` rejected) encoding 20 bytes `secret(16) || SHA-256("rc-v1" || secret)[0:4]`; shown as 8 groups of 4 separated by `-` or spaces. The 4-byte check catches typos before any request is made.
+
+Wire. Every binary field is unpadded base64url, `deviceId`/`userId` are the textual UUIDs. Errors are `{"error":code}`.
+```
+PUT    /api/me/recovery   (session, Origin check)  {locator(32), rkPub(65), rka(106), rkaSig(64), blob(1..512)}
+                          -> 200 {"exists":true,"createdAt":"<RFC3339>"}   replaces an earlier code of the user
+                          400 bad_request (lengths) | 400 bad_attestation (version, userId != caller, deviceId != caller's ACTIVE device,
+                          RK_pub != rkPub, bad rkaSig) | 409 conflict (locator belongs to another user) | 429 rate_limited
+GET    /api/me/recovery   -> 200 {"exists":false} | {"exists":true,"createdAt":"<RFC3339>"}
+DELETE /api/me/recovery   -> 204 (idempotent)
+
+POST /api/recovery/start    (no session)  {locator(32)}
+        -> 200 {"userId","activeDeviceId","blob","nonce"(32)}
+        -> 404 {"error":"not_found"}   unknown locator, disabled or deleted user and a wrong-length locator: same status and bytes (an undecodable JSON body is `400 bad_request`)
+        -> 429 rate_limited (5/h per client IP, 50/h in total)
+POST /api/recovery/complete (no session)  {locator, nonce, link(123), linkSig(64), recoverySig(64), deviceId, identityPub(65), spk:{keyId,pub,sig}}
+        recoverySig = Sign(RK, "recover-v1" || Origin header bytes || nonce)
+        link        = kind 0x02 (section 14), userId = the account, oldDeviceId = activeDeviceId, newDeviceId = deviceId, IK_new = identityPub,
+                      linkSig = Sign(RK, "cont-v1" || link)
+        -> 200 {"userId","deviceId","role"} + the session cookie of the NEW device (flags as register)
+        -> 400 bad_request (shapes) | 400 bad_signature (spk) | 400 bad_link (link does not match, ts) | 401 invalid_credentials (nonce unknown, used,
+           expired or for another locator; bad recoverySig or linkSig) | 404 not_found (row gone, user disabled/deleted) | 409 conflict | 429
+POST /api/restore/complete  (no session)  {token(32), deviceId, identityPub(65), spk:{keyId,pub,sig}}  (5/h per IP)
+        -> 200 {"userId","deviceId","role"} + cookie | 400 bad_request/bad_signature | 404 not_found (unknown, used, expired or replaced token; disabled user)
+POST /api/admin/users/{id}/restore  (admin session)  -> 200 {"token"(32),"expiresAt"}  | 400 cannot_restore_self | 404 | 409 disabled
+```
+`nonce`: 32 random bytes, single use, 5 minutes, in memory, bound to SHA-256(locator) and kept in a store separate from the login nonces (a nonce of one can never be consumed by the other). It is consumed by the first `complete` that gets past the shape checks, whatever the outcome.
+
+Client layouts (web, `crypto/recovery.ts`; the server never parses any of this). The blob is exactly `iv(12) || ciphertext || tag(16)`: no version byte, no length field, random 12-byte `iv`, AES-256-GCM with `aad = "rec-v1" || userId(16 raw)`, plaintext = the RK private key as PKCS#8 (138 bytes for P-256), so a blob is 166 bytes (limit 512). The AAD binds the blob to the account: a blob served for another `userId` does not open. `salt` of both HKDF calls is empty (the HKDF zero salt). The code is `base32(secret(16) || SHA-256("rc-v1" || secret)[0:4])`, big-endian 5-bit groups of the 20 bytes (exactly 32 characters, no padding), shown as 8 groups of 4 separated by a space; input is normalised by dropping whitespace and dashes, upper-casing, `O` to `0` and `I`/`L` to `1`; `U` and every other character is refused with its position, a wrong length with the count, a bad check with "checksum" (all before any request). RK is generated with `extractable: true` only so its PKCS#8 can be sealed once; the key object and the bytes are dropped (never stored, never logged), and on the new device the opened key is re-imported NON-extractable and used for two signatures (`linkSig`, `recoverySig`). The link `ts` is the device clock; the server accepts at most 10 minutes ahead and strictly above the previous link.
+
+Client vectors (fixed, reproduced by `crypto/recovery.test.ts` and cross-checked with an independent implementation using Node `crypto`):
+```
+secret   = 031425364758697a8b9cadbecfe0f102
+code     = 0CA2ADJ7B1MQN2WWNPZCZR7H0A6X5XCC        (shown 0CA2 ADJ7 B1MQ N2WW NPZC ZR7H 0A6X 5XCC)
+wrapKey  = e2b23f3097a07e6a1f21d2c825922751632f654cada9e68e8e9fbf8b8937d6b1
+locator  = ba69bf46274cc035b245adcc893cf01c66a05046ebed6bda36dbb1c7cc8daaa9
+userId   = a0a1a2a3a4a5a6a7a8a9aaabacadaeaf        iv = 0102030405060708090a0b0c        pkcs8 = 00 01 02 ... 89 (138 bytes)
+blob     = 0102030405060708090a0b0c132a67e3675d051a958b26e3222715a6a8fbdeee3ecffb23fd93b2c33f6e4920a082f43aa782dc8b814eb8628f034abc201657fcf1ac6ed2df2226041c687b3e3c334b76cfe66810dcafd43eb05cbb67a4497ebc4aab716a8b3d563553d428a409d21bc272fb48747c4c9058fb9d8b6d0e78c61e630253f687179cd583b4279f1384abdeff79301f1d689a792868e45e3aecda12580880a1e5af
+```
+The restored device starts empty: no history, no verification marks. It learns its chats from `chat_state` on hello; a chat first seen in that hello burst starts at the server's `lastSeq` (older messages were sealed to keys it never had), a chat first seen later starts at `joinedSeq` as always, and every member of a learned chat is `awaiting` (the server's list alone does not make anyone trusted).
+
+Completion is ONE transaction (`store.RecoverDevice`): the recovery row is locked, the rebind of section 14 runs with `rka`/`rkaSig` taken from the stored row (the link signature must verify under the stored `rkPub`), the recovery row is DELETED (single use: the new device is expected to create a fresh code), the old device's sessions, prekeys and push subscription go, a session for the new device is created. After commit `NotifyDeviceChanged` re-sends `chat_state` (with the new `recovery` link) to the online co-members.
+
+Admin restore: the token is 32 random bytes (b64url), only its SHA-256 is stored, one pending token per user (a new one replaces the old), 24 h. The web link is `<origin>/r#<token>`; the fragment never reaches a server. `restore/complete` consumes it and swaps the active device for the new one with NO continuity link and no signature other than the SPK check, so peers see the ordinary blocking key-change warning.
+
+## 16. Moving the account to another device by QR (phase 4)
+The NEW device shows a QR; the OLD device (logged in, unlocked) scans it in the app, the two agree a key through a server rendezvous that only ever holds ciphertext and public keys, and the old device signs a continuity link (section 14, kind move) and commits it. The server then retires the old device and activates the new one in ONE transaction (`store.RebindDevice`, kind move, the same admission rules as section 14) and hands the new device a sealed state package once. History does not move in v1.
+
+QR payload (client only; the server sees just `rid`): `https://<host>/m#` + base64url(`0x01 || rid(16) || E_new_pub(65)`). The fragment never reaches a server. `rid` (16 random bytes, unique) and `moveToken` (32 random bytes, NEVER in the QR) are generated by the new device; the server stores only `SHA-256(moveToken)`.
+
+Key agreement (client only; the server never sees `ss` or a key). `E_new` and `E_old` are fresh ECDH P-256 key pairs; `ss = ECDH(E_old, E_new)` (x coordinate, 32 B). HKDF-SHA-256 with `salt = rid` and the label as `info`:
+```
+K_ans = HKDF(ss, salt = rid, info = "move-ans-v1")  [32]      K_pkg = HKDF(ss, salt = rid, info = "move-pkg-v1")  [32]
+answer  = iv(12) || AES-256-GCM(K_ans, iv, aad = "move-ans-v1" || rid, newDeviceId(16) || IK_new(65) || spkKeyId(u32 BE) || spkPub(65) || spkSig(64))   at most 512 B
+package = opaque to the server (container format is the client's; recommended: iv(12) || AES-256-GCM(K_pkg, iv, aad = "move-pkg-v1" || rid, state)), at most 8 MiB
+```
+The new device chooses its own device id, identity key and signed prekey and sends them sealed in `answer`; the old device signs the link over exactly those values.
+
+States: `open` (created) -> `offered` (old device bound, `eOld` published) -> `answered` (new device's sealed answer stored) -> `committed` (rebind done, package stored). Transitions happen once and only in this order. A session expires 10 minutes after creation; the commit extends the expiry to 10 minutes after the commit. An expired session behaves exactly like an unknown one (404). The package read deletes the whole row.
+
+Wire. Binary fields are unpadded base64url, ids are textual UUIDs, errors are `{"error":code}`. `NEW` = header `Authorization: Move <base64url moveToken>`; `OLD` = the normal session cookie, which must be the user AND device that made the offer.
+```
+POST   /api/move                 (public, Origin check, 10/h per IP)  {rid(16), tokenHash(32)}
+        -> 201 {"expiresAt":"<RFC3339>"} | 400 bad_request | 409 conflict (rid exists) | 429 rate_limited | 503 try_later (2000 live sessions)
+POST   /api/move/{rid}/offer     (OLD session, 10/h per user shared with commit)  {eOld(65, valid P-256 point)}
+        -> 200 {"ok":true} | 400 bad_request | 404 not_found (unknown/expired rid) | 409 bad_state (not open) | 409 move_active (the user has another live session) | 429 | 401
+GET    /api/move/{rid}           NEW -> 200 {"state", "eOld"?}   (eOld from `offered` on)
+                                 OLD -> 200 {"state", "answer"?} (answer from `answered` on)
+        -> 404 not_found for anything else (wrong/missing credential, a non-party, unknown or expired rid, malformed rid); 429 when an authenticated party polls more than 1/s per rid (burst 3), or when one IP causes more than 120 failed party checks a minute
+POST   /api/move/{rid}/answer    (NEW)  {answer(1..512)}  -> 200 {"ok":true} | 400 | 404 | 409 bad_state (not `offered`, or already answered)
+POST   /api/move/{rid}/commit    (OLD session)  {link(123), linkSig(64), identityPub(65), deviceId, spk:{keyId,pub,sig}, package(1..8 MiB)}
+        link = kind 0x01 (move), userId = caller, oldDeviceId = caller's ACTIVE device, newDeviceId = deviceId, IK_new = identityPub, linkSig = Sign(IK_old, "cont-v1"||link)
+        -> 200 {"ok":true} | 400 bad_request (shapes, off-curve key, empty package) | 400 bad_link (link does not match the request, kind, signature, ts not above the previous link or > 10 min ahead)
+           | 400 bad_signature (spk) | 404 not_found (unknown/expired, caller is not the offerer, user disabled/deleted) | 409 bad_state (not `answered`) | 409 conflict (device id exists)
+           | 413 too_large (package > 8 MiB, or body above ~11.2 MB) | 429 | 401 (no session)
+GET    /api/move/{rid}/package   (NEW)  -> 200 {"package"} once, only when `committed`; the row is deleted in the same statement; every other case, including a second read: 404
+DELETE /api/move/{rid}           (NEW, or OLD before the commit)  -> 204 | 404; after the commit only NEW may delete (an unread package)
+```
+Commit is one transaction: the offer binding, the state and the expiry are checked, the rebind of section 14 runs (a bad link or prekey changes nothing), the package is stored, the state becomes `committed`. Afterwards `NotifyDeviceChanged` re-sends `chat_state` with the new `links` to the online co-members; the old device's sessions, signed prekeys and push subscription are gone (the commit response is still delivered). The new device then authenticates the normal way (`/api/auth/challenge` + `/api/auth/login`, signed with its new identity key); the retired device gets `401 device_retired`. A client that loses the package response cannot read it again (single read): it keeps the account (login works) but not the state; the old device should keep its local data until the new one confirms.
+
+Limits: at most ONE live (unexpired) session per user (a second offer is refused with `409 move_active` until the first is read, deleted or expired); at most 2000 live sessions in total; the poll limiter is keyed by `rid` and applied only AFTER the caller proved to be a party (so unauthenticated traffic creates no per-rid state); failed party checks are charged to a per-IP limiter (120/min). Commit refuses a non-offerer, an unknown or expired rid and a wrong state BEFORE its body (up to ~11 MB) is read.
+
+### 16.1 Mandatory client rules: the offer-first attack and the comparison code
+The server cannot tell the two parties apart: `offer` binds whichever logged-in account calls it first for that `rid`, and the new device has no authenticated knowledge of who that is. Attack: an attacker with an account of their own who has seen the QR (`rid`, `E_new_pub`; a photo, a screen share, a link forwarded as an image) calls `offer` first with an `E_old` they hold. Then (a) the real old device gets `409 bad_state`, (b) the attacker derives `ss` and `K_ans` and reads the new device's answer, (c) the attacker can COMMIT: a link signed by the attacker's OWN identity key for the attacker's own account is a valid link, so the new device ends up logged in as the ATTACKER'S account (and would accept a package of the attacker's making). Nothing in the wire protocol prevents this; the defence is a short authentication string that only the genuine pair can share. Clients MUST implement all of:
+1. SAS = `HKDF(ss, salt = rid, info = "move-sas-v1")`, first 4 bytes read as u32 big-endian, `mod 10^6`, shown as 6 digits (zero-padded) on BOTH devices as soon as each has `ss`.
+2. The OLD device calls `commit` only after the user taps that the codes match.
+3. The NEW device logs in with its new keys, fetches (`GET .../package`) and applies the package ONLY after the user confirms that the codes match ON THE NEW DEVICE too, and it shows the account name and identity fingerprint it is about to become. On cancel it deletes the `rid` (`DELETE /api/move/{rid}`) and wipes the new keys.
+With an attacker's offer the shared secrets differ, so the two codes differ (an attacker has one guess per session, 1 in 10^6) and the real old device never reaches its comparison. The same rules also close the server-substitution case in SECURITY.md.
+
+### 16.2 The state package and test vectors (client format; the server only stores the sealed bytes)
+`package = iv(12) || AES-256-GCM(K_pkg, iv, aad = "move-pkg-v1" || rid, container)`, at most 8 MiB. The old device keeps the container below 7 MiB. `container` is `0x00 || json` (UTF-8) or `0x01 || deflate-raw(json)` (only when `CompressionStream` exists and saves at least 10 percent). The reader inflates with a hard cap of 32 MiB. `json` is `{"v":1, ...}`; every binary field is unpadded base64url. The NEW device treats the package as UNTRUSTED input: every field below is checked and unknown fields are dropped (the state is rebuilt field by field); any violation refuses the WHOLE package (the account still works, without state).
+```
+v 1, ts, oldIk(65, a valid P-256 point), link(123), linkSig(64)         the link names this account, this device id and this IK_new; it must verify under oldIk ("cont-v1" || link)
+profile?  {name 1..200, avatar? (JPEG, <= 24000 chars)}                  no rev / avatarRev: the new device re-announces the profile (rev and avatarRev restart at 2)
+prefs     {lang, theme, calls.direct, calls.loud}  values [a-z0-9.-]{1,16}   a whitelist; nothing else travels
+contacts  <= 5000 {userId, deviceId (lower-case uuids), identityPub (65, valid point), trust, firstSeenAt, name? (<= 200), avatar?, profileTs?, linkTs?,
+                   prior? {deviceId, identityPub, until}, moved? {kind move|recovery, at, noticed?, wasVerified?}, pendingChange? {identityPub, deviceId, detectedAt}}
+          trust is carried EXACTLY (verified | vouched | unverified | awaiting | rejected): the comparison code was confirmed on both phones by construction; any other value refuses the package
+chats     <= 5000, ACTIVE chats only {chatId, kind direct|group, name? (<= 200), role, createdAt, joinedSeq, serverLastSeq, cursor, readSeq, lastActivityTs, trustedUsers (<= 100 uuids)}
+          unread is set to 0; the cursor continues from the old device (the server delivers per chat after it)
+members   <= 100 per chat {chatId (a chat of the package), userId, deviceId, identityPub, role, joinedSeq, deliveredSeq, readSeq, left, joinProof? (<= 256 B), invitedBy?}
+archived  chat ids of the package;  vouches  [["<chatId>:<userId>:<by>", {fp, by}]] <= 5000 (early vouches)
+chains    <= 20000, at most 3 per (chat, sender) {chatId, dev, skId, state}   state = installedAt(u64) || the receiver chain exactly as stored (46 + 44 * skipped bytes, skipped <= 2000)
+```
+The peers' RECEIVER chains move so messages sealed before the move still open; the old device trims each chain's skipped keys to the newest 2000, then 200, then 0 and drops photos first when the container would exceed 7 MiB (otherwise it refuses: `too-large`). DOES NOT MOVE: messages, the search index, the outbox, drafts, OWN sender chains, signed-prekey privates, high-water marks, the media cache, the push subscription, the app lock. After the import the new device creates its own sender chain in every chat (its device id is new) and distributes it through the normal `distribute` path; peers rotate theirs after adopting the move link (section 14).
+
+Own member rows are rewritten to name the new device; members without a contact record are dropped (the server's `chat_state` brings them back).
+
+Vectors (independent implementation: Node `createECDH('prime256v1')`, `hkdfSync`, `aes-256-gcm`; the same numbers are asserted in `web-ui/src/crypto/move.test.ts`):
+```
+E_old private (u256)  0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20
+E_new private (u256)  e0dfdedddcdbdad9d8d7d6d5d4d3d2d1d0cfcecdcccbcac9c8c7c6c5c4c3c2c1
+E_old public          04515c3d6eb9e396b904d3feca7f54fdcd0cc1e997bf375dca515ad0a6c3b4035f4536be3a50f318fbf9a5475902a221502bef0d57e08c53b2cc0a56f17d9f9354
+E_new public          041bbd2f7cd688a7fb8db0ec69aded0c329f5df628a6215f37ce65a64389d3e2b76b1574aca72e1bb3fe94c14f36a625c866ae535726baeb35ce669fbacb6debb0
+rid                   a0a1a2a3a4a5a6a7a8a9aaabacadaeaf
+ss                    9fffe6b2665bb77633d501195b343697785649ea2c925880c0a502b92bea7fa9
+K_ans                 977c916ad0a526c4279f31a59035095e0ba8a94ced44366e732c59c009e2cb77
+K_pkg                 4356c80dfecef2f8f1d91d594ec5a9d98172a5804549246f7d9aa10d8f8f7a89
+sas bytes / SAS       4580accc  ->  0x4580accc mod 10^6 = 060748  (shown "060 748")
+QR                    https://chat.example/m#AaChoqOkpaanqKmqq6ytrq8EG70vfNaIp_uNsOxpre0MMp9d9iimIV83zmWmQ4nT4rdrFXSspy4bs_6UwU82piXIZq5TVya66zXOZp-6y23rsA
+answer (iv 0102..0c, newDeviceId 10..1f, IK_new 04||11*64, keyId 1, spkPub 04||22*64, spkSig 33*64)  242 bytes:
+  0102030405060708090a0b0c3891ba6195cbefa0f9b27d743433d07d43618cc5d17f55adf40dd1af918f3ae0848321e865e500bcc96cea9230b52e52dcef0423e633cd9a6fa51636e6bbd606f50e7fa2ea861b1351f60cbed654b4758485d010515b8028c58ac3208677b19a44f30020cc0189f7c8d7dece1688e96841a617a9c39c64ac2db0f67cb644d89480e4a612ebaadd5ff9d1ff7ac85cd50ff1b76b3e948374a7246c38a0a852c3430bdb71aef7ddb6f70a56dbc63d5bf1350b982c4ca0ff577ddd6e54c96678721b7d192c19f0ed1a484b094b694ac45b4c3ed6e05b84bfe4ef73c992330986b407301ca8d991a6
+package envelope of the 7 bytes {"v":1} (same iv)  0102030405060708090a0b0c913d6bd07a817fcaaf7326047d833d323c9a15aec4f32c
+link (userId 40.., oldDeviceId 50.., newDeviceId 10.., IK_new as above, ts 1700000000000)   0101404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f101112131415161718191a1b1c1d1e1f04 || 11*64 || 0000018bcfe56800
+```
+
+### 16.3 What each client does on every failure (web)
+OLD device, before the commit: any failure, a "codes differ" tap, closing the screen: `DELETE /api/move/{rid}` (only when it bound that rid itself: an offer refused with `409` never deletes anything), nothing was stopped, nothing is lost. At the commit the engine is stopped (the cut point), the package is built from memory plus the stored receiver chains, then `POST commit`. Refused (`4xx`/`5xx`), too large, `outbox` no longer empty: the engine restarts and the phone is intact. No reply at all: one login with this device's key; `401 device_retired` means the commit probably landed, but a server could forge that answer, so the phone does NOT erase itself: it reports `accountGone: 'moved'` and the app shows the "Account moved" screen with an erase button (the same screen as after a crash). Anything else keeps the phone and restarts the engine. Only a received commit reply ends in the automatic "Moved. This phone is being erased". If the app dies after the commit, the next start gets `401 device_retired` and shows the "Account moved" screen with the erase button.
+NEW device: keys, the sealed move token and the ephemeral private key (non-extractable) are stored BEFORE the request is created, so a reload resumes the same QR; the tap on "the codes match" is stored BEFORE the answer is sent (a reload re-sends it). Cancel, "codes differ", expiry, a refused or unreadable rendezvous: `DELETE` with the move token, the unfinished keys and the stored state are removed. `committed` without a stored tap is never followed (no login, no package read). After the login the package is read once; it is held in memory until the user taps "Continue as <name>" (the name comes from the package; without a readable package the screen shows the key fingerprint only); declining after the login erases the device. A package that cannot be read still leaves a working account without state. The single package read retries `429`, `5xx` and network errors (up to 8 tries, about 30 s, about 1.8 s after a `429`; the server consumes the package only on a `200`); only a `404` means the package is gone. The calls after `committed` are spaced so they do not trip the per-rid poll limiter. After the login a marker `meta moveImport` says the package is not applied yet and, once read, holds the opened container sealed with the device's local key; a reload shows "Continue as <name>?" again from it (or the no-state step when it is missing), and accept or decline deletes it. A move never adopts or discards the keys of an unfinished restore (`restoreSent` / `restorePending`): it refuses with "Finish the restore first". Only one tab drives a move (Web Lock `move-in`); another tab that finds the device already registered offers no erase.

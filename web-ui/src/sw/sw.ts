@@ -1,10 +1,12 @@
 /**
  * Service worker (handwritten, no Workbox). Built by Vite as a classic script at /sw.js (see buildPlugin.ts) with the precache
  * list of the build injected. Responsibilities: offline app shell, lazy-chunk cache, Web Push display, notification click.
- * Never caches /api, /ws, ranges or media. Update flow: a new worker WAITS; the page offers "Update" and sends SKIP_WAITING.
+ * Never caches /api, /ws, ranges or media. Update flow: a new worker activates ITSELF as soon as its precache is complete (no page
+ * cooperation, so a broken page cannot block its own fix); the open page reloads at a safe moment (see pwa/updater.ts).
  */
 import { asset, cleanup, navigate, precache, shellFile, type CachesLike } from './core';
-import { kvGet } from './kv';
+import { showPlanned } from './callnotif';
+import { kvGet, kvSet } from './kv';
 import { route } from './routes';
 import { parseKind, pickClient, pickLang, plan } from './text';
 import type { FetchEventLike, NotificationEventLike, PushEventLike, ExtendableEventLike, SwScope } from './types';
@@ -12,6 +14,8 @@ import type { FetchEventLike, NotificationEventLike, PushEventLike, ExtendableEv
 declare const __PRECACHE__: string[];
 declare const __BUILD_ID__: string;
 
+const STALLED = Symbol('kv stalled');
+const KV_MS = 2000;
 const sw = self as unknown as SwScope;
 const BUILD = __BUILD_ID__;
 const PRECACHED_FILES = new Set(__PRECACHE__.filter((u) => !u.startsWith('/assets/') && u !== '/'));
@@ -19,13 +23,31 @@ const cs = caches as unknown as CachesLike;
 const f = (r: string | Request, i?: RequestInit): Promise<Response> => fetch(r, i);
 
 sw.addEventListener('install', (e: ExtendableEventLike) => {
-  e.waitUntil(precache(cs, BUILD, __PRECACHE__, f)); // no skipWaiting here: the page decides when to switch
+  // Only a complete precache may take over (a failed one rejects: the old worker stays and the browser retries at its next check),
+  // then activate at once: an update must never wait for a page that may itself be the broken part.
+  e.waitUntil(precache(cs, BUILD, __PRECACHE__, f).then(() => sw.skipWaiting()));
 });
 
 sw.addEventListener('activate', (e: ExtendableEventLike) => {
-  e.waitUntil(cleanup(cs, BUILD).then(() => sw.clients.claim()));
+  e.waitUntil(
+    (async () => {
+      // keep the previous build's caches for now: pages still open on it load their lazy chunks from there until they reload.
+      // IndexedDB can stall (blocked upgrade, aborted transaction): bounded, and a stall only skips the cleanup (never deletes more).
+      const within = <T>(p: Promise<T>): Promise<T | typeof STALLED> => Promise.race([p, new Promise<typeof STALLED>((r) => setTimeout(() => r(STALLED), KV_MS))]);
+      try {
+        const prev = await within(kvGet('build'));
+        if (prev !== STALLED) {
+          await cleanup(cs, BUILD, prev && prev !== BUILD ? [prev] : []);
+          await within(kvSet('build', BUILD));
+        }
+      } finally {
+        await sw.clients.claim();
+      }
+    })(),
+  );
 });
 
+// Pages of older builds (manual update flow) still ask a waiting worker to activate.
 sw.addEventListener('message', (e: { data?: { type?: string } }) => {
   if (e.data?.type === 'SKIP_WAITING') void sw.skipWaiting();
 });
@@ -44,7 +66,7 @@ async function onPush(e: PushEventLike): Promise<void> {
   const lang = pickLang(await kvGet('lang'), (self as unknown as { navigator: Navigator }).navigator.language);
   const p = plan(kind, lang);
   // Browsers (Safari especially) require every push to show something: always notify; the tag collapses repeats.
-  await sw.registration.showNotification(p.title, p.options);
+  await showPlanned(sw.registration, p, Date.now, (ms) => new Promise((r) => setTimeout(r, ms)));
   if (kind === 'm') {
     try {
       await (self as unknown as { navigator: { setAppBadge?: () => Promise<void> } }).navigator.setAppBadge?.();

@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { deleteAccountAndErase, eraseThisDevice, signOutKeepingAccount } from '../../app/erase';
-import { boot, engine, unlock } from '../../app/state';
+import { tryUnlock, type LockFailure } from '../../app/applock';
+import { boot, engine } from '../../app/state';
 import { t } from '../../i18n';
+import { PinPad } from '../../ui/PinPad';
+import { LockWait, useCountdown } from './LockWait';
 
-/** "Forgot passphrase?": the honest truth and two ways out. Nothing here needs the keys: only the browser data and the session cookie. */
-function Forgot({ close }: { close: () => void }) {
+/** "Forgot passphrase / PIN?": the honest truth and two ways out. Nothing here needs the keys: only the browser data and the session cookie. */
+function Forgot({ close, pin }: { close: () => void; pin: boolean }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<'last-admin' | 'offline' | null>(null);
   const cancel = useRef<HTMLButtonElement>(null);
@@ -30,8 +33,8 @@ function Forgot({ close }: { close: () => void }) {
   return (
     <main class="onboard">
       <div class="card" role="dialog" aria-modal="true" aria-labelledby="forgot-title">
-        <h2 id="forgot-title" class="big-msg">{t('forgot.title')}</h2>
-        <p>{t('forgot.body')}</p>
+        <h2 id="forgot-title" class="big-msg">{t(pin ? 'forgot.title.pin' : 'forgot.title')}</h2>
+        <p>{t(pin ? 'forgot.body.pin' : 'forgot.body')}</p>
         {problem && (
           <p class="error" role="alert">
             {t(problem === 'offline' ? 'acct.offline' : 'acct.lastAdmin')}
@@ -61,42 +64,96 @@ function Forgot({ close }: { close: () => void }) {
 }
 
 export function Unlock() {
+  const pin = engine.appLockKind === 'pin';
   const [forgot, setForgot] = useState(false);
   const [pass, setPass] = useState('');
   const [bad, setBad] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [until, setUntil] = useState(0);
+  const [failures, setFailures] = useState(0);
+  const [erase, setErase] = useState(false);
+  const left = useCountdown(until);
+  const throttled = left > 0;
+  // the wait survives a reload: it comes from the store, not from this component
+  useEffect(() => {
+    let live = true;
+    engine.lockStatus().then(
+      (s) => {
+        if (!live) return;
+        setUntil(s.nextAllowedAt);
+        setFailures(s.failures);
+        setErase(s.eraseAfter10);
+      },
+      () => undefined,
+    );
+    return () => {
+      live = false;
+    };
+  }, []);
+  /** true = unlocked */
+  const attempt = async (secret: string): Promise<boolean> => {
+    setBad(false);
+    const f: LockFailure | null = await tryUnlock(secret);
+    if (!f) {
+      boot.value = 'ready';
+      return true;
+    }
+    setUntil(f.until);
+    setFailures(f.failures);
+    setBad(f.kind === 'wrong');
+    return false;
+  };
   const submit = async (e: Event) => {
     e.preventDefault();
-    if (busy || !pass) return;
+    if (busy || throttled || !pass) return;
     setBusy(true);
-    setBad(false);
     try {
-      const ok = await unlock(pass);
-      if (ok) boot.value = 'ready';
-      else setBad(true);
+      await attempt(pass);
     } finally {
       setBusy(false);
     }
   };
-  if (forgot) return <Forgot close={() => setForgot(false)} />;
+  if (forgot) return <Forgot pin={pin} close={() => setForgot(false)} />;
+  const status = (
+    <>
+      {bad && !throttled && (
+        <p class="error" role="alert">
+          {t(pin ? 'pin.wrong' : 'lock.wrong')}
+        </p>
+      )}
+      <LockWait left={left} />
+      {erase && failures >= 3 && <p class="set-hint">{t('lock.eraseLeft', { n: Math.max(0, 10 - failures) })}</p>}
+    </>
+  );
+  const forgotBtn = (
+    <button type="button" class="btn text" disabled={busy} onClick={() => setForgot(true)}>
+      {t(pin ? 'lock.forgot.pin' : 'lock.forgot')}
+    </button>
+  );
+  if (pin) {
+    return (
+      <main class="onboard">
+        <div class="card pin-card">
+          <h2 class="big-msg">{t('pin.enter')}</h2>
+          <PinPad disabled={throttled} onComplete={(p) => attempt(p)} />
+          {status}
+          {forgotBtn}
+        </div>
+      </main>
+    );
+  }
   return (
     <main class="onboard">
       <form class="card" onSubmit={submit}>
         <label class="field-label" for="pass">
           {t('lock.pass')}
         </label>
-        <input id="pass" class="input" type="password" autocomplete="current-password" autofocus value={pass} onInput={(e) => setPass((e.target as HTMLInputElement).value)} />
-        {bad && (
-          <p class="error" role="alert">
-            {t('lock.wrong')}
-          </p>
-        )}
-        <button type="submit" class="btn primary" disabled={busy || !pass}>
+        <input id="pass" class="input" type="password" autocomplete="current-password" autofocus disabled={throttled} value={pass} onInput={(e) => setPass((e.target as HTMLInputElement).value)} />
+        {status}
+        <button type="submit" class="btn primary" disabled={busy || throttled || !pass}>
           {t('lock.unlock')}
         </button>
-        <button type="button" class="btn text" disabled={busy} onClick={() => setForgot(true)}>
-          {t('lock.forgot')}
-        </button>
+        {forgotBtn}
       </form>
     </main>
   );

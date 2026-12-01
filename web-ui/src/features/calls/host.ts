@@ -32,7 +32,7 @@ export function probeTurn(): void {
 export function engineDeps(): Pick<ManagerDeps, 'sendCallMessage' | 'sendRelay' | 'makeChannel' | 'turn'> {
   const e = engine;
   return {
-    sendCallMessage: (chatId, b) => e.sendCallMessage(chatId, { callId: b.callId, callKey: b.callKey, video: b.video }),
+    sendCallMessage: (chatId, b) => e.sendCallMessage(chatId, { callId: b.callId, callKey: b.callKey, video: b.video, hb: b.hb }),
     sendRelay: (to, callId, blob) => e.sendCallSignal(to, callId, blob),
     makeChannel: ({ callId, callKey, role, peerUserId }) => {
       const peer = e.peerIdentityPub(peerUserId);

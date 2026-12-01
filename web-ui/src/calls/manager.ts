@@ -26,14 +26,21 @@ export interface CallMessage {
   outgoing: boolean;
   /** The chat is a direct chat. Calls are 1:1: anything else is dropped. */
   direct: boolean;
+  /** The invite carried `hb:1`: the caller sends a `ring` frame every 5 s while it rings (liveness). Absent on old clients. */
+  hb?: boolean;
 }
 
 export interface ManagerDeps {
   now(): number;
   setTimer(fn: () => void, ms: number): unknown;
   clearTimer(h: unknown): void;
-  sendCallMessage(chatId: string, body: { callId: string; callKey: string; video: boolean }): Promise<unknown>;
+  sendCallMessage(chatId: string, body: { callId: string; callKey: string; video: boolean; hb?: boolean }): Promise<unknown>;
+  /** False when the frame could not be sent (offline): the manager keeps important frames and resends them in `flushPending()`. */
   sendRelay(toUser: string, callId: string, blob: Uint8Array): boolean;
+  /** Server-corrected clock (ms) for the freshness of stored call messages (their `ts` is server time). Defaults to `now`. */
+  serverNow?(): number;
+  /** True when this call id already has an outcome in the history (it rang or was handled before): never ring it again. */
+  known?(callId: string): boolean;
   /** null when the peer's identity key is unknown or blocked (key change). */
   makeChannel(a: { callId: string; callKey: Uint8Array; role: 'caller' | 'callee'; peerUserId: string }): CallChannel | null;
   getMedia: GetMedia;
@@ -50,6 +57,12 @@ interface Sess {
   peer: string;
   video: boolean;
   outgoing: boolean;
+  /** Callee: the invite promised caller heartbeats. */
+  hb: boolean;
+  /** Callee: local time the ring started (for the "cancelled within 10 s does not count" rule). */
+  ringAt: number;
+  /** Callee: the caller's `offer` arrived (stops the `accept` re-send). */
+  gotOffer: boolean;
   channel: CallChannel | null;
   pc: PeerLike | null;
   local: MediaStream | null;
@@ -59,7 +72,7 @@ interface Sess {
   remoteSet: boolean;
   pendingIce: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }[];
   iceBatch: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }[];
-  timers: Record<'ring' | 'connect' | 'iceFlush' | 'grace' | 'budget' | 'attempt' | 'refresh', unknown>;
+  timers: Record<'ring' | 'connect' | 'iceFlush' | 'grace' | 'budget' | 'attempt' | 'refresh' | 'hb' | 'alive' | 'accept', unknown>;
   negotiating: boolean;
   /** STUN-only mode (from the credentials the peer connection was built with). */
   direct: boolean;
@@ -73,6 +86,18 @@ const MAX_EARLY_PER_PEER = 2;
 /** Ring spam: at most this many incoming call messages per peer per minute are looked at; the rest are ignored silently. */
 const MAX_RINGS_PER_MIN = 3;
 const MAX_EARLY_FRAMES = 24;
+/** Caller liveness: the caller re-sends `ring` this often while it rings; a callee whose invite carries `hb` gives up after ALIVE_MS of silence. */
+const HEARTBEAT_MS = 5000;
+const ALIVE_MS = 15_000;
+/** The callee repeats `accept` until the caller's `offer` arrives. */
+const ACCEPT_RESEND_MS = 4000;
+/** A call cancelled this quickly after it started ringing does not count against the ring-spam limit. */
+const QUICK_CANCEL_MS = 10_000;
+/** End frames (hangup/cancel/decline) that could not be sent are still resent up to this long after the call ended. */
+const PENDING_END_MS = 45_000;
+const MAX_PENDING = 8;
+const END_FRAMES: ReadonlySet<string> = new Set(['hangup', 'decline', 'busy']);
+const NOT_KEPT: ReadonlySet<string> = new Set(['ring', 'ice']);
 
 export class CallManager {
   state: CallState = IDLE;
@@ -82,6 +107,10 @@ export class CallManager {
   private early = new Map<string, { at: number; from: string; frames: Uint8Array[] }>();
   private seen: string[] = [];
   private rings = new Map<string, number[]>();
+  /** Call ids that ended on this side (ms): their late relay frames are dropped, not buffered as "early". */
+  private ended = new Map<string, number>();
+  /** Sealed frames that could not be sent (offline), per call, resent by `flushPending()`. */
+  private pending = new Map<string, { to: string; items: { t: string; blob: Uint8Array }[] }>();
 
   constructor(private readonly d: ManagerDeps) {}
 
@@ -114,9 +143,13 @@ export class CallManager {
     }
   }
 
-  private mk(p: { callId: string; chatId: string; peer: string; video: boolean; outgoing: boolean }): Sess {
+  private mk(p: { callId: string; chatId: string; peer: string; video: boolean; outgoing: boolean; hb?: boolean; ringAt?: number }): Sess {
     return {
       ...p,
+      hb: !!p.hb,
+      // the SAME timestamp that was pushed into `rings`, so `uncount` finds its entry with a real clock too (two now() calls can differ by a millisecond)
+      ringAt: p.ringAt ?? this.d.now(),
+      gotOffer: false,
       channel: null,
       pc: null,
       local: null,
@@ -126,7 +159,7 @@ export class CallManager {
       remoteSet: false,
       pendingIce: [],
       iceBatch: [],
-      timers: { ring: null, connect: null, iceFlush: null, grace: null, budget: null, attempt: null, refresh: null },
+      timers: { ring: null, connect: null, iceFlush: null, grace: null, budget: null, attempt: null, refresh: null, hb: null, alive: null, accept: null },
       negotiating: false,
       direct: false,
       directFailed: false,
@@ -164,18 +197,35 @@ export class CallManager {
     if (s.done) return;
     // the relay `ring` goes out BEFORE the stored message: the server sees an offline callee's relay frame as "incoming call" and
     // coalesces the generic "new message" push of the call message into it
-    await this.sealAndSend(ch, peerUserId, callId, { t: 'ring' });
+    const sent = await this.sealAndSend(ch, peerUserId, callId, { t: 'ring' });
     if (s.done) return;
+    // offline: the invite would be queued and go out later with a fresh server time, ringing the callee for a call that is long over
+    if (!sent) return this.finish(s, 'failed');
     try {
-      await this.d.sendCallMessage(chatId, { callId, callKey: toBase64Url(callKey), video });
+      await this.d.sendCallMessage(chatId, { callId, callKey: toBase64Url(callKey), video, hb: true });
     } catch {
       return this.finish(s, 'failed');
     }
     if (s.done) return;
     this.timer(s, 'ring', RING_TIMEOUT_MS, () => {
-      this.send(s, { t: 'hangup' });
+      void this.send(s, { t: 'hangup' });
       this.finish(s, 'noanswer');
     });
+    this.beat(s);
+  }
+
+  /** Caller liveness: `ring` every 5 s until the call is accepted or over (the callee's alive timer needs a frame every 15 s). */
+  private beat(s: Sess): void {
+    this.timer(s, 'hb', HEARTBEAT_MS, () => {
+      if (s.accepted) return;
+      void this.send(s, { t: 'ring' });
+      this.beat(s);
+    });
+  }
+
+  /** Callee: a valid frame from the caller arrived, the caller is alive. */
+  private touchAlive(s: Sess): void {
+    if (s.hb && !s.outgoing && !s.accepted && s.timers.alive) this.timer(s, 'alive', ALIVE_MS, () => this.finish(s, 'missed'));
   }
 
   // ---- incoming -------------------------------------------------------------------------------------------------
@@ -183,9 +233,9 @@ export class CallManager {
   /** A stored `call` chat message arrived (live or catch-up). Messages older than a minute are history and never ring. */
   onCallMessage(m: CallMessage): void {
     if (m.outgoing || !m.direct) return;
-    const age = this.d.now() - m.ts;
+    const age = (this.d.serverNow ?? this.d.now)() - m.ts;
     if (age > FRESH_MS || age < -FRESH_MS) return;
-    if (this.seen.includes(m.callId)) return;
+    if (this.seen.includes(m.callId) || this.ended.has(m.callId) || this.d.known?.(m.callId)) return;
     const now = this.d.now();
     const recent = (this.rings.get(m.fromUserId) ?? []).filter((t) => now - t < 60_000);
     if (recent.length >= MAX_RINGS_PER_MIN) {
@@ -212,30 +262,33 @@ export class CallManager {
         return;
       }
       const ch = this.d.makeChannel({ callId: m.callId, callKey: key, role: 'callee', peerUserId: m.fromUserId });
+      this.markEnded(m.callId);
       if (ch) void this.sealAndSend(ch, m.fromUserId, m.callId, { t: 'busy' });
       this.d.record(m.callId, { reason: 'missed', outgoing: false, durationMs: 0 });
       return;
     }
     const ch = this.d.makeChannel({ callId: m.callId, callKey: key, role: 'callee', peerUserId: m.fromUserId });
     if (!ch) return;
-    const s = this.mk({ callId: m.callId, chatId: m.chatId, peer: m.fromUserId, video: m.video, outgoing: false });
+    const s = this.mk({ callId: m.callId, chatId: m.chatId, peer: m.fromUserId, video: m.video, outgoing: false, hb: m.hb, ringAt: now });
     s.channel = ch;
     this.sess = s;
     this.state = { ...IDLE };
     this.set({ phase: 'incoming', callId: m.callId, chatId: m.chatId, peerUserId: m.fromUserId, video: m.video, outgoing: false });
     // a call that was rung while we were away (opened from a push) only has the rest of its 45 s
     this.timer(s, 'ring', Math.max(1000, RING_TIMEOUT_MS - Math.max(0, age)), () => this.finish(s, 'missed'));
+    if (s.hb) this.timer(s, 'alive', ALIVE_MS, () => this.finish(s, 'missed'));
     this.drainEarly(s);
   }
 
   private takeOver(mine: Sess, m: CallMessage, key: Uint8Array): void {
     const ch = this.d.makeChannel({ callId: m.callId, callKey: key, role: 'callee', peerUserId: m.fromUserId });
     if (!ch) return;
-    this.send(mine, { t: 'hangup' });
+    void this.send(mine, { t: 'hangup' });
     this.clearTimers(mine);
     mine.done = true;
+    this.markEnded(mine.callId);
     const stream = mine.local;
-    const s = this.mk({ callId: m.callId, chatId: m.chatId, peer: m.fromUserId, video: mine.video || m.video, outgoing: false });
+    const s = this.mk({ callId: m.callId, chatId: m.chatId, peer: m.fromUserId, video: mine.video || m.video, outgoing: false, hb: m.hb });
     s.channel = ch;
     s.local = stream;
     this.sess = s;
@@ -244,7 +297,10 @@ export class CallManager {
     this.drainEarly(s);
     // we already hold the microphone (our own tap): answer without a second prompt
     if (stream) void this.accept();
-    else this.timer(s, 'ring', RING_TIMEOUT_MS, () => this.finish(s, 'missed'));
+    else {
+      this.timer(s, 'ring', RING_TIMEOUT_MS, () => this.finish(s, 'missed'));
+      if (s.hb) this.timer(s, 'alive', ALIVE_MS, () => this.finish(s, 'missed'));
+    }
   }
 
   /** Tap on Accept. */
@@ -253,13 +309,15 @@ export class CallManager {
     if (!s || s.done || s.outgoing || s.accepted) return;
     s.accepted = true;
     this.d.clearTimer(s.timers.ring);
+    this.d.clearTimer(s.timers.alive);
+    s.timers.alive = null;
     this.set({ phase: 'connecting' });
     if (!s.local) {
       try {
         s.local = await this.d.getMedia(s.video, 'user');
       } catch (e) {
         if (!s.done) {
-          this.send(s, { t: 'decline' });
+          void this.send(s, { t: 'decline' });
           this.finish(s, isPermissionError(e) ? 'denied' : 'unavailable');
         }
         return;
@@ -273,22 +331,32 @@ export class CallManager {
       return this.fail(s);
     }
     if (s.done) return;
-    this.send(s, { t: 'accept' });
+    void this.send(s, { t: 'accept' });
+    this.resendAccept(s);
     this.timer(s, 'connect', CONNECT_TIMEOUT_MS, () => this.failConnect(s));
     this.drainEarly(s);
+  }
+
+  /** A lost `accept` would leave the caller ringing while we say "Connecting": repeat it until the offer arrives (a duplicate is ignored by the caller). */
+  private resendAccept(s: Sess): void {
+    this.timer(s, 'accept', ACCEPT_RESEND_MS, () => {
+      if (s.gotOffer) return;
+      void this.send(s, { t: 'accept' });
+      this.resendAccept(s);
+    });
   }
 
   decline(): void {
     const s = this.sess;
     if (!s || s.done || s.outgoing) return;
-    this.send(s, { t: 'decline' });
+    void this.send(s, { t: 'decline' });
     this.finish(s, 'declined');
   }
 
   hangup(): void {
     const s = this.sess;
     if (!s || s.done) return;
-    this.send(s, { t: 'hangup' });
+    void this.send(s, { t: 'hangup' });
     this.finish(s, 'hangup');
   }
 
@@ -322,6 +390,7 @@ export class CallManager {
       return this.handleBlob(s, f.blob);
     }
     if (s && s.callId === f.callId) return; // ended call: late frames are ignored
+    if (this.ended.has(f.callId)) return; // an earlier call of this session: its late frames are not "early" frames of a new one
     // the stored call message that carries the key may still be on its way (decrypt pipeline): hold a few frames
     const now = this.d.now();
     for (const [id, e] of this.early) if (now - e.at > FRESH_MS) this.early.delete(id);
@@ -354,6 +423,7 @@ export class CallManager {
       return; // forged, replayed, reordered or foreign: dropped silently (never reveals anything to the sender)
     }
     if (!sig || s.done) return;
+    this.touchAlive(s);
     try {
       await this.apply(s, sig);
     } catch {
@@ -367,6 +437,7 @@ export class CallManager {
         if (!s.outgoing || s.accepted || !s.local) return;
         s.accepted = true;
         this.d.clearTimer(s.timers.ring);
+        this.d.clearTimer(s.timers.hb);
         this.set({ phase: 'connecting' });
         await this.attachPeer(s);
         this.timer(s, 'connect', CONNECT_TIMEOUT_MS, () => this.failConnect(s));
@@ -379,7 +450,10 @@ export class CallManager {
         if (s.outgoing && !s.accepted) this.finish(s, 'busy');
         return;
       case 'hangup':
-        if (!s.outgoing && !s.accepted) this.finish(s, 'missed');
+        if (!s.outgoing && !s.accepted) {
+          this.uncount(s);
+          this.finish(s, 'missed');
+        }
         else this.finish(s, s.accepted ? 'hangup' : 'declined');
         return;
       case 'ring':
@@ -389,6 +463,9 @@ export class CallManager {
         return;
       case 'offer':
         if (s.outgoing || !s.pc || !s.accepted) return;
+        s.gotOffer = true;
+        this.d.clearTimer(s.timers.accept);
+        s.timers.accept = null;
         if (!this.pin(s, sig.sdp)) return this.fail(s);
         await s.pc.setRemoteDescription({ type: 'offer', sdp: sig.sdp });
         s.remoteSet = true;
@@ -396,7 +473,7 @@ export class CallManager {
         {
           const ans = await s.pc.createAnswer();
           await s.pc.setLocalDescription(ans);
-          this.send(s, { t: 'answer', sdp: ans.sdp ?? '' });
+          void this.send(s, { t: 'answer', sdp: ans.sdp ?? '' });
         }
         return;
       case 'answer':
@@ -468,7 +545,7 @@ export class CallManager {
     this.d.clearTimer(s.timers.iceFlush);
     s.timers.iceFlush = null;
     if (!s.iceBatch.length) return;
-    this.send(s, { t: 'ice', c: s.iceBatch.splice(0) });
+    void this.send(s, { t: 'ice', c: s.iceBatch.splice(0) });
   }
 
   private async negotiate(s: Sess, restart: boolean): Promise<void> {
@@ -477,7 +554,7 @@ export class CallManager {
     try {
       const offer = await s.pc.createOffer(restart ? { iceRestart: true } : undefined);
       await s.pc.setLocalDescription(offer);
-      if (!this.send(s, { t: 'offer', sdp: offer.sdp ?? '' }) && !restart) this.fail(s);
+      if (!(await this.send(s, { t: 'offer', sdp: offer.sdp ?? '' })) && !restart) this.fail(s);
     } finally {
       s.negotiating = false;
     }
@@ -516,7 +593,7 @@ export class CallManager {
   private async restart(s: Sess): Promise<void> {
     try {
       if (s.outgoing) await this.negotiate(s, true);
-      else this.send(s, { t: 'restart' });
+      else void this.send(s, { t: 'restart' });
     } catch {
       /* next attempt */
     }
@@ -590,31 +667,87 @@ export class CallManager {
 
   // ---- plumbing ---------------------------------------------------------------------------------------------------
 
-  private send(s: Sess, sig: Signal): boolean {
-    if (!s.channel) return false;
-    void this.sealAndSend(s.channel, s.peer, s.callId, sig);
-    return true;
+  /** Seals and sends a frame; resolves with whether the relay took it (false: offline, sealing failed or no channel). */
+  private send(s: Sess, sig: Signal): Promise<boolean> {
+    return this.sealAndSend(s.channel, s.peer, s.callId, sig);
   }
 
-  private async sealAndSend(ch: CallChannel | null, to: string, callId: string, sig: Signal): Promise<void> {
-    if (!ch) return;
+  private async sealAndSend(ch: CallChannel | null, to: string, callId: string, sig: Signal): Promise<boolean> {
+    if (!ch) return false;
     try {
       // seq numbers are assigned in call order; the signing await may reorder sends, so serialise per channel
       const prev = this.sendChain.get(ch) ?? Promise.resolve();
+      let ok = false;
       const next = prev.then(async () => {
-        this.d.sendRelay(to, callId, await ch.seal(encodeSignal(sig)));
+        const blob = await ch.seal(encodeSignal(sig));
+        this.drain(callId); // older frames that failed go first (the receiver wants increasing sequence numbers)
+        ok = !this.pending.has(callId) && this.d.sendRelay(to, callId, blob);
+        if (!ok) this.keep(to, callId, sig.t, blob);
       });
       this.sendChain.set(ch, next.catch(() => undefined));
       await next;
+      return ok;
     } catch {
-      /* offline or sealing failed: the peer's timers decide */
+      return false; /* sealing failed: the peer's timers decide */
     }
   }
   private sendChain = new WeakMap<CallChannel, Promise<void>>();
 
+  /** Remembers a frame the relay refused, to resend it when the connection is back. Rings and ICE candidates are cheap to lose. */
+  private keep(to: string, callId: string, t: string, blob: Uint8Array): void {
+    if (NOT_KEPT.has(t)) return;
+    let p = this.pending.get(callId);
+    if (!p) {
+      if (this.pending.size >= MAX_PENDING) this.pending.delete(this.pending.keys().next().value as string);
+      p = { to, items: [] };
+      this.pending.set(callId, p);
+    }
+    if (t === 'accept' && p.items.some((i) => i.t === 'accept')) return; // the re-send timer produces many
+    if (p.items.length >= MAX_PENDING) p.items.shift();
+    p.items.push({ t, blob });
+  }
+
+  /** Resends what could not be sent: everything while the call is alive, only end frames for 45 s after it ended. */
+  private drain(callId: string): void {
+    const p = this.pending.get(callId);
+    if (!p) return;
+    const alive = !!this.sess && !this.sess.done && this.sess.callId === callId;
+    if (!alive) {
+      const at = this.ended.get(callId);
+      if (at === undefined || this.d.now() - at > PENDING_END_MS) {
+        this.pending.delete(callId);
+        return;
+      }
+      p.items = p.items.filter((i) => END_FRAMES.has(i.t));
+    }
+    while (p.items.length) {
+      if (!this.d.sendRelay(p.to, callId, p.items[0]!.blob)) return;
+      p.items.shift();
+    }
+    this.pending.delete(callId);
+  }
+
+  /** The engine is connected again: resend the frames that failed while it was not. */
+  flushPending(): void {
+    for (const id of [...this.pending.keys()]) this.drain(id);
+  }
+
+  private markEnded(callId: string): void {
+    this.ended.set(callId, this.d.now());
+    if (this.ended.size > 64) this.ended.delete(this.ended.keys().next().value as string);
+  }
+
+  /** A call the caller cancelled within 10 s of ringing is not spam: it does not count against the per-minute limit. */
+  private uncount(s: Sess): void {
+    if (this.d.now() - s.ringAt >= QUICK_CANCEL_MS) return;
+    const list = this.rings.get(s.peer);
+    const i = list ? list.lastIndexOf(s.ringAt) : -1;
+    if (list && i >= 0) list.splice(i, 1);
+  }
+
   private fail(s: Sess): void {
     if (s.done) return;
-    this.send(s, { t: 'hangup' });
+    void this.send(s, { t: 'hangup' });
     this.finish(s, 'failed');
   }
 
@@ -637,6 +770,7 @@ export class CallManager {
     const startedAt = this.state.startedAt;
     const durationMs = startedAt ? this.d.now() - startedAt : 0;
     this.early.delete(s.callId);
+    this.markEnded(s.callId);
     if (this.sess === s) this.set({ phase: 'ended', endReason: reason, directFailed: reason === 'failed' && s.directFailed, localStream: null, remoteStream: null });
     this.d.record(s.callId, { reason, outgoing: s.outgoing, durationMs });
   }

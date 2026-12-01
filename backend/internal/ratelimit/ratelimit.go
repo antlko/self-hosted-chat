@@ -36,6 +36,9 @@ func New(perInterval int, interval time.Duration, burst int) *Limiter {
 	return &Limiter{rate: rate.Every(interval / time.Duration(perInterval)), burst: burst, m: map[string]*entry{}, now: time.Now, maxKeys: MaxKeys}
 }
 
+// Len is the number of tracked keys.
+func (l *Limiter) Len() int { l.mu.Lock(); defer l.mu.Unlock(); return len(l.m) }
+
 // Allow consumes one token for key.
 func (l *Limiter) Allow(key string) bool { return l.AllowN(key, 1) }
 

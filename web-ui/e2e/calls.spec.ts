@@ -3,6 +3,8 @@ import { execFileSync } from 'node:child_process';
 import { type Page } from '@playwright/test';
 import { createInvite, expect, openSettingsFromMenu, pair, test as base, type User } from './fixtures';
 import { startCallStack } from './calls.stack';
+import { denyMicrophone } from './denyMic';
+import { watchText } from './observe';
 import type { Stack } from './stack';
 
 const test = base.extend<{ udp: Stack; tcp: Stack; tls: Stack; dead: Stack; stun: Stack }>({
@@ -354,14 +356,11 @@ test.describe('calls through a real coturn (fake media devices on Chromium, synt
 test.describe('call UI (all browsers)', () => {
   test('a refused microphone shows one calm line, sends no call message, and the call screen closes', async ({ browser, udp }) => {
     const { a, b } = await pair(browser, udp);
-    // Install the refusal now and for any reload (WebKit can reload the page; a reload re-runs the synthetic-media init script).
-    const deny = () => {
-      Object.defineProperty(navigator.mediaDevices, 'getUserMedia', { value: () => Promise.reject(new DOMException('denied', 'NotAllowedError')), writable: true, configurable: true });
-    };
-    await a.page.addInitScript(deny);
-    await a.page.evaluate(deny);
+    await denyMicrophone(a.page); // now, for any reload, and on the prototype (see denyMic.ts)
+    // this screen closes itself after about 600 ms: observe the line instead of polling for it (a slow machine can poll past it)
+    const shown = await watchText(a.page, '[role="dialog"] [role="status"]', 'Allow the microphone to call');
     await call(a, 'Voice call').click();
-    await expect(status(a)).toHaveText('Allow the microphone to call');
+    await expect.poll(shown).toBe(1);
     await expect(dialog(a)).toHaveCount(0, { timeout: 10_000 });
     await expect(a.page.locator('.call-bubble')).toHaveCount(0);
     await expect(dialog(b)).toHaveCount(0);
@@ -435,5 +434,57 @@ test.describe('relay port capacity (measures what docs/CALLS.md states)', () => 
     } finally {
       for (const s of stacks) await s.stop();
     }
+  });
+});
+
+test.describe('ghost rings (caller liveness)', () => {
+  test('the caller cancels while the callee is offline: the callee, back online within 20 s, does not ring for the dead call', async ({ browser, udp }) => {
+    test.setTimeout(150_000);
+    const { a, b } = await pair(browser, udp);
+    await b.ctx.setOffline(true);
+    b.net.off(); // WebKit keeps an already open WebSocket alive under setOffline
+    await call(a, 'Voice call').click();
+    await expect(status(a)).toHaveText('Calling…');
+    await dialog(a).getByRole('button', { name: 'End call' }).click(); // the cancel frame is dropped: the callee is not connected
+    await expect(dialog(a)).toHaveCount(0, { timeout: 10_000 });
+    await b.ctx.setOffline(false);
+    b.net.on();
+    await b.page.evaluate(() => dispatchEvent(new Event('online')));
+    // the stored invite is still fresh, but no caller heartbeat arrives: the ring ends as missed 15 s after it started (not after 45 s)
+    await expect(b.page.locator('.call-bubble').last()).toContainText('Missed call', { timeout: 25_000 });
+    await expect(dialog(b)).toHaveCount(0);
+  });
+
+  test('an old caller (invite without hb, a single ring frame) still rings the callee for longer than the 15 s liveness window', async ({ browser, udp }) => {
+    test.setTimeout(120_000);
+    const { a, b } = await pair(browser, udp);
+    // behave like a client from before this change: no `hb` in the stored invite, and only the first call frame (the ring) is sent
+    await a.ctx.addInitScript(() => {
+      const stringify = JSON.stringify;
+      JSON.stringify = function (this: unknown, ...args: Parameters<typeof JSON.stringify>) {
+        const s = stringify.apply(this, args);
+        return typeof s === 'string' && s.includes('"t":"call"') ? s.replace(',"hb":1', '') : s;
+      } as typeof JSON.stringify;
+    });
+    let callFrames = 0;
+    await a.ctx.routeWebSocket(/\/ws/, (ws) => {
+      const server = ws.connectToServer();
+      ws.onMessage((m) => {
+        if (typeof m === 'string' && m.includes('"t":"call"') && callFrames++ > 0) return;
+        server.send(m);
+      });
+      server.onMessage((m) => ws.send(m));
+      ws.onClose(() => void server.close());
+    });
+    await a.page.reload();
+    await expect(a.page.getByRole('textbox', { name: 'Message' })).toBeVisible();
+    await ring(a, b);
+    const until = Date.now() + 18_000; // an observation window: the screen must stay for the whole of it
+    while (Date.now() < until) {
+      await expect(status(b)).toHaveText('Incoming call');
+      await b.page.waitForTimeout(500);
+    }
+    await dialog(b).getByRole('button', { name: 'Decline' }).click();
+    await expect(dialog(b)).toHaveCount(0, { timeout: 10_000 });
   });
 });

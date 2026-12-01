@@ -3,11 +3,13 @@ import type { ApiClient } from '../api/http';
 import type { ClientFrame } from '../api/types';
 import type { Session } from '../session/session';
 import type { DecryptBackend } from '../sync/decrypt';
-import type { ChatRecord, ContactRecord, LocalStore, MemberRecord, OutboxRecord, StoreOp } from '../store/types';
+import type { ChatRecord, ContactRecord, LocalStore, MemberRecord, StoreOp } from '../store/types';
 import type { ChatArchive } from './archive';
 import type { ChatService } from './chats';
 import type { KeyService } from './keys';
 import type { MessageService } from './messages';
+import type { OutboxMap } from './outbox-index';
+import type { ProfileSync } from './profsync';
 import type { EngineEvents, EngineOptions } from './types';
 import type { Emitter, KeyedMutex, Pacer, Timers } from './util';
 
@@ -35,13 +37,14 @@ export interface Ctx {
   chats: Map<string, ChatRecord>;
   members: Map<string, Map<string, MemberRecord>>;
   contacts: Map<string, ContactRecord>;
-  outbox: Map<string, OutboxRecord>;
+  outbox: OutboxMap;
   drafts: Map<string, string>;
 
   keys: KeyService;
   chatsvc: ChatService;
   archive: ChatArchive;
   msgs: MessageService;
+  profsync: ProfileSync;
 
   /** Persist and log failures as an `error` event instead of throwing out of event handlers. */
   apply(ops: StoreOp[]): Promise<void>;

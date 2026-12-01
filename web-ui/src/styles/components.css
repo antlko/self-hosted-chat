@@ -1202,3 +1202,104 @@ html[dir='rtl'] .drawer-panel {
 .app-banner[data-kind='incoming'] {
   background: #1f8f47;
 }
+
+/* Online dot on avatars (direct chats only) */
+.av-wrap {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  inline-size: var(--s, 48px);
+  block-size: var(--s, 48px);
+}
+.online-dot {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: 0;
+  inline-size: max(10px, calc(var(--s, 48px) * 0.26));
+  block-size: max(10px, calc(var(--s, 48px) * 0.26));
+  border-radius: 50%;
+  background: var(--ok);
+  box-shadow: 0 0 0 2px var(--bg);
+  animation: fade-in var(--dur) var(--ease) both;
+}
+.row.selected .online-dot {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* One-line text that slides to its end and back when it does not fit (the chat header status) */
+.marquee {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-inline-size: 0;
+}
+/* plain inline text: when it does not move, `text-overflow: ellipsis` of the box shows the cut as an ellipsis */
+@media (prefers-reduced-motion: no-preference) {
+  .marquee.run {
+    text-overflow: clip;
+    mask-image: linear-gradient(to right, transparent 0, #000 6px, #000 calc(100% - 14px), transparent 100%);
+  }
+  .marquee.run .marquee-in {
+    display: inline-block;
+    animation: marquee-slide var(--dur) ease-in-out infinite;
+  }
+}
+@keyframes marquee-slide {
+  0%,
+  22% {
+    transform: translateX(0);
+  }
+  50%,
+  72% {
+    transform: translateX(var(--shift));
+  }
+  100% {
+    transform: translateX(0);
+  }
+}
+
+/* ---- recovery code ---- */
+.rec-code {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: clamp(20px, 6vw, 28px);
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-align: center;
+  user-select: all;
+}
+.rec-group {
+  unicode-bidi: isolate;
+}
+.rec-input {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+.rec-status,
+.erase-warn {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.erase-warn {
+  color: var(--danger);
+}
+.restore-link {
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+}
+.member.restore-row {
+  flex-wrap: wrap;
+}
+.restore-box {
+  flex: 1 0 100%;
+  padding-block: 8px 12px;
+}

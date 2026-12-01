@@ -20,6 +20,8 @@ type Member struct {
 	JoinProof    B64    `json:"joinProof,omitempty"`
 	InvitedBy    string `json:"invitedBy,omitempty"`
 	Left         bool   `json:"left"`
+	// Links are the user's continuity links (latest 8, at most 400 days old, oldest first); omitted when there are none.
+	Links []MemberLink `json:"links,omitempty"`
 }
 
 // ChatState is the per-chat state sent on connect.
@@ -59,7 +61,7 @@ type querier interface {
 func (s *Store) chatStates(ctx context.Context, q querier, where string, arg any, viewer string) ([]ChatState, error) {
 	rows, err := q.Query(ctx, `SELECT c.id, c.kind, c.last_seq, m.user_id, d.id, d.identity_pub, m.role, m.joined_seq,
 		m.delivered_seq, m.read_seq, m.join_proof, m.invited_by, m.left_at IS NOT NULL
-		FROM chats c JOIN chat_members m ON m.chat_id=c.id JOIN devices d ON d.user_id=m.user_id
+		FROM chats c JOIN chat_members m ON m.chat_id=c.id JOIN devices d ON d.user_id=m.user_id AND d.retired_at IS NULL
 		WHERE `+where+` ORDER BY c.id, m.joined_at, m.user_id`, arg)
 	if err != nil {
 		return nil, err
@@ -91,7 +93,24 @@ func (s *Store) chatStates(ctx context.Context, q querier, where string, arg any
 	if err := rows.Err(); err != nil {
 		return nil, err
 	}
+	seen := map[string]bool{}
+	var uids []string
 	for i := range out {
+		for _, m := range out[i].Members {
+			if !seen[m.UserID] {
+				seen[m.UserID] = true
+				uids = append(uids, m.UserID)
+			}
+		}
+	}
+	links, err := linksFor(ctx, q, uids)
+	if err != nil {
+		return nil, err
+	}
+	for i := range out {
+		for j := range out[i].Members {
+			out[i].Members[j].Links = links[out[i].Members[j].UserID]
+		}
 		for _, m := range out[i].Members {
 			if m.UserID == viewer {
 				out[i].JoinedSeq = m.JoinedSeq
@@ -433,7 +452,7 @@ func (s *Store) AddDM(ctx context.Context, chatID, fromUser, fromDevice, toDevic
 		if !ok {
 			return ErrNotMember
 		}
-		err := t.QueryRow(ctx, `SELECT m.user_id FROM chat_members m JOIN devices d ON d.user_id=m.user_id
+		err := t.QueryRow(ctx, `SELECT m.user_id FROM chat_members m JOIN devices d ON d.user_id=m.user_id AND d.retired_at IS NULL
 			WHERE m.chat_id=$1 AND d.id=$2 AND m.left_at IS NULL`, chatID, toDevice).Scan(&toUser)
 		if isNoRows(err) {
 			return ErrNotMember

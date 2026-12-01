@@ -68,7 +68,10 @@ test('Sign out of this device (erase): nothing is left in the browser, the first
   const dialog = a.page.getByRole('dialog', { name: 'Sign out of this device' });
   await expect(dialog.getByText('Everything on this device will be removed. Your account stays on the server.')).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused();
-  await dialog.getByRole('button', { name: 'Sign out', exact: true }).click();
+  // no recovery code was ever made: the dialog warns, offers to create one, and erasing stays one confirm away
+  await expect(dialog.getByText('Without a recovery code you will not be able to enter this account again.')).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Create recovery code' })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Erase anyway' }).click();
   await expect.poll(() => held, { timeout: 30_000 }).toBeDefined();
 
   // inspect from a second page of the same origin: the first one is busy with the held navigation

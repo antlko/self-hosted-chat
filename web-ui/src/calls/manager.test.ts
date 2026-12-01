@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CallChannel } from '../crypto/calls';
-import { connect, FakePeer, pairOfSides } from './harness.test-util';
+import { Clock, connect, FakePeer, Net, type Side, pairOfSides } from './harness.test-util';
 import { encodeSignal } from './signals';
 import { sign } from '../crypto/identity';
 import { RING_TIMEOUT_MS } from './types';
@@ -472,5 +472,259 @@ describe('STUN-only (direct) mode', () => {
     await t.net.pump();
     t.A.clock.advance(31_000);
     expect(t.A.mgr.state).toMatchObject({ endReason: 'failed', directFailed: false });
+  });
+});
+
+const tick = (ms = 20): Promise<void> => new Promise((r) => setTimeout(r, ms));
+
+describe('caller liveness (D1)', () => {
+  it('(a) an invite with hb and no frame at all ends as missed after 15 s', async () => {
+    const { net, A, B } = await pairOfSides();
+    await A.mgr.startCall('chat', 'B', false);
+    expect(A.sentMessages[0]!.body.hb).toBe(true);
+    net.queue.length = 0; // the callee was offline: the ring frame was dropped
+    net.deliverCallMessage(A, B, { ts: A.clock.now() - 10_000 });
+    expect(B.mgr.state.phase).toBe('incoming');
+    B.clock.advance(14_900);
+    expect(B.mgr.state.phase).toBe('incoming');
+    B.clock.advance(200);
+    expect(B.mgr.state).toMatchObject({ phase: 'ended', endReason: 'missed' });
+    expect(B.records.at(-1)).toMatchObject({ reason: 'missed', outgoing: false });
+  });
+
+  it('(b) with the caller heartbeats the ring is still alive at 40 s', async () => {
+    const { net, A, B } = await pairOfSides();
+    await A.mgr.startCall('chat', 'B', false);
+    net.deliverCallMessage(A, B);
+    net.queue.length = 0;
+    for (let i = 0; i < 8; i++) {
+      A.clock.advance(5000);
+      await net.pump();
+    }
+    expect(A.mgr.state.phase).toBe('outgoing');
+    expect(B.mgr.state.phase).toBe('incoming');
+    // the heartbeat is the existing `ring` signal and stops once the caller hangs up
+    A.mgr.hangup();
+    await net.pump();
+    expect(B.mgr.state).toMatchObject({ phase: 'ended', endReason: 'missed' });
+  });
+
+  it('(c) an invite without hb (old caller) keeps ringing at 40 s', async () => {
+    const { net, A, B } = await pairOfSides();
+    await A.mgr.startCall('chat', 'B', false);
+    net.queue.length = 0;
+    net.deliverCallMessage(A, B, { hb: undefined });
+    B.clock.advance(40_000);
+    expect(B.mgr.state.phase).toBe('incoming');
+  });
+
+  it('the caller sends a ring every 5 s while ringing and stops after the accept', async () => {
+    const { net, A, B } = await pairOfSides();
+    await A.mgr.startCall('chat', 'B', false);
+    net.deliverCallMessage(A, B);
+    net.queue.length = 0;
+    A.clock.advance(5000);
+    await tick();
+    A.clock.advance(5000);
+    await tick();
+    expect(net.queue.filter((f) => f.from === A)).toHaveLength(2);
+    net.queue.length = 0;
+    await B.mgr.accept();
+    await net.pump();
+    expect(A.mgr.state.phase).toBe('connecting');
+    net.queue.length = 0;
+    A.clock.advance(20_000);
+    await tick();
+    expect(net.queue.filter((f) => f.from === A)).toHaveLength(0);
+  });
+
+  it('a ring frame never changes an established call (old callees ignore it too)', async () => {
+    const { net, A, B } = await pairOfSides();
+    await connect(net, A, B);
+    A.clock.advance(100);
+    await net.pump();
+    expect(A.mgr.state.phase).toBe('active');
+    expect(B.mgr.state.phase).toBe('active');
+  });
+});
+
+describe('failed sends (D5, D6)', () => {
+  it('D5: offline at the tap on Call ends as failed and queues no invite', async () => {
+    const { net, A } = await pairOfSides();
+    net.offline = true;
+    await A.mgr.startCall('chat', 'B', false);
+    expect(A.mgr.state).toMatchObject({ phase: 'ended', endReason: 'failed' });
+    expect(A.sentMessages).toHaveLength(0);
+    expect(A.media[0]!.tracks.every((t) => t.stopped)).toBe(true);
+  });
+
+  it('D6: an accept that could not be sent is resent when the connection is back', async () => {
+    const { net, A, B } = await pairOfSides();
+    await A.mgr.startCall('chat', 'B', false);
+    net.deliverCallMessage(A, B);
+    net.queue.length = 0;
+    net.offline = true;
+    await B.mgr.accept();
+    await tick();
+    net.offline = false;
+    await net.pump();
+    expect(A.mgr.state.phase).toBe('outgoing'); // the accept never left
+    B.mgr.flushPending();
+    await net.pump();
+    expect(A.mgr.state.phase).toBe('connecting');
+    expect(B.peers[0]!.remoteDescription?.type).toBe('offer');
+  });
+
+  it('D6: the callee repeats accept every 4 s until the offer arrives; a duplicate accept is ignored', async () => {
+    const { net, A, B } = await pairOfSides();
+    await A.mgr.startCall('chat', 'B', false);
+    net.deliverCallMessage(A, B);
+    net.queue.length = 0;
+    let dropped = 0;
+    net.tap = (f) => (f.from === B && dropped++ < 1 ? null : f.blob); // the first accept is lost in the network
+    await B.mgr.accept();
+    await net.pump();
+    expect(A.mgr.state.phase).toBe('outgoing');
+    B.clock.advance(4000);
+    await net.pump();
+    expect(A.mgr.state.phase).toBe('connecting');
+    expect(B.peers[0]!.remoteDescription?.type).toBe('offer');
+    // two accepts in flight at once: the second changes nothing
+    const { net: n2, A: A2, B: B2 } = await pairOfSides();
+    await A2.mgr.startCall('chat', 'B', false);
+    n2.deliverCallMessage(A2, B2);
+    n2.queue.length = 0;
+    await B2.mgr.accept();
+    B2.clock.advance(4000);
+    await tick();
+    expect(n2.queue.filter((f) => f.from === B2).length).toBeGreaterThanOrEqual(2);
+    await n2.pump();
+    expect(A2.peers).toHaveLength(1);
+    expect(A2.mgr.state.phase).toBe('connecting');
+  });
+
+  it('D6: the accept repeat stops once the offer has arrived', async () => {
+    const { net, A, B } = await pairOfSides();
+    await connect(net, A, B);
+    net.queue.length = 0;
+    B.clock.advance(12_000);
+    await tick();
+    expect(net.queue.filter((f) => f.from === B)).toHaveLength(0);
+  });
+
+  it('D6: a hangup that could not be sent reaches the peer after reconnect, but only within 45 s of the end', async () => {
+    const { net, A, B } = await pairOfSides();
+    await connect(net, A, B);
+    net.offline = true;
+    A.mgr.hangup();
+    await tick();
+    net.offline = false;
+    await net.pump();
+    expect(B.mgr.state.phase).toBe('active');
+    A.mgr.flushPending();
+    await net.pump();
+    expect(B.mgr.state).toMatchObject({ phase: 'ended', endReason: 'hangup' });
+
+    const t = await pairOfSides();
+    await connect(t.net, t.A, t.B);
+    t.net.offline = true;
+    t.A.mgr.hangup();
+    await tick();
+    t.net.offline = false;
+    t.A.clock.advance(46_000);
+    t.A.mgr.flushPending();
+    await t.net.pump();
+    expect(t.B.mgr.state.phase).toBe('active'); // too old: dropped
+  });
+});
+
+describe('repeats and clocks (D7, D8, D9, D11)', () => {
+  it('D7: a call id that already has an outcome never rings again', async () => {
+    const { net, A, B } = await pairOfSides();
+    await A.mgr.startCall('chat', 'B', false);
+    B.knownIds.add(A.sentMessages[0]!.body.callId);
+    net.deliverCallMessage(A, B);
+    expect(B.mgr.state.phase).toBe('idle');
+  });
+
+  it('D8: freshness uses the server clock: a local clock 60 s ahead still rings, one 60 s behind is not stale', async () => {
+    const { net, A, B } = await pairOfSides();
+    await A.mgr.startCall('chat', 'B', false);
+    B.serverOffset = -60_000; // local clock is a minute ahead of the server
+    net.deliverCallMessage(A, B, { ts: B.clock.now() - 60_000 }); // stored just now by the server
+    expect(B.mgr.state.phase).toBe('incoming');
+    B.mgr.decline();
+    B.mgr.dismiss();
+    const t = await pairOfSides();
+    await t.A.mgr.startCall('chat', 'B', false);
+    t.B.serverOffset = 60_000; // local clock is a minute behind
+    t.net.deliverCallMessage(t.A, t.B, { ts: t.B.clock.now() + 60_000 });
+    expect(t.B.mgr.state.phase).toBe('incoming');
+  });
+
+  it('D9: calls the caller cancelled within 10 s do not count against the 3 per minute limit', async () => {
+    const { net, A, B } = await pairOfSides();
+    for (let i = 0; i < 4; i++) {
+      await A.mgr.startCall('chat', 'B', false);
+      net.deliverCallMessage(A, B);
+      expect(B.mgr.state.phase, `call ${i}`).toBe('incoming');
+      A.mgr.hangup();
+      await net.pump();
+      expect(B.mgr.state.endReason).toBe('missed');
+      A.mgr.dismiss();
+      B.mgr.dismiss();
+    }
+  });
+
+  it('D9: the quick-cancel bookkeeping also works with a REAL clock, which moves between two reads', async () => {
+    // a clock that ticks 1 ms on every read: the ring is counted with one reading, the session used to remember another one
+    class TickingClock extends Clock {
+      override now = () => this.t++;
+    }
+    const net = new Net(new TickingClock());
+    const o: { a?: Side; b?: Side } = {};
+    o.a = await net.side('A', () => o.b!.ident);
+    o.b = await net.side('B', () => o.a!.ident);
+    const A = o.a;
+    const B = o.b;
+    for (let i = 0; i < 4; i++) {
+      await A.mgr.startCall('chat', 'B', false);
+      net.deliverCallMessage(A, B);
+      expect(B.mgr.state.phase, `call ${i}`).toBe('incoming');
+      A.mgr.hangup();
+      await net.pump();
+      A.mgr.dismiss();
+      B.mgr.dismiss();
+    }
+  });
+
+  it('D9: slow cancels (ringing 10 s or more) still count', async () => {
+    const { net, A, B } = await pairOfSides();
+    for (let i = 0; i < 3; i++) {
+      await A.mgr.startCall('chat', 'B', false);
+      net.deliverCallMessage(A, B);
+      A.clock.advance(11_000);
+      await net.pump();
+      A.mgr.hangup();
+      await net.pump();
+      A.mgr.dismiss();
+      B.mgr.dismiss();
+    }
+    await A.mgr.startCall('chat', 'B', false);
+    net.deliverCallMessage(A, B);
+    expect(B.mgr.state.phase).toBe('idle');
+  });
+
+  it('D11: late frames of a call that already ended are dropped, not kept as early frames', async () => {
+    const { net, A, B } = await pairOfSides();
+    await A.mgr.startCall('chat', 'B', false);
+    net.deliverCallMessage(A, B);
+    const callId = A.sentMessages[0]!.body.callId;
+    B.mgr.decline();
+    await net.pump();
+    B.mgr.dismiss();
+    B.mgr.onRelay({ fromUser: 'A', callId, blob: new Uint8Array(40) });
+    await tick();
+    expect((B.mgr as unknown as { early: Map<string, unknown> }).early.size).toBe(0);
   });
 });

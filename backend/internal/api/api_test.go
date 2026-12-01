@@ -39,6 +39,7 @@ type env struct {
 	hub    *hub.Hub
 	srv    *httptest.Server
 	nonces *auth.NonceStore
+	api    *api.Server
 	now    time.Time
 	mu     sync.Mutex
 }
@@ -57,7 +58,8 @@ func newEnv(t *testing.T, opts ...opt) *env {
 		o(&cfg)
 	}
 	mux := http.NewServeMux()
-	api.New(cfg).Mount(mux)
+	e.api = api.New(cfg)
+	e.api.Mount(mux)
 	e.srv = httptest.NewServer(mux)
 	t.Cleanup(e.srv.Close)
 	return e

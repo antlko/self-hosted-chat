@@ -1,9 +1,9 @@
 import { chatPath, navigate } from '../../app/router';
 import { listTime } from '../../app/format';
-import { peerAvatarSrc } from '../../app/profile';
+import { avatarSrc } from '../../app/profile';
 import type { ChatSummary } from '../../engine';
 import { t } from '../../i18n';
-import { Avatar } from '../../ui/Avatar';
+import { PresenceAvatar } from '../../ui/PresenceAvatar';
 import { memo } from '../../ui/memo';
 import { Ticks } from '../messages/Ticks';
 import { useRowGestures } from './rowMenu';
@@ -33,7 +33,7 @@ function RowView({ chat, selected }: RowProps) {
   const gestures = useRowGestures(chat);
   return (
     <a class={`row${selected ? ' selected' : ''}`} href={chatPath(chat.chatId)} aria-current={selected ? 'page' : undefined} data-chat={chat.chatId} {...gestures}>
-      <Avatar id={chat.chatId} name={title} src={peerAvatarSrc(peer?.userId)} />
+      <PresenceAvatar peerId={peer?.userId} id={chat.chatId} name={title} src={peer ? avatarSrc(peer.userId, chat.avatar, chat.avatarKey) : undefined} />
       <span class="row-main">
         <span class="row-top">
           <span class="row-title"><bdi>{title}</bdi></span>

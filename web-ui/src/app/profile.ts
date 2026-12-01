@@ -10,24 +10,35 @@ export const ownProfile = signal<{ name: string; avatar?: string } | null>(null)
 /** Bumped by the `profile` engine event (a contact's or the own photo changed): components that call peerAvatarSrc() re-render. */
 export const profileVersion = signal(0);
 
-const MAX_CACHE = 256;
-/** userId -> data URL for the photo currently shown. Bounded (oldest dropped), cleared on lock. Holds strings only: no object URLs, nothing to revoke. */
+/** Room for a whole 1000-chat list. Also bounded by characters (a photo is <= 24,000), so the worst case stays near 8 MB however many photos are shown. */
+const MAX_CACHE = 1024;
+const MAX_CHARS = 8_000_000;
+/** key -> data URL for the photo shown under that key (the photo's `avatarKey`, else the user id). Bounded (least recently used dropped), cleared on lock.
+ *  Data URLs, not object URLs: the string is `data:...` + the photo string the engine already holds, so nothing is duplicated until an <img> flattens it, and there is nothing to revoke
+ *  (a forgotten revoke would leave a decrypted photo in the browser's blob store after the lock). */
 const urls = new Map<string, { b64: string; url: string }>();
+let chars = 0;
 
-/** `data:` URL for an engine-validated base64 JPEG (MemberView.avatar / ChatSummary.avatar / own profile). undefined in, undefined out. */
-export function avatarSrc(userId: string, b64: string | undefined): string | undefined {
+/** `data:` URL for an engine-validated base64 JPEG (MemberView.avatar / ChatSummary.avatar / own profile). undefined in, undefined out. `key`: the photo's `avatarKey` (default: the user id). */
+export function avatarSrc(userId: string, b64: string | undefined, key: string = userId): string | undefined {
   if (!b64) return undefined;
   wire();
-  const hit = urls.get(userId);
+  const hit = urls.get(key);
   if (hit && hit.b64 === b64) {
-    urls.delete(userId); // refresh recency
-    urls.set(userId, hit);
+    urls.delete(key); // refresh recency
+    urls.set(key, hit);
     return hit.url;
   }
+  if (hit) chars -= hit.b64.length;
   const url = `data:image/jpeg;base64,${b64}`;
-  urls.delete(userId);
-  urls.set(userId, { b64, url });
-  if (urls.size > MAX_CACHE) urls.delete(urls.keys().next().value as string);
+  urls.delete(key);
+  urls.set(key, { b64, url });
+  chars += b64.length;
+  while (urls.size > MAX_CACHE || (chars > MAX_CHARS && urls.size > 1)) {
+    const [k, v] = urls.entries().next().value as [string, { b64: string }];
+    urls.delete(k);
+    chars -= v.b64.length;
+  }
   return url;
 }
 /** Live photo of a contact as a `data:` URL (reactive: re-read after the `profile` event, independent of the chat summaries' change detection). */
@@ -41,6 +52,7 @@ export function peerAvatarSrc(userId: string | undefined): string | undefined {
 export const avatarCacheSize = (): number => urls.size;
 export function clearAvatarCache(): void {
   urls.clear();
+  chars = 0;
 }
 
 /** App lock: the own name and photo and every cached photo URL are decrypted content. */

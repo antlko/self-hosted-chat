@@ -4,6 +4,7 @@ import { engine } from '../../app/state';
 import { toast } from '../../app/toast';
 import type { CallMessage } from '../../calls/manager';
 import type { CallState } from '../../calls/types';
+import { registerBusy } from '../../pwa/busy';
 import { openOverlay } from '../../ui/overlays';
 import { attachRemote, prepareAudio, releaseAudio, setCallActive } from './audio';
 import { bannerAction, callBanner, type BannerInfo } from './banner';
@@ -13,7 +14,14 @@ import { inCall } from './host';
 import { ct } from './strings';
 import { startTone, stopTone, unlock } from './ringtone';
 import { screenOff } from './screenoff';
+import { closeRingNotifications, showRingNotification } from './notify';
 import { keepAwake } from './wakelock';
+
+/** A silent app update never reloads the page during a call (ringing, connecting, active, reconnecting). */
+registerBusy(() => {
+  const p = callState.peek().phase;
+  return p !== 'idle' && p !== 'ended';
+});
 
 let closeOverlay: (() => void) | null = null;
 let wired = false;
@@ -22,6 +30,9 @@ let dismissTimer: ReturnType<typeof setTimeout> | null = null;
 let minimized = false;
 /** The call whose screen was opened automatically (a minimized call must not reopen itself on every state change). */
 let shownFor: string | null = null;
+
+/** Phase seen by the previous effect run (the ring notification follows the incoming phase). */
+let lastPhase: CallState['phase'] = 'idle';
 
 const alive = (p: string): boolean => p !== 'idle' && p !== 'ended';
 
@@ -82,6 +93,9 @@ function wire(): void {
     const active = alive(s.phase);
     inCall.value = active || s.phase === 'ended';
     keepAwake(active);
+    if (s.phase === 'incoming' && lastPhase !== 'incoming' && document.visibilityState === 'hidden') void showRingNotification();
+    else if (s.phase !== 'incoming' && lastPhase === 'incoming') void closeRingNotifications(); // the ring is over: so is its notification
+    lastPhase = s.phase;
     if (s.phase === 'incoming') startTone('incoming');
     else if (s.phase === 'outgoing') startTone('outgoing');
     else stopTone();
@@ -137,6 +151,9 @@ export function onRelay(f: { fromUser: string; callId: string; blob: Uint8Array 
 export function onCallMessage(m: CallMessage): void {
   wire();
   manager().onCallMessage(m);
+}
+export function flushPending(): void {
+  manager().flushPending();
 }
 export function unlockAudio(): void {
   unlock();

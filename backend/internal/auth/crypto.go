@@ -45,6 +45,12 @@ func AuthMessage(origin string, nonce []byte) []byte {
 	return append(m, nonce...)
 }
 
+// RecoveryMessage is the signed recovery challenge: "recover-v1" || origin || nonce32 (signed by the recovery key RK).
+func RecoveryMessage(origin string, nonce []byte) []byte {
+	m := append([]byte("recover-v1"), origin...)
+	return append(m, nonce...)
+}
+
 // SPKMessage is the signed-prekey statement: "spk-v1" || deviceId(16) || keyId(u32 BE) || SPK_pub.
 func SPKMessage(deviceID [16]byte, keyID uint32, spkPub []byte) []byte {
 	m := append([]byte("spk-v1"), deviceID[:]...)

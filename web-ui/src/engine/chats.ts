@@ -11,8 +11,12 @@ import {
   verifyJoinProof,
   verifySignedPrekey,
   ctEqual,
+  chainFrom,
+  verifyLinkChain,
+  MAX_LINKS,
+  type LinkKind,
 } from '../crypto';
-import type { ChatStateBody, InviteInfo, WireBundle, WireMember } from '../api/types';
+import type { ChatStateBody, InviteInfo, WireBundle, WireLink, WireMember } from '../api/types';
 import { ApiError, EngineError } from './errors';
 import { type ChatRecord, type ContactRecord, type MemberRecord, type StoreOp, type TrustLevel, del, put } from '../store/types';
 import { outgoingStatus } from '../sync/status';
@@ -21,6 +25,7 @@ import type { MemberAddBody } from './body';
 import { dec, enc } from './text';
 import type { ChatSummary, InvitePreview, MemberView, SafetyInfo } from './types';
 import { b64, hex, isUuid, randomBytes, unb64, unhex, uuidToBytes } from './util';
+import { avatarKeyOf } from './profsync';
 
 interface InviteSecret {
   chatId: string;
@@ -36,10 +41,35 @@ function parseTime(t: string | number): number {
 /** Key of an early vouch, or null when any part is not a lower-case uuid (server-supplied ids must never be able to forge or collide keys). */
 const earlyKey = (chatId: string, userId: string, by: string): string | null => (isUuid(chatId) && isUuid(userId) && isUuid(by) ? `${chatId}:${userId}:${by}` : null);
 
+/** How far ahead of our own clock a message's server time may be before it is not believed for profile ordering. */
+const PROFILE_TS_SKEW_MS = 10 * 60_000;
+
+/** How long the key we pinned before a verified move still verifies the old device's messages that we have not pulled yet. */
+const PRIOR_KEY_MS = 30 * 86_400_000;
+/** Slack between the signed move time and the server time of the old device's last message. */
+const PRIOR_SKEW_MS = 10 * 60_000;
+
+/** Field-by-field equality of two persisted records (bytes by content, arrays element-wise, other values by ===): the keys of BOTH sides count, so a field added to the record later is compared too. */
+function sameRec(a: object, b: object): boolean {
+  const x = a as Record<string, unknown>;
+  const y = b as Record<string, unknown>;
+  const eq = (p: unknown, q: unknown): boolean => {
+    if (p === q) return true;
+    if (p instanceof Uint8Array) return q instanceof Uint8Array && p.length === q.length && p.every((v, i) => v === q[i]);
+    return Array.isArray(p) && Array.isArray(q) && p.length === q.length && p.every((v, i) => eq(v, q[i]));
+  };
+  for (const k of new Set([...Object.keys(x), ...Object.keys(y)])) if (!eq(x[k], y[k])) return false;
+  return true;
+}
+
 export class ChatService {
   /** Vouches that arrived before we saw the member (userId -> {fp, by}); bounded. */
   /** Vouches that arrived before the server announced the member. Key: `chatId:userId:voucherUserId` (see earlyKey): a vouch is only ever used in the chat and by the inviter it was sent for. */
   private readonly earlyVouches = new Map<string, { fp: string; by: string }>();
+  /** Chats the user is leaving right now (REST call in flight): a racing `not_member` must close them as 'left', not 'removed'. */
+  private readonly leaving = new Set<string>();
+  /** Chats whose parked messages were retried at least once this session (the first chat_state after a boot must look; an unchanged repeat need not). */
+  private readonly retried = new Set<string>();
 
   constructor(private readonly c: Ctx) {}
 
@@ -52,9 +82,11 @@ export class ChatService {
     c.contacts.clear();
     c.outbox.clear();
     c.drafts.clear();
+    this.retried.clear();
+    const allMembers = await c.store.listAllMembers();
     for (const ch of await c.store.listChats()) {
       c.chats.set(ch.chatId, ch);
-      c.members.set(ch.chatId, new Map((await c.store.listMembers(ch.chatId)).map((m) => [m.userId, m])));
+      c.members.set(ch.chatId, new Map((allMembers.get(ch.chatId) ?? []).map((m) => [m.userId, m])));
     }
     for (const ct of await c.store.listContacts()) c.contacts.set(ct.userId, ct);
     // Legacy chats without a trusted set: migrate to [self] + members whose contact is 'verified' (never trust-all).
@@ -88,15 +120,50 @@ export class ChatService {
     return out;
   }
 
+  /**
+   * Summaries are cached per chat RECORD (weakly: a replaced or cleared record drops its entry, so nothing decrypted outlives a lock) and revalidated on every
+   * read against exactly the inputs `build` uses: the chat record, each member record and its contact (all replaced, never mutated), the draft, the archive and
+   * stalled flags and the outbox state of the preview. An unchanged chat returns the SAME object; a missed event can never leave a stale summary.
+   */
+  private readonly sums = new WeakMap<ChatRecord, { ms: MemberRecord[]; cts: (ContactRecord | undefined)[]; draft: string; arch: boolean; stalled: boolean; ob: string | undefined; out: ChatSummary }>();
+
   summary(chatId: string): ChatSummary | undefined {
     const c = this.c;
     const chat = c.chats.get(chatId);
     if (!chat) return undefined;
+    const mm = c.members.get(chatId);
+    const draft = c.drafts.get(chatId) ?? '';
+    const arch = chat.state === 'active' && c.archive.isArchived(chatId);
+    const stalled = c.msgs.isStalled(chatId);
+    const lp = chat.lastPreview;
+    const ob = lp?.outgoing && lp.seq === null ? this.outboxStateFor(chatId) : undefined;
+    const e = this.sums.get(chat);
+    if (e && e.draft === draft && e.arch === arch && e.stalled === stalled && e.ob === ob && e.ms.length === (mm?.size ?? 0)) {
+      let i = 0;
+      let same = true;
+      for (const m of mm?.values() ?? []) {
+        if (e.ms[i] !== m || e.cts[i] !== c.contacts.get(m.userId)) {
+          same = false;
+          break;
+        }
+        i++;
+      }
+      if (same) return e.out;
+    }
+    const ms = [...(mm?.values() ?? [])];
+    const out = this.build(chatId, chat);
+    this.sums.set(chat, { ms, cts: ms.map((m) => c.contacts.get(m.userId)), draft, arch, stalled, ob, out });
+    return out;
+  }
+
+  private build(chatId: string, chat: ChatRecord): ChatSummary {
+    const c = this.c;
     const members = [...(c.members.get(chatId)?.values() ?? [])];
     const self = c.session.userId;
     const views: MemberView[] = members.map((m) => {
       const ct = c.contacts.get(m.userId);
-      return { userId: m.userId, deviceId: m.deviceId, name: m.userId === self ? undefined : ct?.name, avatar: m.userId === self ? undefined : ct?.avatar, role: m.role, left: m.left, self: m.userId === self, trust: m.userId === self ? 'self' : (ct?.trust ?? 'unverified'), keyChanged: !!ct?.pendingChange, newMemberPending: m.userId !== self && !m.left && (ct?.trust === 'awaiting' || !this.isChatTrusted(chatId, m.userId)) };
+      const photo = m.userId === self ? undefined : ct?.avatar;
+      return { userId: m.userId, deviceId: m.deviceId, name: m.userId === self ? undefined : ct?.name, avatar: photo, ...(photo ? { avatarKey: ct!.avatarKey ?? avatarKeyOf(photo) } : {}), role: m.role, left: m.left, self: m.userId === self, trust: m.userId === self ? 'self' : (ct?.trust ?? 'unverified'), keyChanged: !!ct?.pendingChange, newMemberPending: m.userId !== self && !m.left && (ct?.trust === 'awaiting' || !this.isChatTrusted(chatId, m.userId)) };
     });
     const others = views.filter((v) => !v.self && !v.left);
     let title: string | null;
@@ -110,6 +177,7 @@ export class ChatService {
       name: chat.name ?? null,
       title,
       avatar: chat.kind === 'direct' ? others[0]?.avatar : undefined,
+      ...(chat.kind === 'direct' && others[0]?.avatarKey ? { avatarKey: others[0].avatarKey } : {}),
       role: chat.role,
       unread: chat.unread,
       lastActivityTs: chat.lastActivityTs,
@@ -120,12 +188,23 @@ export class ChatService {
       syncStalled: c.msgs.isStalled(chatId),
       draft: c.drafts.get(chatId) ?? '',
       archived: chat.state === 'active' && c.archive.isArchived(chatId),
+      ...this.movedNotice(chat, others),
     };
+  }
+
+  /** The first member of an active chat with a verified move the user has not dismissed yet. */
+  private movedNotice(chat: ChatRecord, others: MemberView[]): { moved?: { userId: string; kind: 'move' | 'recovery'; name?: string; verified: boolean } } {
+    if (chat.state !== 'active') return {};
+    for (const o of others) {
+      const mv = this.c.contacts.get(o.userId)?.moved;
+      if (mv && !mv.noticed) return { moved: { userId: o.userId, kind: mv.kind, name: o.name, verified: !!mv.wasVerified } };
+    }
+    return {};
   }
 
   private outboxStateFor(chatId: string): 'pending' | 'failed' {
     let st: 'pending' | 'failed' = 'pending';
-    for (const o of this.c.outbox.values()) if (o.chatId === chatId) st = o.state;
+    for (const o of this.c.outbox.chatItems(chatId)) st = o.state;
     return st;
   }
 
@@ -252,7 +331,14 @@ export class ChatService {
     const ik = unb64(info.inviter.identityPub);
     if (!ctEqual(unb64(resp.inviter.identityPub), ik) || resp.inviter.userId !== info.inviter.userId) throw new EngineError('INVITE_FP_MISMATCH', 'inviter changed during join');
     // The inviter is trusted by the fingerprint check: pin as verified BEFORE the member list is evaluated.
-    const pinned: ContactRecord = { userId: info.inviter.userId, deviceId: info.inviter.deviceId, identityPub: ik, trust: 'verified', firstSeenAt: c.now(), spk: { keyId: info.inviter.spk.keyId, pub: unb64(info.inviter.spk.pub), sig: unb64(info.inviter.spk.sig), fetchedAt: c.now() } };
+    const spk = { keyId: info.inviter.spk.keyId, pub: unb64(info.inviter.spk.pub), sig: unb64(info.inviter.spk.sig), fetchedAt: c.now() };
+    const known = c.contacts.get(info.inviter.userId);
+    // Same key and device as the contact we already hold (a second chat with the same inviter): MERGE, so the name, photo, profileTs, avatarKey,
+    // firstSeenAt and a pending key-change warning survive. Trust is 'verified' either way (the fingerprint check above), as before.
+    const pinned: ContactRecord =
+      known && known.deviceId === info.inviter.deviceId && ctEqual(known.identityPub, ik)
+        ? { ...known, trust: 'verified', spk }
+        : { userId: info.inviter.userId, deviceId: info.inviter.deviceId, identityPub: ik, trust: 'verified', firstSeenAt: c.now(), spk };
     c.contacts.set(pinned.userId, pinned);
     await c.apply([put('contacts', pinned)]);
     await c.archive.allowRejoin(resp.chat.chatId); // an explicit join with a fresh invite beats the local deletion marker
@@ -292,11 +378,14 @@ export class ChatService {
     }
     if (c.archive.isDeleted(body.chatId)) return; // deleted on this device: the server's frames must not bring it back
     const departed: string[] = [];
-    const toEvaluate: MemberRecord[] = [];
+    const toEvaluate: { m: MemberRecord; links?: WireLink[] }[] = [];
+    let created = false;
+    let unchanged = false;
     await c.locks.run(body.chatId, async () => {
       const mine = body.members.find((m) => m.userId === self);
       if (!mine) return;
       const prev = c.chats.get(body.chatId);
+      created = !prev;
       if (prev && prev.kind !== body.kind) {
         // The kind of an existing chat never changes (a hostile server must not turn a direct chat into a group or back).
         c.events.emit('error', { code: 'BAD_CHAT_STATE', message: 'ignored a chat_state that changes the chat kind', chatId: body.chatId });
@@ -305,7 +394,7 @@ export class ChatService {
       const now = c.now();
       const chat: ChatRecord = prev
         ? { ...prev, kind: body.kind, role: mine.role, serverLastSeq: Math.max(prev.serverLastSeq, body.lastSeq), trustedUsers: opts.trusted ? [...new Set([...(prev.trustedUsers ?? []), ...opts.trusted])] : (prev.trustedUsers ?? [self]) }
-        : { chatId: body.chatId, kind: body.kind, state: 'active', role: mine.role, createdAt: now, joinedSeq: body.joinedSeq, serverLastSeq: body.lastSeq, cursor: body.joinedSeq, readSeq: Math.min(mine.readSeq, body.lastSeq), lastActivityTs: now, unread: 0, trustedUsers: [self, ...(opts.trusted ?? [])] };
+        : { chatId: body.chatId, kind: body.kind, state: 'active', role: mine.role, createdAt: now, joinedSeq: body.joinedSeq, serverLastSeq: body.lastSeq, cursor: c.session.restorePending ? body.lastSeq : body.joinedSeq, readSeq: Math.min(mine.readSeq, body.lastSeq), lastActivityTs: now, unread: 0, trustedUsers: [self, ...(opts.trusted ?? [])] };
       if (prev && prev.state !== 'active') {
         // rejoined through a new invite: history before the new joinedSeq is not available
         chat.state = 'active';
@@ -327,20 +416,51 @@ export class ChatService {
         if (old && !old.left && m.left && m.userId !== self) departed.push(m.userId);
         next.set(m.userId, m);
         ops.push(put('members', m));
-        if (m.userId !== self && !m.left) toEvaluate.push(m);
+        if (m.userId !== self && !m.left) toEvaluate.push({ m, links: w.links });
+      }
+      // Fast path: the server resent exactly what we hold (every hello does this for every chat). Nothing to write or evaluate, provided no member needs the
+      // key-change / continuity / trust logic of evaluateMember (see `isSettled`): then the full path below would only rewrite equal rows.
+      if (prev && sameRec(prev, chat) && next.size === prevMembers.size && [...next].every(([u, m]) => { const o = prevMembers.get(u); return !!o && sameRec(o, m); }) && toEvaluate.every((e) => this.isSettled(body.chatId, e.m))) {
+        unchanged = true;
+        return;
       }
       await c.apply(ops);
       c.chats.set(chat.chatId, chat);
       c.members.set(chat.chatId, next);
     });
+    if (unchanged) {
+      c.msgs.noteChatState(body.chatId);
+      if (c.keys.distributionOwed(body.chatId)) await c.keys.distribute(body.chatId); // a member without our sender key still gets it (that is how a lost SKD is re-sent)
+      if (!this.retried.has(body.chatId)) await this.retryParked(body.chatId);
+      if (c.keys.hasHeld()) await c.keys.drainHeld();
+      c.msgs.afterChatState(body.chatId);
+      return;
+    }
+    if (created) await c.keys.ensureSender(body.chatId); // a chat first learned from the server (restored device): it needs a sender chain like createChat/join give it
     c.msgs.noteChatState(body.chatId);
-    for (const m of toEvaluate) await this.evaluateMember(body.chatId, m);
+    for (const e of toEvaluate) await this.evaluateMember(body.chatId, e.m, undefined, e.links);
     for (const u of departed) await this.onDeparted(body.chatId, u, 'removed');
     c.emitChats(body.chatId);
     await c.keys.distribute(body.chatId);
-    await c.msgs.retryPending(body.chatId);
+    await this.retryParked(body.chatId);
     await c.keys.drainHeld();
     c.msgs.afterChatState(body.chatId);
+  }
+
+  private async retryParked(chatId: string): Promise<void> {
+    await this.c.msgs.retryPending(chatId);
+    this.retried.add(chatId); // only after it succeeded: a failure leaves the chat out, so the next hello looks again
+  }
+
+  /**
+   * True when evaluateMember(chatId, m) would change nothing: we hold a contact for exactly this device AND identity key, no key change is pending,
+   * no rotation is owed after an adopted key, the contact is not awaiting a verdict and the user is already trusted in this chat. A different key
+   * (even with the same device id), an unknown contact or an untrusted member is never settled, so key-change detection and the continuity
+   * check (which only ever runs for a DIFFERENT key, and reads `links` from the frame) take the full path.
+   */
+  private isSettled(chatId: string, m: MemberRecord): boolean {
+    const ct = this.c.contacts.get(m.userId);
+    return !!ct && ct.deviceId === m.deviceId && ctEqual(ct.identityPub, m.identityPub) && !ct.pendingChange && !ct.rotateOwed?.length && ct.trust !== 'awaiting' && this.isChatTrusted(chatId, m.userId);
   }
 
   /** `member` frame. */
@@ -418,8 +538,9 @@ export class ChatService {
   }
 
   /** I am no longer a member (removed by the admin, left, or the server says not_member). */
-  async markClosed(chatId: string, state: 'removed' | 'left'): Promise<void> {
+  async markClosed(chatId: string, requested: 'removed' | 'left'): Promise<void> {
     const c = this.c;
+    const state = requested === 'removed' && this.leaving.has(chatId) ? 'left' : requested;
     let changed = false;
     await c.locks.run(chatId, async () => {
       const chat = c.chats.get(chatId);
@@ -455,8 +576,15 @@ export class ChatService {
     const chat = this.c.chats.get(chatId);
     if (!chat) throw new EngineError('NOT_FOUND');
     if (chat.state !== 'active') return;
-    await this.rest(() => this.c.api.leaveChat(chatId));
-    await this.markClosed(chatId, 'left');
+    // From the moment the server may have processed the leave, an answer to one of OUR frames (ack / read / sync / probe: `not_member`)
+    // can arrive before the REST call returns. It would close the chat first as 'removed'; the user left on purpose, so it must read 'left'.
+    this.leaving.add(chatId);
+    try {
+      await this.rest(() => this.c.api.leaveChat(chatId));
+      await this.markClosed(chatId, 'left');
+    } finally {
+      this.leaving.delete(chatId);
+    }
   }
 
   async removeMember(chatId: string, userId: string): Promise<void> {
@@ -532,7 +660,7 @@ export class ChatService {
    * becomes trusted only through our own join-proof check, a vouch by a verified signer, or acceptMember().
    * Also detects identity-key changes of known contacts (blocks sending until acceptKeyChange).
    */
-  async evaluateMember(chatId: string, m: MemberRecord, bundle?: WireBundle): Promise<void> {
+  async evaluateMember(chatId: string, m: MemberRecord, bundle?: WireBundle, links?: readonly WireLink[]): Promise<void> {
     const c = this.c;
     const chat = c.chats.get(chatId);
     if (!chat || m.userId === c.session.userId || m.left) return;
@@ -554,12 +682,21 @@ export class ChatService {
       existing = ct;
     } else {
       const same = existing.deviceId === m.deviceId && ctEqual(existing.identityPub, m.identityPub);
-      if (!same) {
+      if (!same && (await this.adoptIfProven(m, links))) existing = c.contacts.get(m.userId)!; // a verified continuity chain: same person, same trust level
+      else if (!same) {
         if (existing.pendingChange && existing.pendingChange.deviceId === m.deviceId && ctEqual(existing.pendingChange.identityPub, m.identityPub)) return;
         await this.setContact({ ...existing, pendingChange: { identityPub: m.identityPub, deviceId: m.deviceId, detectedAt: c.now() } });
         c.events.emit('keyChange', { userId: m.userId, chatIds: this.chatsWithUser(m.userId) });
         c.emitChats(...this.chatsWithUser(m.userId));
         return;
+      }
+      if (same && existing.rotateOwed?.length) {
+        try {
+          await this.finishRotations(m.userId);
+        } catch {
+          c.events.emit('error', { code: 'INTERNAL', message: 'could not finish the key rotation after a key change', chatId });
+        }
+        existing = c.contacts.get(m.userId) ?? existing;
       }
       if (existing.pendingChange) existing = { ...existing, pendingChange: undefined }; // server reverted to the pinned key
       if (proofOk && existing.trust === 'awaiting') existing = { ...existing, trust: 'verified' };
@@ -698,7 +835,8 @@ export class ChatService {
     if (target.left || (primary && target.invitedBy !== by)) return; // nobody invites through someone else's invite
     const fpHex = hex(await fingerprint(target.identityPub));
     const ct = c.contacts.get(v.userId);
-    if (target.deviceId !== v.deviceId || fpHex !== v.fp) {
+    // A mismatch is fine only when the vouched key is the one we pinned before a verified move to the announced key (the inviter vouched at join time).
+    if ((target.deviceId !== v.deviceId || fpHex !== v.fp) && !(await this.vouchedViaChain(ct, target, v))) {
       if (ct && ct.trust !== 'verified') {
         await this.setContact({ ...ct, trust: 'rejected' });
         c.events.emit('error', { code: 'VOUCH_MISMATCH', message: 'the key announced by the server does not match the inviter vouch', chatId });
@@ -740,14 +878,26 @@ export class ChatService {
    * `userId` is the AUTHENTICATED sender (resolved from the verified envelope's device), never a field of the body.
    * `avatar`: undefined = not announced / dropped as invalid (keep the stored one), '' = removed, else a validated base64 JPEG.
    */
-  async applyProfile(userId: string, name: string, avatar?: string): Promise<void> {
+  async applyProfile(userId: string, name: string, avatar?: string, rawTs?: number): Promise<void> {
     const ct = this.c.contacts.get(userId);
     if (!ct) return;
+    // The server time of a message is not trusted without a bound: one profile stamped far in the future would otherwise pin `profileTs` and make
+    // every later honest profile of this contact look "older" for good. An implausible stamp is ignored for ordering (the body is still applied).
+    const ts = rawTs !== undefined && Number.isFinite(rawTs) && rawTs <= this.c.now() + PROFILE_TS_SKEW_MS ? rawTs : undefined;
+    // Newest wins by SERVER time, not by the order of processing (a catch-up page can deliver an older profile after a newer one).
+    if (ts !== undefined && ct.profileTs !== undefined && ts < ct.profileTs) return;
     const nextAvatar = avatar === undefined ? ct.avatar : avatar === '' ? undefined : avatar;
-    if (ct.name === name && ct.avatar === nextAvatar) return;
+    const newTs = ts !== undefined && ts !== ct.profileTs ? ts : undefined;
+    if (ct.name === name && ct.avatar === nextAvatar && newTs === undefined) return;
     const next = { ...ct, name };
-    if (nextAvatar === undefined) delete next.avatar;
-    else next.avatar = nextAvatar;
+    if (newTs !== undefined) next.profileTs = newTs;
+    if (nextAvatar === undefined) {
+      delete next.avatar;
+      delete next.avatarKey;
+    } else {
+      next.avatar = nextAvatar;
+      if (nextAvatar !== ct.avatar || !ct.avatarKey) next.avatarKey = avatarKeyOf(nextAvatar); // hashed once, when the photo changes
+    }
     await this.setContact(next);
     this.c.emitChats(...this.chatsWithUser(userId));
     if (ct.avatar !== nextAvatar) this.c.events.emit('profile', { userIds: [userId] });
@@ -755,20 +905,117 @@ export class ChatService {
 
   /** Accept the announced key: it becomes the pinned key at level 'unverified'; our sender keys rotate and are redistributed. */
   async acceptKeyChange(userId: string): Promise<void> {
+    const ct = this.c.contacts.get(userId);
+    if (!ct?.pendingChange) throw new EngineError('BAD_ARGUMENT', 'no pending key change');
+    await this.adoptKey(userId, ct.pendingChange.deviceId, ct.pendingChange.identityPub, { keepTrust: false });
+  }
+
+  /**
+   * Re-pin a contact to a new device/key. `keepTrust: false` is the user's decision (level 'unverified'). `keepTrust: true` is only for a key
+   * reached through a VERIFIED continuity chain (`via`): the level stays what it was (never higher), the old key is remembered for 30 days
+   * (`prior`: its not yet pulled messages still verify), `linkTs` only grows, and a one-time notice is armed (`moved`). Either way our sender
+   * keys rotate in every chat shared with the user and held / pending items are retried.
+   */
+  async adoptKey(userId: string, deviceId: string, identityPub: Uint8Array, o: { keepTrust: boolean; via?: LinkKind; linkTs?: number }): Promise<void> {
     const c = this.c;
     const ct = c.contacts.get(userId);
-    if (!ct?.pendingChange) throw new EngineError('BAD_ARGUMENT', 'no pending key change');
-    const p = ct.pendingChange;
+    if (!ct) throw new EngineError('NOT_FOUND', 'unknown contact');
     const chatIds = this.chatsWithUser(userId);
-    await this.setContact({ userId, deviceId: p.deviceId, identityPub: p.identityPub, trust: 'unverified', name: ct.name, avatar: ct.avatar, firstSeenAt: ct.firstSeenAt });
+    const linkTs = Math.max(ct.linkTs ?? 0, o.linkTs ?? 0);
+    const now = c.now();
+    const next: ContactRecord = { userId, deviceId, identityPub, trust: o.keepTrust ? ct.trust : 'unverified', name: ct.name, avatar: ct.avatar, avatarKey: ct.avatarKey, profileTs: ct.profileTs, firstSeenAt: ct.firstSeenAt };
+    if (linkTs > 0) next.linkTs = linkTs;
+    if (o.keepTrust && o.via) {
+      next.prior = { deviceId: ct.deviceId, identityPub: ct.identityPub, until: now + PRIOR_KEY_MS };
+      next.moved = { kind: o.via, at: now, ...(ct.trust === 'verified' ? { wasVerified: true as const } : {}) };
+    }
+    if (chatIds.length) next.rotateOwed = chatIds; // durable with the pin: a crash before the rotations finish is repaired by finishRotations
+    await this.setContact(next);
+    await this.runOwedRotations(userId);
+  }
+
+  /** Rotate our sender key in every chat still owed (one at a time, each removed from the marker once done), then resume sending. */
+  private async runOwedRotations(userId: string): Promise<void> {
+    const c = this.c;
+    if (!c.isActive()) return; // rotateNow is a no-op for a passive tab: keep the marker
+    const owed = [...(c.contacts.get(userId)?.rotateOwed ?? [])];
+    if (!owed.length) return;
     await c.keys.ensureBundle(userId, true);
-    for (const chatId of chatIds) {
-      await c.keys.rotateNow(chatId, 'key-change');
-      await c.msgs.retryPending(chatId);
+    for (const chatId of owed) {
+      if (c.chats.get(chatId)?.state === 'active') {
+        await c.keys.rotateNow(chatId, 'key-change');
+        await c.msgs.retryPending(chatId);
+      }
+      const cur = c.contacts.get(userId);
+      if (cur?.rotateOwed) {
+        const rest = cur.rotateOwed.filter((x) => x !== chatId);
+        const { rotateOwed: _drop, ...bare } = cur;
+        void _drop;
+        await this.setContact(rest.length ? { ...bare, rotateOwed: rest } : bare);
+      }
     }
     await c.keys.drainHeld();
-    c.emitChats(...chatIds);
+    c.emitChats(...owed);
     c.msgs.kick();
+  }
+
+  /** A contact whose adoption was interrupted (crash, failed fetch) still owes rotations: finish them, serialised with other adoptions. */
+  private finishRotations(userId: string): Promise<void> {
+    return this.c.locks.run(`adopt:${userId}`, () => this.runOwedRotations(userId));
+  }
+
+  /**
+   * The announced key differs from the pinned one: adopt it ONLY if the server's `links` form a valid signed chain from the pinned key to it
+   * (rules in crypto/continuity.ts). Anything else (no links, too many, any bad link, an older chain) returns false and the caller raises the
+   * blocking key-change warning exactly as before. Serialised per user: the several chats shared with a user announce the same change.
+   */
+  private adoptIfProven(m: MemberRecord, links?: readonly WireLink[]): Promise<boolean> {
+    const c = this.c;
+    if (!Array.isArray(links) || links.length === 0 || links.length > MAX_LINKS) return Promise.resolve(false);
+    return c.locks.run(`adopt:${m.userId}`, async () => {
+      const ct = c.contacts.get(m.userId);
+      if (!ct) return false;
+      if (ct.deviceId === m.deviceId && ctEqual(ct.identityPub, m.identityPub)) return true; // another chat's announcement got here first
+      const res = await verifyLinkChain({
+        userId: m.userId,
+        pinnedDeviceId: ct.deviceId,
+        pinnedIdentityPub: ct.identityPub,
+        announced: { deviceId: m.deviceId, identityPub: m.identityPub },
+        links: chainFrom(links, ct.deviceId),
+        lastLinkTs: ct.linkTs,
+        now: c.now(),
+      });
+      if (!res.ok) return false;
+      await this.adoptKey(m.userId, m.deviceId, m.identityPub, { keepTrust: true, via: res.kinds.includes('recovery') ? 'recovery' : 'move', linkTs: res.lastTs });
+      return true;
+    });
+  }
+
+  /** The member of `chatId` whose PREVIOUS device (kept for 30 days after a verified move) is `deviceId`, if still within its window. */
+  priorSender(chatId: string, deviceId: string, serverTs: number): MemberRecord | undefined {
+    const c = this.c;
+    for (const m of c.members.get(chatId)?.values() ?? []) {
+      const ct = c.contacts.get(m.userId);
+      const p = ct?.prior;
+      // Only what the old device sent up to the signed move time (+ clock slack): a stolen or stale old device cannot speak under the kept badge afterwards.
+      if (p && p.deviceId === deviceId && p.until >= c.now() && !m.left && ct.linkTs !== undefined && serverTs <= ct.linkTs + PRIOR_SKEW_MS) return m;
+    }
+    return undefined;
+  }
+
+  /** The vouched (old) key of `v` is the key we pinned before a verified move to the key the server announces now. */
+  private async vouchedViaChain(ct: ContactRecord | undefined, target: MemberRecord, v: { deviceId: string; fp: string }): Promise<boolean> {
+    const p = ct?.prior;
+    if (!ct || !p || p.until < this.c.now() || ct.deviceId !== target.deviceId || !ctEqual(ct.identityPub, target.identityPub)) return false;
+    return p.deviceId === v.deviceId && hex(await fingerprint(p.identityPub)) === v.fp;
+  }
+
+  /** The user dismissed the one-time "moved to a new device" notice. */
+  async dismissMoved(userId: string): Promise<void> {
+    const ct = this.c.contacts.get(userId);
+    if (!ct?.moved || ct.moved.noticed) return;
+    await this.setContact({ ...ct, moved: { ...ct.moved, noticed: true } });
+    this.c.emitChats(...this.chatsWithUser(userId));
   }
 
   /** Mark a contact verified (after the user compared the safety number, or `scannedQr` equals ours). */

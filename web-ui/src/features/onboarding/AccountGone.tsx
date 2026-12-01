@@ -6,6 +6,7 @@ import { t } from '../../i18n';
 /** Where "Start over" lands: a setup/invite link this page was opened with survives the wipe (the fragment is read again on the next boot). */
 export function recoveryTarget(o: { kind: string; value: string }): string {
   if (o.kind === 'setup') return `/setup#${encodeURIComponent(o.value)}`;
+  if (o.kind === 'restore') return `/r#${encodeURIComponent(o.value)}`;
   if (o.kind === 'invite') return `/j#${encodeURIComponent(o.value)}`;
   return '/';
 }
@@ -21,8 +22,8 @@ export function AccountGone() {
   return (
     <main class="onboard">
       <div class="card" role="alert">
-        <h1 class="big-msg">{t('acct.gone.title')}</h1>
-        <p>{t(accountGone.value === 'disabled' ? 'acct.gone.disabled' : 'acct.gone.missing')}</p>
+        <h1 class="big-msg">{t(accountGone.value === 'moved' ? 'acct.gone.movedTitle' : 'acct.gone.title')}</h1>
+        <p>{t(accountGone.value === 'moved' ? 'acct.gone.moved' : accountGone.value === 'disabled' ? 'acct.gone.disabled' : 'acct.gone.missing')}</p>
         <button type="button" class="btn primary big" disabled={busy} autofocus onClick={start}>
           {t(busy ? 'acct.gone.working' : 'acct.gone.start')}
         </button>

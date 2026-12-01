@@ -1,6 +1,9 @@
 import { OtherTab, Unlock } from './features/onboarding/Unlock';
 import { LangPicker, needsLangChoice } from './features/onboarding/LangPicker';
 import { Onboarding } from './features/onboarding/Onboarding';
+import { AskLock } from './features/onboarding/AskLock';
+import { AskRecovery } from './features/recovery/Gate';
+import { MoveResume } from './features/move/Gate';
 import { AskInstall } from './features/notifications/AskInstall';
 import { AskNotifications } from './features/notifications/AskNotifications';
 import { Shell } from './app/Shell';
@@ -42,11 +45,17 @@ export function App() {
       return <Unlock />;
     case 'ready':
       return (
-        <AskInstall>
-          <AskNotifications>
-            <Shell />
-          </AskNotifications>
-        </AskInstall>
+        <MoveResume>
+          <AskRecovery>
+            <AskLock>
+              <AskInstall>
+                <AskNotifications>
+                  <Shell />
+                </AskNotifications>
+              </AskInstall>
+            </AskLock>
+          </AskRecovery>
+        </MoveResume>
       );
     case 'failed':
       return <main class="onboard"><div class="card"><button type="button" class="btn primary" onClick={() => location.reload()}>↻</button></div></main>;

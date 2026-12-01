@@ -3,6 +3,8 @@ import { CryptoError, guard } from './errors';
 import { GCM_TAG, aesGcmDecrypt, aesGcmEncrypt, pbkdf2 } from './primitives';
 
 export const PBKDF2_ITERATIONS = 600_000;
+/** App-lock PIN (6 digits): a smaller secret space gets more iterations. The blob carries the count; the unwrap guard stays at PBKDF2_ITERATIONS. */
+export const PIN_PBKDF2_ITERATIONS = 1_000_000;
 export const MAX_PBKDF2_ITERATIONS = 10_000_000;
 export const LDK_BLOB_LEN = 1 + 4 + 16 + 12 + 32 + GCM_TAG;
 

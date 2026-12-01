@@ -6,6 +6,8 @@ import { toast } from '../../app/toast';
 import type { MemberView } from '../../engine';
 import { plural, t } from '../../i18n';
 import { Avatar } from '../../ui/Avatar';
+import { PresenceAvatar } from '../../ui/PresenceAvatar';
+import { usePresenceText } from '../messages/usePresenceText';
 import { IconChevron, IconShield, IconUsers } from '../../ui/Icons';
 import { Screen } from '../../ui/Screen';
 import { archiveChat, unarchiveChat } from './archive';
@@ -31,6 +33,8 @@ export function GroupInfo({ chatId }: { chatId: string }) {
   const chat = chats.value.find((c) => c.chatId === chatId);
   const [confirm, setConfirm] = useState<string | null>(null); // 'leave' | userId
   const own = useOwnProfile();
+  const peerId = chat && chat.kind === 'direct' && chat.state === 'active' ? chat.members.find((m) => !m.self && !m.left)?.userId : undefined;
+  const presence = usePresenceText(peerId);
   if (!chat) return <Screen title={t('info.title')} back={chatPath(chatId)}>{null}</Screen>;
   const group = chat.kind === 'group';
   const active = chat.members.filter((m) => !m.left);
@@ -48,11 +52,11 @@ export function GroupInfo({ chatId }: { chatId: string }) {
   return (
     <Screen title={t('info.title')} back={chatPath(chatId)}>
       <div class="info-head">
-        <Avatar id={chatId} name={title} size={88} src={group ? undefined : peerAvatarSrc(chat.members.find((m) => !m.self && !m.left)?.userId)} />
+        <PresenceAvatar peerId={peerId} id={chatId} name={title} size={88} src={group ? undefined : peerAvatarSrc(chat.members.find((m) => !m.self && !m.left)?.userId)} />
         <h3>
           <bdi>{title}</bdi>
         </h3>
-        <p class="muted">{group ? plural('chat.members', active.length) : ''}</p>
+        <p class="muted">{group ? plural('chat.members', active.length) : presence}</p>
       </div>
       {/* every ACTIVE member of a group may invite (the server enforces it); in a direct chat only the creator, while nobody has joined */}
       {(group || (chat.waitingForJoin && isAdmin)) && chat.state === 'active' && (

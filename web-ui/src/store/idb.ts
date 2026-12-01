@@ -74,6 +74,11 @@ class IdbStore implements LocalStore {
   listMembers(chatId: string): Promise<MemberRecord[]> {
     return this.all('members', this.KR.bound([chatId], [chatId, '￿']));
   }
+  async listAllMembers(): Promise<Map<string, MemberRecord[]>> {
+    const out = new Map<string, MemberRecord[]>();
+    for (const m of await this.all<MemberRecord>('members')) (out.get(m.chatId) ?? out.set(m.chatId, []).get(m.chatId)!).push(m);
+    return out;
+  }
   listContacts(): Promise<ContactRecord[]> {
     return this.all('contacts');
   }

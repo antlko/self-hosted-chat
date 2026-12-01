@@ -40,7 +40,8 @@ type Options struct {
 	Timeout             time.Duration // per push request (default 10 s)
 	Workers             int           // dispatch workers (DB lookup + fan-out), default 16
 	HostConcurrency     int           // concurrent requests per push-service host across all users (default 4)
-	Coalesce            time.Duration // min gap per user and kind (default 60 s)
+	Coalesce            time.Duration // min gap per user for message pushes (default 60 s)
+	CallFloor           time.Duration // min gap per user for call pushes (default 5 s); a second call must ring even right after a missed one
 	MessageTTL          time.Duration // default 24 h
 	CallTTL             time.Duration // default 45 s
 	MaxFailures         int           // consecutive failures before the subscription is dropped (default 5)
@@ -93,6 +94,9 @@ func New(ctx context.Context, o Options) *Service {
 	}
 	if o.Coalesce == 0 {
 		o.Coalesce = 60 * time.Second
+	}
+	if o.CallFloor == 0 {
+		o.CallFloor = 5 * time.Second
 	}
 	if o.MessageTTL == 0 {
 		o.MessageTTL = 24 * time.Hour
@@ -182,6 +186,15 @@ func (s *Service) HubHook(userID string, frame []byte) {
 	}
 }
 
+// gap is the minimum time between two pushes of one kind to one user. Messages are coalesced for a minute; calls only have a short
+// floor (a flood guard): every new call id may ring, the per-callId dedupe in HubHook stops the frames of one call.
+func (s *Service) gap(kind Kind) time.Duration {
+	if kind == KindCall {
+		return s.o.CallFloor
+	}
+	return s.o.Coalesce
+}
+
 // Notify queues a push for the user (non-blocking; dropped when the queue is full).
 func (s *Service) Notify(userID string, kind Kind) {
 	now := s.o.Now()
@@ -190,7 +203,7 @@ func (s *Service) Notify(userID string, kind Kind) {
 		s.mu.Unlock()
 		return
 	}
-	if t, ok := s.lastSent[userID+"|"+string(kind)]; ok && now.Sub(t) < s.o.Coalesce {
+	if t, ok := s.lastSent[userID+"|"+string(kind)]; ok && now.Sub(t) < s.gap(kind) {
 		s.mu.Unlock()
 		return
 	}
@@ -235,14 +248,22 @@ func (s *Service) WaitIdle(timeout time.Duration) bool {
 	return false
 }
 
+// liveFor: the user has a connection that will show the event. For calls a connection silent for Hub.CallStale does not count.
+func (s *Service) liveFor(kind Kind, userID string) bool {
+	if kind == KindCall {
+		return s.o.Hub.OnlineForCall(userID) > 0
+	}
+	return s.o.Hub.Online(userID) > 0
+}
+
 func (s *Service) deliver(ctx context.Context, j job) {
 	now := s.o.Now()
-	if s.o.Hub != nil && s.o.Hub.Online(j.userID) > 0 {
+	if s.o.Hub != nil && s.liveFor(j.kind, j.userID) {
 		return // connected in the meantime
 	}
 	key := j.userID + "|" + string(j.kind)
 	s.mu.Lock() // cheap check before touching the database
-	if t, ok := s.lastSent[key]; ok && now.Sub(t) < s.o.Coalesce {
+	if t, ok := s.lastSent[key]; ok && now.Sub(t) < s.gap(j.kind) {
 		s.mu.Unlock()
 		return
 	}
@@ -266,7 +287,7 @@ func (s *Service) deliver(ctx context.Context, j job) {
 		return
 	}
 	s.mu.Lock() // claim the slot (re-check: two jobs for the same user may race here)
-	if t, ok := s.lastSent[key]; ok && now.Sub(t) < s.o.Coalesce {
+	if t, ok := s.lastSent[key]; ok && now.Sub(t) < s.gap(j.kind) {
 		s.mu.Unlock()
 		return
 	}

@@ -1,0 +1,36 @@
+# Calls audit: ghost rings, missed rings (2026-11-30)
+
+Method: read-only audit by an Opus architect agent. User symptoms: a call keeps ringing after the caller hung up; the callee does not ring; the callee opens the app after the caller hung up and a call "runs". Evidence below was read in code ([established]) unless tagged [inferred].
+
+Scope fact: one device per account (`docs/SECURITY.md:99`); within one browser only the active tab handles calls (`features/calls/index.ts:48`). So "two devices of the same account both ring" cannot happen; the Mac and the phone are separate accounts, or one is stale.
+
+## Root causes (4)
+1. A cancel/hang-up is sent once over the live relay and never stored, while the INVITE is stored; freshness is checked by age only, so a callee that catches up later rings for a call that is over.
+2. Call pushes are throttled per user (60 s) and the call notification is never closed and never re-alerts: a second call in a row does not ring.
+3. No push is sent while any socket of the user is open, even a hidden or half-dead one.
+4. Relay signals that fail to send are silently ignored, with no retry.
+
+## Defects
+| id | sev | evidence | scenario | minimal fix | protocol |
+|---|---|---|---|---|---|
+| D1 | Critical | freshness by age only `calls/manager.ts:184-228`; recent call messages rescanned on boot and every reconnect `index.ts:29-45,59`; relay drops frames for offline users `backend/internal/ws/ws.go:510-537` | B is offline/reconnecting, gets the push; A hangs up (frame dropped); B opens the app within 45 s, the stored invite is still fresh, B rings, accepts, A ignores it (`manager.ts:324`), 30 s "Connecting" then "Connection lost" | caller liveness: while ringing the caller re-sends the existing `ring` signal every 5 s; the stored invite gets an optional `hb:1`; a callee that sees `hb:1` ends the ring as missed when no valid frame arrives for 15 s (every opened frame resets it, early-buffer frames too) | optional body field |
+| D2 | Critical | `push/service.go:193,245,269` one push per user and kind per 60 s (`Coalesce`); per-callId dedupe already at :166-181 | call 1 missed, call 2 after 30 s gets no push | no per-user 60 s throttle for calls; keep per-callId dedupe and a ~5 s floor | no |
+| D3 | High | `sw/text.ts:34-46` tag `chat-c`, `renotify:false`, `requireInteraction:true`; no `getNotifications/close` in web-ui/src | the "Incoming call" notification stays after the call; the next call replaces it silently | `renotify:true` for calls; the page closes `chat-c` when the ring ends and on boot with no ring; the SW also closes it about 45 s after showing | no |
+| D4 | High | `hub.go:153-158` (`OnOffline` only with no socket at all), `push/service.go:240`; `ringtone.ts:39-56` needs an unlocked AudioContext, vibrate needs user activation [inferred] | app in background, socket still open or half-dead (server keeps it up to 60 s, `ws.go:71`): no push, in-app ring probably silent | client: ring starts while `document.visibilityState==='hidden'` -> `registration.showNotification` (same tag, requireInteraction, renotify), closed when the ring ends. Server (optional): a socket with no inbound frame for 35 s counts as offline for `call` frames | no |
+| D5 | High | `sendRelay` result dropped `manager.ts:167-170,605`; `engine.ts:959-961` false when offline; `sendCallMessage` waits only for outbox save `engine.ts:994-996` | A taps Call while reconnecting: `ring` lost, invite queued, goes out later with a fresh server time: B rings for a dead call | `sealAndSend` returns the boolean; if `ring` was not sent end the call as `failed` before queueing the invite | no |
+| D6 | High | `manager.ts:593-597` `send()` always true; :605 ignores `sendRelay`, so the check at :480 never fires | a lost `accept` -> callee "Connecting" 30 s then failed while the caller rings 45 s; lost `decline`/`hangup` leaves the other side ringing | keep failed sealed blobs in a small per-call pending list, resend on `connection: connected` (`index.ts:59`) while the call is alive or up to 45 s after an end frame; callee re-sends `accept` every 4 s until the `offer` arrives (duplicate accept ignored, `manager.ts:367`) | no |
+| D7 | Medium | `seen` in memory only `manager.ts:83,188`; `resetManager` `core.ts:37-41`; rescan on every connect; the stored outcome (`log.ts:29`) never consulted | B declines, PWA reloads, same call rings again within 45 s | skip any call id that already has an outcome (`known(callId)`) | no |
+| D8 | Medium | local clock vs server time `manager.ts:186-187`, FRESH_MS 45 s (`types.ts:66`; CALLS.md:10 wrongly says 60 s); `welcome.serverTime` unused (`api/types.ts:109`) | clock off by more than 45 s never rings; 30 s offset halves the ring | engine keeps `offset = serverTime - Date.now()` from `welcome`; manager `now` and `scanRecent` use it | no |
+| D9 | Medium | `manager.ts:74,190-193`: at most 3 incoming calls per peer per minute, rest ignored silently | after D1-D6 failures the caller retries; the 4th attempt never rings | do not count calls cancelled within 10 s, or raise to 6 | no |
+| D10 | Medium | `manager.ts:486-514` only `iceConnectionState` watched; 2.5 s grace + 30 s budget | hangup lost during a live call: peer shows "Reconnecting" ~33 s then "Connection lost" | also watch DTLS transport state (`closed` = peer sent close_notify) [inferred, verify in a browser] | no |
+| D11 | Low | `manager.ts:324-337` frames for an ended call buffered as "early"; 2 calls per peer fit (:72) | a third quick call's cancel is dropped before its invite decrypts, so it rings | remember ended call ids and drop their frames | no |
+| D12 | Low | `index.ts:48-52,72` `shutdown` runs after the engine turned passive (`engine.ts:500`) so `sendCallSignal` returns false | "Use here" in a second window kills a running call silently | send `hangup` before handing over the lock, or refuse the steal during a call | no |
+
+Checked and fine: replay/old frames rejected by the per-call sequence number; a late `offer` cannot start a ring (only the stored invite rings); ring timeout on both sides; glare (smaller callId wins); teardown on every end path; the minimize banner does not keep a call alive; the server keeps no relay frame and checks `SharesDirectChat`. `docs/PUSH.md:38` is stale.
+
+## Fix plan (order)
+1. D1 (`manager.ts`, `engine/body.ts` optional `hb`, `host.ts`/`index.ts`, PROTOCOL.md, CALLS.md). Old clients drop `hb` (body.ts rebuilds fields) and ignore `ring` (`manager.ts:385`).
+2. D2 (`backend/internal/push/service.go`). 3. D3 (`sw/text.ts`, `sw/sw.ts`, `runtime.tsx`). 4. D4 client (`runtime.tsx`).
+5. D5+D6 (`manager.ts` `sealAndSend`/`send`, `flushPending()`, `index.ts`). 6. D7, D8, D9, D11. 7. D4 server (optional). 8. D10, D12 only after a browser check. 9. e2e: callee offline, caller calls then cancels, callee back online within 20 s, no incoming screen 16 s later; plus an old-client e2e with `hb` removed.
+
+Could not determine by reading: Android Chrome WebAudio/vibrate in a hidden PWA and when it freezes the page; whether a push event can be kept alive 45 s; whether `pc.close()` reaches the peer as DTLS `closed`; whether `call` frames between socket connect and `tabState` active are lost (`app/state.ts:248-253`); whether outbox retry policy ever drops old call invites.

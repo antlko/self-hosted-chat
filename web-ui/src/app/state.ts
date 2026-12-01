@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import { Engine, EngineError, openIdbStore, type ChatSummary, type ConnectionState } from '../engine';
+import { Engine, openIdbStore, type ChatSummary, type ConnectionState } from '../engine';
 import { t } from '../i18n';
 import { loadEraseNote } from './eraseNote';
 import { runLockCleanup } from './lockCleanup';
@@ -29,7 +29,7 @@ export function retryConnection(): void {
 /** Chats erased on this device during this session: the shell leaves their screens at once (see Shell). */
 export const goneChats = new Set<string>();
 /** The server refuses this device for good (see Engine.accountGone): the app shows the recovery screen. */
-export const accountGone = signal<'missing' | 'disabled' | null>(null);
+export const accountGone = signal<'missing' | 'disabled' | 'moved' | null>(null);
 export const appLock = signal<{ enabled: boolean }>({ enabled: false });
 /** Set once, after the engine is created. */
 export let engine!: Engine;
@@ -39,12 +39,12 @@ export function setEngineForTests(e: Engine): void {
 
 /** What the URL asked for on first load (hash is read once and removed from the address bar after use). */
 export interface Entry {
-  kind: 'setup' | 'invite' | 'none' | 'invalid';
+  kind: 'setup' | 'invite' | 'restore' | 'none' | 'invalid';
   value: string;
 }
 export function readEntry(loc: Pick<Location, 'pathname' | 'hash'> = location): Entry {
   const raw = (loc.hash ?? '').replace(/^#/, '');
-  const link = loc.pathname === '/setup' || loc.pathname === '/j';
+  const link = loc.pathname === '/setup' || loc.pathname === '/j' || loc.pathname === '/r';
   if (!link || !raw) return { kind: 'none', value: '' };
   let hash: string;
   try {
@@ -53,7 +53,7 @@ export function readEntry(loc: Pick<Location, 'pathname' | 'hash'> = location): 
     return { kind: 'invalid', value: '' }; // malformed percent-encoding: calm "not an invite link" screen
   }
   if (!hash) return { kind: 'invalid', value: '' };
-  return { kind: loc.pathname === '/setup' ? 'setup' : 'invite', value: hash };
+  return { kind: loc.pathname === '/setup' ? 'setup' : loc.pathname === '/r' ? 'restore' : 'invite', value: hash };
 }
 export const entry = signal<Entry>({ kind: 'none', value: '' });
 /** The invite code this page load was opened with by a link (not pasted/scanned in New chat): joining it needs the user's tap. */
@@ -71,7 +71,7 @@ export function clearEntry(to?: string): void {
   entry.value = { kind: 'none', value: '' };
   urlInvite.value = null;
   if (to) openedWith = entry.value; // an invite that was joined (it navigates to the chat) is consumed: "Start over" must not reopen it
-  const p = to ?? (location.pathname === '/setup' || location.pathname === '/j' ? '/' : location.pathname);
+  const p = to ?? (location.pathname === '/setup' || location.pathname === '/j' || location.pathname === '/r' ? '/' : location.pathname);
   history.replaceState({ depth: 0 }, '', p);
   path.value = p;
 }
@@ -97,35 +97,35 @@ function schedule(): void {
   raf = requestAnimationFrame(flush);
 }
 
-/** Cheap fingerprint of a profile photo: length plus a sample from the middle (a changed photo changes both). */
-function avatarSig(a: string | undefined): string {
-  return a ? `${a.length}.${a.slice(200, 216)}` : '';
-}
-
 /** Keeps the previous object when nothing visible changed, so memoized rows skip rendering. */
 function chatSig(c: ChatSummary): string {
   const lm = c.lastMessage;
   return [
-    c.state, c.archived, c.title, c.name, c.unread, c.lastActivityTs, c.waitingForJoin, c.blockedBy.join(','), c.draft, c.syncStalled, c.role,
+    c.moved ? `${c.moved.userId}.${c.moved.kind}.${c.moved.verified}` : '', c.state, c.archived, c.title, c.name, c.unread, c.lastActivityTs, c.waitingForJoin, c.blockedBy.join(','), c.draft, c.syncStalled, c.role,
     lm ? `${lm.kind}|${lm.preview}|${lm.ts}|${lm.outgoing}|${lm.status ?? ''}` : '',
-    avatarSig(c.avatar),
-    c.members.map((m) => `${m.userId}:${m.name ?? ''}:${m.trust}:${m.left}:${m.keyChanged}:${m.newMemberPending}:${m.role}:${avatarSig(m.avatar)}`).join(';'),
+    c.avatarKey ?? '',
+    c.members.map((m) => `${m.userId}:${m.name ?? ''}:${m.trust}:${m.left}:${m.keyChanged}:${m.newMemberPending}:${m.role}:${m.avatarKey ?? ''}`).join(';'),
   ].join('~');
 }
 const sigs = new Map<string, string>();
+/** The engine object each row was last computed from: the engine hands out the SAME object while nothing about a chat changed, so its signature is not rebuilt. */
+const seen = new Map<string, ChatSummary>();
 const joinedAt = new Map<string, number>();
 let waitingBefore = new Set<string>();
 let initialFlushDone = false;
 
 export function mergeChats(prev: ChatSummary[], next: ChatSummary[]): ChatSummary[] {
   const byId = new Map(prev.map((c) => [c.chatId, c] as const));
-  return next.map((c) => {
-    const s = chatSig(c);
+  const out = next.map((c) => {
     const old = byId.get(c.chatId);
+    if (old && seen.get(c.chatId) === c) return old;
+    seen.set(c.chatId, c);
+    const s = chatSig(c);
     if (old && sigs.get(c.chatId) === s) return old;
     sigs.set(c.chatId, s);
     return c;
   });
+  return out.length === prev.length && out.every((c, i) => c === prev[i]) ? prev : out; // same rows in the same order: the list signal does not fire
 }
 
 function flush(): void {
@@ -169,6 +169,7 @@ function flush(): void {
 /** The app lock was engaged: the Unlock screen shows, so nothing decrypted may stay in the UI layer (titles, names, previews, drafts, media). */
 export function lockCleanup(): void {
   sigs.clear();
+  seen.clear();
   joinedAt.clear();
   waitingBefore = new Set();
   initialFlushDone = false;
@@ -218,7 +219,7 @@ export function wire(e: Engine): void {
         schedule();
         break;
       case 'accountGone':
-        accountGone.value = (p as { reason: 'missing' | 'disabled' | null }).reason;
+        accountGone.value = (p as { reason: 'missing' | 'disabled' | 'moved' | null }).reason;
         break;
       case 'session':
         if ((p as { state: string }).state === 'locked') {
@@ -269,6 +270,11 @@ export async function bootstrap(): Promise<void> {
   tabState.value = engine.tabState;
   appLock.value = { enabled: engine.appLockEnabled };
   const s = engine.sessionState;
+  if (s !== 'unregistered' && entry.value.kind === 'restore') {
+    // a restore link is for a NEW device: drop the token from memory and the address bar, say so calmly
+    clearEntry('/');
+    toast(t('rec.link.registered'));
+  }
   if (s === 'unregistered') boot.value = 'onboarding';
   else if (s === 'locked') boot.value = 'locked';
   else {
@@ -278,16 +284,11 @@ export async function bootstrap(): Promise<void> {
   }
 }
 
-export async function unlock(pass: string): Promise<boolean> {
-  try {
-    await engine.unlock(pass);
-  } catch (e) {
-    if (e instanceof EngineError && e.code === 'WRONG_PASSPHRASE') return false;
-    throw e;
-  }
+/** Throws EngineError WRONG_PASSPHRASE / LOCK_THROTTLED (see app/applock.ts::tryUnlock for the UI mapping). */
+export async function unlock(pass: string): Promise<void> {
+  await engine.unlock(pass);
   chats.value = mergeChats(chats.value, engine.listChats());
   await startEngine();
-  return true;
 }
 
 /** After onboarding succeeds. */

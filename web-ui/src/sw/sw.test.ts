@@ -1,5 +1,6 @@
 // @vitest-environment node
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { CALL_NOTIF_TTL_MS, showPlanned, type RegistrationLike } from './callnotif';
 import { asset, cleanup, navigate, precache, shellFile, type CacheLike, type CachesLike } from './core';
 import { collectPrecache, buildId } from './buildPlugin';
 import { cacheable, isNeverCached, route, runtimeCacheName, shellCacheName, staleCaches } from './routes';
@@ -111,6 +112,28 @@ describe('cache logic', () => {
     await cleanup(c, 'new');
     expect([...c.store.keys()].sort()).toEqual(['other-app', 'rt-new', 'shell-new']);
   });
+  it('activation keeps the previous build (pages still open on it) and drops older ones', async () => {
+    const c = fakeCaches();
+    for (const n of [shellCacheName('v1'), runtimeCacheName('v1'), shellCacheName('v2'), runtimeCacheName('v2'), shellCacheName('v3'), 'other-app']) await c.open(n);
+    expect(staleCaches([...c.store.keys()], 'v3', ['v2']).sort()).toEqual(['rt-v1', 'shell-v1']);
+    await cleanup(c, 'v3', ['v2']);
+    expect([...c.store.keys()].sort()).toEqual(['other-app', 'rt-v2', 'shell-v2', 'shell-v3']);
+  });
+  it('a lazy chunk of the previous build is still found after the switch (hashed files never change)', async () => {
+    const c = fakeCaches();
+    await (await c.open(runtimeCacheName('v2'))).put(O + '/assets/chunk-abc.js', basic('old chunk'));
+    const net = vi.fn(async () => basic('from network'));
+    const res = await asset(c, 'v3', net, new Request(O + '/assets/chunk-abc.js'));
+    expect(await res.text()).toBe('old chunk');
+    expect(net).not.toHaveBeenCalled();
+  });
+  it('a miss everywhere goes to the network and is stored for the current build only', async () => {
+    const c = fakeCaches();
+    const net = vi.fn(async () => basic('fresh'));
+    await asset(c, 'v3', net, new Request(O + '/assets/new.js'));
+    expect(net).toHaveBeenCalledOnce();
+    expect(await (await (await c.open(runtimeCacheName('v3'))).match(O + '/assets/new.js'))?.text()).toBe('fresh');
+  });
 });
 
 describe('precache list', () => {
@@ -154,6 +177,7 @@ describe('notification text', () => {
     expect(m.options.tag).toBe(plan('m', 'en').options.tag); // same tag in every language: repeats collapse
     expect(m.options.tag).not.toBe(c.options.tag);
     expect(m.options.renotify).toBe(false);
+    expect(c.options.renotify).toBe(true); // a second call re-alerts instead of silently replacing the first
     expect(c.options.requireInteraction).toBe(true);
     expect(JSON.stringify(m)).not.toMatch(/chat[-_ ]?id|user/i);
   });
@@ -161,5 +185,58 @@ describe('notification text', () => {
     const list = [{ url: 'https://other.test/' }, { url: O + '/c/1' }];
     expect(pickClient(list, O)).toBe(list[1]);
     expect(pickClient([], O)).toBeUndefined();
+  });
+});
+
+/** A registration that keeps shown notifications by tag, like a browser (same tag replaces). */
+function fakeReg() {
+  const shown: { tag: string; title: string; data: { at?: number }; closed: boolean; close(): void }[] = [];
+  const reg: RegistrationLike = {
+    showNotification: async (title, o) => {
+      const tag = String(o?.tag);
+      for (const n of shown) if (n.tag === tag) n.closed = true;
+      const n = { tag, title, data: (o?.data ?? {}) as { at?: number }, closed: false, close() { n.closed = true; } };
+      shown.push(n);
+    },
+    getNotifications: async (o) => shown.filter((n) => !n.closed && (!o?.tag || n.tag === o.tag)),
+  };
+  return { reg, shown };
+}
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+describe('call notification lifetime (service worker)', () => {
+  it('closes the call notification about 45 s after showing it', async () => {
+    vi.useFakeTimers();
+    try {
+      const { reg, shown } = fakeReg();
+      const p = showPlanned(reg, plan('c', 'en'), Date.now, sleep);
+      await vi.advanceTimersByTimeAsync(CALL_NOTIF_TTL_MS - 1000);
+      expect(shown.filter((n) => !n.closed)).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(1001);
+      await p;
+      expect(shown.filter((n) => !n.closed)).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('an older timer never closes the notification of a newer call; messages are never closed', async () => {
+    vi.useFakeTimers();
+    try {
+      const { reg, shown } = fakeReg();
+      const first = showPlanned(reg, plan('c', 'en'), Date.now, sleep);
+      await vi.advanceTimersByTimeAsync(20_000);
+      const second = showPlanned(reg, plan('c', 'en'), Date.now, sleep);
+      await vi.advanceTimersByTimeAsync(1);
+      await showPlanned(reg, plan('m', 'en'), Date.now, sleep);
+      await vi.advanceTimersByTimeAsync(CALL_NOTIF_TTL_MS - 20_000);
+      await first;
+      expect(shown.filter((n) => !n.closed).map((n) => n.tag).sort()).toEqual(['chat-c', 'chat-m']); // the second call is 25 s old
+      await vi.advanceTimersByTimeAsync(20_000);
+      await second;
+      expect(shown.filter((n) => !n.closed).map((n) => n.tag)).toEqual(['chat-m']);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

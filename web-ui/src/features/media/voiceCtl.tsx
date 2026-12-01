@@ -1,5 +1,6 @@
 import { signal } from '@preact/signals';
 import { toast } from '../../app/toast';
+import { registerBusy } from '../../pwa/busy';
 import { t } from '../../i18n';
 import { formatDuration } from '../../media/filename';
 import { MIN_VOICE_SEC, type Gesture, type Phase, type Recording, VoiceRecorder, browserRecorderDeps, idle, step, type GEvent } from '../../media/voice';
@@ -16,6 +17,9 @@ export interface VoiceState {
   bars: number[];
 }
 const BARS = 36;
+/** Controllers that hold a recording (in progress or waiting for review): a silent app update must not reload under them. */
+const active = new Set<VoiceController>();
+registerBusy(() => active.size > 0);
 const fresh = (): VoiceState => ({ phase: 'idle', cancel: 0, lock: 0, elapsed: 0, bars: new Array(BARS).fill(0.06) });
 
 /** Mic availability: no dead button where recording cannot work (insecure context, no MediaRecorder). */
@@ -32,6 +36,13 @@ export class VoiceController {
 
   private publish(p: Partial<VoiceState> = {}): void {
     this.state.value = { ...this.state.peek(), phase: this.g.phase, cancel: this.g.cancel, lock: this.g.lock, ...p };
+    if (this.g.phase === 'idle') active.delete(this);
+    else active.add(this);
+  }
+
+  private reset(): void {
+    this.state.value = fresh();
+    active.delete(this);
   }
 
   dispatch(e: GEvent): void {
@@ -83,7 +94,7 @@ export class VoiceController {
     this.rec = undefined;
     this.kept = null;
     this.g = idle();
-    this.state.value = fresh();
+    this.reset();
     if (!silent) navigator.vibrate?.(12);
   }
 
@@ -94,7 +105,7 @@ export class VoiceController {
     const out = this.kept ?? (rec ? await rec.finish() : null);
     this.kept = null;
     this.g = idle();
-    this.state.value = fresh();
+    this.reset();
     if (!out || out.duration < MIN_VOICE_SEC) return; // an accidental tap sends nothing
     const { extras, restore } = takeReply(this.chatId);
     try {
@@ -111,7 +122,7 @@ export class VoiceController {
     this.rec?.cancel();
     this.rec = undefined;
     this.g = idle();
-    this.state.value = fresh();
+    this.reset();
   }
 
   /** Page hidden while recording (call, app switch): stop and keep what exists for review. */

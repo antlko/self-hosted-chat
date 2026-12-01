@@ -40,6 +40,11 @@ export function outcomeOf(callId: string): Outcome | undefined {
   return load()[callId];
 }
 
+/** True when this call id already has an outcome (does not subscribe). */
+export function hasOutcome(callId: string): boolean {
+  return load()[callId] !== undefined;
+}
+
 export function resetLogCache(): void {
   cache = null;
 }

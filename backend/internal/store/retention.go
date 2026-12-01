@@ -8,12 +8,12 @@ import (
 
 // PurgeResult counts rows removed by Purge.
 type PurgeResult struct {
-	Messages, DeviceMessages, Sessions, Invites, Chats, Prekeys int64
+	Messages, DeviceMessages, Sessions, Invites, Chats, Prekeys, RetiredDevices, RestoreTokens, MoveSessions int64
 }
 
 // Purge applies the retention policy as of now: a message is deleted only when seq <= min(delivered_seq of active
 // members) AND it is older than retentionDays. Undelivered messages are never deleted. It also removes expired
-// sessions, dead invites, stale to-device messages, superseded prekeys (> 30 d) and chats without active members.
+// sessions, dead invites, stale to-device messages, superseded prekeys (> 30 d), chats without active members and retired device rows nothing references.
 func (s *Store) Purge(ctx context.Context, now time.Time, retentionDays int) (PurgeResult, error) {
 	var r PurgeResult
 	cutoff := now.Add(-time.Duration(retentionDays) * 24 * time.Hour)
@@ -43,6 +43,20 @@ func (s *Store) Purge(ctx context.Context, now time.Time, retentionDays int) (Pu
 	}
 	if err := run(&r.Prekeys, `DELETE FROM signed_prekeys k WHERE k.created_at < $1 AND EXISTS (
 		SELECT 1 FROM signed_prekeys n WHERE n.device_id=k.device_id AND n.created_at > k.created_at)`, now.Add(-30*24*time.Hour)); err != nil {
+		return r, err
+	}
+	// A retired device row (continuity rebind) goes only when it is older than the retention window AND nothing references it any
+	// more: messages and device_messages cascade from it, so a row with undelivered messages is never deleted.
+	if err := run(&r.RetiredDevices, `DELETE FROM devices d WHERE d.retired_at IS NOT NULL AND d.retired_at < $1
+		AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.sender_device_id=d.id)
+		AND NOT EXISTS (SELECT 1 FROM device_messages x WHERE x.sender_device_id=d.id OR x.recipient_device_id=d.id)
+		AND NOT EXISTS (SELECT 1 FROM recovery_keys k WHERE substring(k.rka from 18 for 16) = uuid_send(d.id))`, cutoff); err != nil {
+		return r, err
+	}
+	if err := run(&r.RestoreTokens, `DELETE FROM restore_tokens WHERE expires_at < $1`, now); err != nil {
+		return r, err
+	}
+	if err := run(&r.MoveSessions, `DELETE FROM move_sessions WHERE expires_at < $1`, now); err != nil {
 		return r, err
 	}
 	return r, nil

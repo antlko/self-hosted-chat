@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { askLock, lockAsked } from '../../app/applock';
 import { boot, clearEntry, engine, entry, onboarded, type Entry } from '../../app/state';
 import { navigate, chatPath } from '../../app/router';
 import { EngineError } from '../../engine';
@@ -6,7 +7,7 @@ import { t } from '../../i18n';
 import { Lazy } from '../../ui/Lazy';
 import { sc } from './scanStrings';
 
-/** Accepts a full invite/setup link or a bare invite code. */
+/** Accepts a full invite/setup/restore link or a bare invite code. */
 export function parseLinkInput(raw: string): Entry | null {
   const s = raw.trim();
   if (!s) return null;
@@ -21,6 +22,7 @@ export function parseLinkInput(raw: string): Entry | null {
     if (!frag) return null;
     const before = s.slice(0, hashAt);
     if (/\/setup\/?$/.test(before)) return { kind: 'setup', value: frag };
+    if (/\/r\/?$/.test(before)) return { kind: 'restore', value: frag };
     return { kind: 'invite', value: frag };
   }
   if (/^[A-Za-z0-9_-]{64}$/.test(s)) return { kind: 'invite', value: s };
@@ -73,7 +75,13 @@ export function Onboarding() {
   const [err, setErr] = useState<Err>(null);
   const [linkErr, setLinkErr] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const [restoring, setRestoring] = useState(false);
+  const [moving, setMoving] = useState(false);
   const scanBtn = useRef<HTMLButtonElement>(null);
+
+  useEffect(() => {
+    void engine.movePending().then((p) => p && setMoving(true)); // a reload during "Move from another phone" resumes it
+  }, []);
 
   // Early check of an invite link: bad / expired / forged links fail before asking for a name.
   useEffect(() => {
@@ -97,6 +105,7 @@ export function Onboarding() {
       const r = await engine.onboard(e.kind === 'setup' ? { setupToken: e.value, displayName } : { inviteCode: e.value, displayName });
       clearEntry(r.chatId ? chatPath(r.chatId) : '/');
       await onboarded();
+      askLock.value = !lockAsked(); // one skippable "Protect this app" step before the chat list
       boot.value = 'ready';
     } catch (x) {
       setErr(errorFor(x));
@@ -154,6 +163,10 @@ export function Onboarding() {
     );
   }
 
+  if (e.kind === 'restore') return <Lazy load={() => import('../recovery/Restore')} pick={(m) => m.RestoreWithLink} token={e.value} onBack={resetEntry} />;
+  if (restoring) return <Lazy load={() => import('../recovery/Restore')} pick={(m) => m.RestoreWithCode} onBack={() => setRestoring(false)} />;
+  if (moving) return <Lazy load={() => import('../move/NewDevice')} pick={(m) => m.NewDevice} onBack={() => setMoving(false)} />;
+
   if (e.kind === 'none') {
     return (
       <main class="onboard">
@@ -175,6 +188,12 @@ export function Onboarding() {
           )}
           <button type="submit" class="btn primary" disabled={!link.trim()}>
             {t('common.continue')}
+          </button>
+          <button type="button" class="btn text" onClick={() => setRestoring(true)}>
+            {t('rec.restore.link')}
+          </button>
+          <button type="button" class="btn text" onClick={() => setMoving(true)}>
+            {t('move.fromOther')}
           </button>
         </form>
         {scanning && (

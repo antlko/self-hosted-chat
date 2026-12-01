@@ -10,6 +10,7 @@ import {
   type Bytes,
   type Identity,
   PBKDF2_ITERATIONS,
+  PIN_PBKDF2_ITERATIONS,
   CryptoError,
   createSignedPrekey,
   fingerprint,
@@ -22,8 +23,21 @@ import {
 import type { ApiClient } from '../api/http';
 import type { WireSpk } from '../api/types';
 import { ApiError, EngineError } from '../engine/errors';
-import { ascii, b64, bytesToUuid, concat, hex, newUuid, unb64, uuidToBytes } from '../engine/util';
-import { type LocalStore, put } from '../store/types';
+import { ascii, b64, bytesToUuid, concat, hex, isUuid, newUuid, unb64, uuidToBytes } from '../engine/util';
+import { type LocalStore, del, put } from '../store/types';
+import { ERASE_AFTER, type LockMirror, type LockState, ZERO_LOCK_STATE, browserMirror, delayAfter, mergeLockStates, parseLockState } from './lockstate';
+import { type LockKind, PIN_LEN, pinProblem } from './pin';
+
+export type { LockKind } from './pin';
+/** What the lock screen needs to know, readable while locked. */
+export interface LockStatus {
+  enabled: boolean;
+  kind: LockKind;
+  failures: number;
+  /** absolute ms epoch; 0 or in the past = attempts are allowed */
+  nextAllowedAt: number;
+  eraseAfter10: boolean;
+}
 
 export type SessionState = 'unregistered' | 'locked' | 'ready';
 
@@ -53,6 +67,12 @@ interface DeviceRecord {
   ldkWrapped?: Bytes;
   /** crypto/ldk blob (PBKDF2 + AES-GCM). Present iff app-lock is enabled. */
   ldkLock?: Bytes;
+  /** What the lock secret is. Absent on devices locked before PINs existed = 'passphrase'. Written together with `ldkLock`. */
+  lockKind?: LockKind;
+  /** A restore request (recovery code / admin link) was sent and its answer never arrived: the next attempt first checks whether it landed. */
+  restoreSent?: boolean;
+  /** Set by a restore, cleared when the first hello burst has been processed: chats first seen in it start at the server's last seq (no history). */
+  restorePending?: boolean;
   createdAt: number;
 }
 
@@ -72,6 +92,12 @@ export interface SessionOptions {
   lockIterations?: number;
   /** Minimum iterations accepted when unwrapping (downgrade guard). Default 600000. */
   minIterations?: number;
+  /** PBKDF2 iterations for a PIN lock. Default 1,000,000; tests lower it (falls back to `lockIterations`). */
+  pinIterations?: number;
+  /** Second copy of the throttle state (default: localStorage when there is one). `null` = none. */
+  lockMirror?: LockMirror | null;
+  /** Test seam: the key derivation + unwrap (default `unwrapLdk`). */
+  kdf?: (secret: string, blob: Uint8Array, opts: { minIterations: number }) => Promise<Bytes>;
   spkPolicy?: Partial<SpkPolicy>;
   /** The exact `Origin` the server sees; signed into the login challenge. */
   origin: string;
@@ -88,12 +114,15 @@ export class Session {
   private ik: Identity | undefined;
   private fp: Bytes | undefined;
   readonly spkPolicy: SpkPolicy;
+  private lockChain: Promise<unknown> = Promise.resolve();
+  private readonly mirror: LockMirror | undefined;
 
   private constructor(
     private readonly store: LocalStore,
     private readonly o: SessionOptions,
   ) {
     this.spkPolicy = { ...DEFAULT_SPK_POLICY, ...o.spkPolicy };
+    this.mirror = o.lockMirror === null ? undefined : (o.lockMirror ?? browserMirror());
   }
 
   static async open(store: LocalStore, o: SessionOptions): Promise<Session> {
@@ -121,8 +150,8 @@ export class Session {
   async refresh(): Promise<void> {
     const r = await this.store.getMeta<DeviceRecord>('device');
     if (!r) return;
+    const locked = !!this.rec && !this.ldkKey; // no record before: not locked, just not created yet in this tab
     this.rec = r;
-    const locked = !this.ldkKey;
     await this.hydrate();
     if (locked) this.ldkKey = undefined;
   }
@@ -136,6 +165,10 @@ export class Session {
   }
   get appLockEnabled(): boolean {
     return !!this.rec?.ldkLock;
+  }
+  /** 'passphrase' | 'pin' while the app lock is on; undefined otherwise. A lock without the field is a passphrase. */
+  get lockKind(): LockKind | undefined {
+    return this.rec?.ldkLock ? (this.rec.lockKind ?? 'passphrase') : undefined;
   }
   get userId(): string {
     return this.need().userId ?? '';
@@ -246,6 +279,206 @@ export class Session {
     r.registered = true;
     spk.published = true;
     await this.persist();
+  }
+
+  // ---- restore on a new device (recovery code / admin restore link; docs/PROTOCOL.md section 15) -----------------
+
+  /** True from a successful restore until the first hello burst is processed (see DeviceRecord.restorePending). */
+  get restorePending(): boolean {
+    return !!this.rec?.restorePending;
+  }
+  async clearRestorePending(): Promise<void> {
+    if (!this.rec?.restorePending) return;
+    delete this.rec.restorePending;
+    await this.persist();
+  }
+
+  /** Fresh keys exactly like registration (or the unregistered ones an earlier failed attempt left), then the request carrying them. */
+  private async prepareRestore(): Promise<DeviceRecord> {
+    await this.createKeys();
+    const r = this.need();
+    if (r.registered) throw new EngineError('ALREADY_REGISTERED');
+    return r;
+  }
+
+  private persistRestored(r: DeviceRecord, resp: { userId: string; role: 'admin' | 'user' }): Promise<void> {
+    r.userId = resp.userId;
+    r.role = resp.role;
+    r.registered = true;
+    r.spks[0]!.published = true;
+    delete r.restoreSent;
+    r.restorePending = true;
+    return this.persist();
+  }
+
+  /**
+   * A previous restore request got no definitive answer: did it land? A login with this device's key proves it (the cookie is set as a side
+   * effect). ONLY the server's "no such device" (401 invalid_credentials) clears the flag; a 429, 5xx, proxy error or network failure keeps it and
+   * throws OFFLINE (retry later), because the single-use code or link may already be spent.
+   */
+  private async finishIfLanded(api: ApiClient, r: DeviceRecord): Promise<boolean> {
+    if (!r.restoreSent) return false;
+    try {
+      const me = await this.login(api);
+      const info = await api.me();
+      await this.persistRestored(r, { userId: me.userId, role: info.role });
+      return true;
+    } catch (e) {
+      if (e instanceof EngineError && e.code === 'AUTH' && e.data?.code === 'invalid_credentials') {
+        delete r.restoreSent; // the server does not know this device: the request never landed
+        await this.persist();
+        return false;
+      }
+      throw e instanceof EngineError && e.code === 'OFFLINE' ? e : new EngineError('OFFLINE', 'could not check whether the restore landed');
+    }
+  }
+
+  /** Sends the final request. The flag is cleared only by a 4xx answer (refused before anything changed); a network failure or 5xx keeps it. */
+  private async sendRestore<T>(r: DeviceRecord, call: () => Promise<T>): Promise<T> {
+    r.restoreSent = true;
+    await this.persist();
+    try {
+      return await call();
+    } catch (e) {
+      if (e instanceof ApiError && e.status >= 400 && e.status < 500) {
+        delete r.restoreSent;
+        await this.persist();
+      }
+      throw e;
+    }
+  }
+
+  private restoreError(e: unknown, notFound: 'RECOVERY_NOT_FOUND'): EngineError {
+    if (e instanceof EngineError) return e;
+    if (e instanceof ApiError) {
+      if (e.isNetwork || e.status >= 500) return new EngineError('OFFLINE');
+      if (e.status === 429) return new EngineError('RECOVERY_THROTTLED');
+      if (e.status === 400 && e.code === 'bad_link') return new EngineError('RECOVERY_FAILED', 'link refused (clock?)', { code: 'bad_link', status: 400 }); // this phone's clock is behind the last link
+      if (e.status === 404) return new EngineError(notFound);
+      return new EngineError('RECOVERY_FAILED', `restore refused (${e.code})`, { code: e.code, status: e.status });
+    }
+    return new EngineError('INTERNAL');
+  }
+
+  /**
+   * New device + recovery code: fresh identity, SPK, device id and LDK (as in registration), then start/complete. The code is checked
+   * offline first (RECOVERY_CODE_INVALID with data.reason). A wrong code and an unknown account are the same RECOVERY_NOT_FOUND.
+   * On success the record is persisted exactly as `register` does, plus `restorePending` (the new device has no history).
+   */
+  async restoreWithCode(api: ApiClient, code: string): Promise<void> {
+    const rc = await import('../crypto/recovery');
+    const dec = await rc.decodeCode(code);
+    if (!dec.ok) {
+      throw new EngineError('RECOVERY_CODE_INVALID', 'recovery code is not valid', { reason: dec.reason, ...('got' in dec ? { got: dec.got } : {}), ...('at' in dec ? { at: dec.at } : {}) });
+    }
+    const keys = await rc.deriveKeys(dec.secret);
+    dec.secret.fill(0);
+    const r = await this.prepareRestore();
+    if (await this.finishIfLanded(api, r)) {
+      keys.wrapKey.fill(0);
+      return;
+    }
+    const locator = b64(keys.locator);
+    let rk: CryptoKey;
+    let start: Awaited<ReturnType<ApiClient['recoveryStart']>>;
+    let activeDeviceId: string;
+    try {
+      start = await api.recoveryStart(locator);
+      if (!isUuid(start.userId) || !isUuid(start.activeDeviceId)) throw new EngineError('SERVER', 'bad recovery start');
+      activeDeviceId = start.activeDeviceId;
+      const pkcs8 = await rc.openRecoveryBlob(keys.wrapKey, uuidToBytes(start.userId), unb64(start.blob));
+      try {
+        rk = await rc.importRecoveryKey(pkcs8);
+      } finally {
+        pkcs8.fill(0);
+      }
+    } catch (e) {
+      if (e instanceof CryptoError) throw new EngineError('RECOVERY_NOT_FOUND'); // the blob does not open: same answer as an unknown code
+      throw this.restoreError(e, 'RECOVERY_NOT_FOUND');
+    } finally {
+      keys.wrapKey.fill(0);
+    }
+    const spk = r.spks[0]!;
+    const link = await rc.buildRecoveryLink(rk, {
+      userId: uuidToBytes(start.userId),
+      oldDeviceId: uuidToBytes(activeDeviceId),
+      newDeviceId: uuidToBytes(r.deviceId),
+      ikNew: r.identityPub,
+      ts: this.now(),
+      origin: this.o.origin,
+      nonce: unb64(start.nonce),
+    });
+    try {
+      const resp = await this.sendRestore(r, () =>
+        api.recoveryComplete({
+          locator,
+          nonce: start.nonce,
+          link: b64(link.link),
+          linkSig: b64(link.linkSig),
+          recoverySig: b64(link.recoverySig),
+          deviceId: r.deviceId,
+          identityPub: b64(r.identityPub),
+          spk: { keyId: spk.keyId, pub: b64(spk.pub), sig: b64(spk.sig) },
+        }),
+      );
+      if (resp.userId !== start.userId || resp.deviceId !== r.deviceId) throw new EngineError('AUTH', 'server returned a different account');
+      await this.persistRestored(r, resp);
+    } catch (e) {
+      throw this.restoreError(e, 'RECOVERY_NOT_FOUND');
+    }
+  }
+
+  /** New device + the operator's one-time restore link (`/r#token`). 404 = unknown, used or expired. */
+  async restoreWithLink(api: ApiClient, token: string): Promise<void> {
+    let raw: Bytes;
+    try {
+      raw = unb64(token.trim());
+    } catch {
+      throw new EngineError('RECOVERY_NOT_FOUND');
+    }
+    if (raw.length !== 32) throw new EngineError('RECOVERY_NOT_FOUND');
+    const r = await this.prepareRestore();
+    if (await this.finishIfLanded(api, r)) return;
+    const spk = r.spks[0]!;
+    try {
+      const resp = await this.sendRestore(r, () =>
+        api.restoreComplete({ token: b64(raw), deviceId: r.deviceId, identityPub: b64(r.identityPub), spk: { keyId: spk.keyId, pub: b64(spk.pub), sig: b64(spk.sig) } }),
+      );
+      if (resp.deviceId !== r.deviceId) throw new EngineError('AUTH', 'server returned a different device');
+      await this.persistRestored(r, resp);
+    } catch (e) {
+      throw this.restoreError(e, 'RECOVERY_NOT_FOUND');
+    }
+  }
+
+  // ---- QR move, NEW device (docs/PROTOCOL.md section 16) ---------------------------------------------------------------
+
+  /** Unregistered keys that belong to a restore (code or link) which is not finished: a move must neither adopt nor discard them. */
+  get restoreUnfinished(): boolean {
+    return !!this.rec && !this.rec.registered && !!(this.rec.restoreSent || this.rec.restorePending);
+  }
+
+  /** The server committed the move: log in with the keys made for it and become a registered device (`restorePending`, like a restore). The commit already published the prekey. */
+  async finishMove(api: ApiClient): Promise<void> {
+    const r = this.need();
+    if (r.registered) throw new EngineError('ALREADY_REGISTERED');
+    const me = await this.login(api);
+    const info = await api.me();
+    await this.persistRestored(r, { userId: me.userId, role: info.role });
+  }
+
+  /** Drops the keys of a device that never became registered (a cancelled or failed move): nothing of them stays behind. */
+  async discardKeys(): Promise<void> {
+    if (!this.rec) return;
+    if (this.rec.registered) throw new EngineError('ALREADY_REGISTERED');
+    if (this.rec.restoreSent) return; // a restore request of these keys may have LANDED: the server knows this device, its keys must stay
+    await this.store.apply([del('meta', 'device')]);
+    this.rec = undefined;
+    this.ik = undefined;
+    this.fp = undefined;
+    this.ldkKey = undefined;
+    this.ldkHkdf = undefined;
+    this.recKeys.clear();
   }
 
   /** Silent challenge-response login: signs "auth-v1"||origin||nonce with IK. Sets the session cookie. */
@@ -378,28 +611,66 @@ export class Session {
     return this.ldkKey;
   }
 
-  /** Enable the passphrase lock: the device-key-wrapped copy of the LDK is removed. Takes effect fully after lock()/restart. */
-  async enableAppLock(passphrase: string): Promise<void> {
+  private iterationsFor(kind: LockKind): number {
+    return kind === 'pin' ? (this.o.pinIterations ?? this.o.lockIterations ?? PIN_PBKDF2_ITERATIONS) : (this.o.lockIterations ?? PBKDF2_ITERATIONS);
+  }
+
+  private checkSecret(secret: string, kind: LockKind): void {
+    if (kind !== 'passphrase' && kind !== 'pin') throw new EngineError('BAD_ARGUMENT', 'lock kind');
+    if (kind === 'pin') {
+      const p = pinProblem(secret);
+      if (p) throw new EngineError('BAD_ARGUMENT', p === 'trivial' ? 'PIN too easy to guess' : `PIN must be ${PIN_LEN} digits`, { reason: p });
+    }
+  }
+
+  /** Enable the lock (passphrase or 6-digit PIN): the device-key-wrapped copy of the LDK is removed. Takes effect fully after lock()/restart. */
+  async enableAppLock(secret: string, opts: { kind?: LockKind } = {}): Promise<void> {
+    const kind = opts.kind ?? 'passphrase';
+    this.checkSecret(secret, kind);
     const r = this.need();
     const raw = await this.exportLdkRaw();
     try {
-      r.ldkLock = await wrapLdk(passphrase, raw, { iterations: this.o.lockIterations ?? PBKDF2_ITERATIONS });
+      r.ldkLock = await wrapLdk(secret, raw, { iterations: this.iterationsFor(kind) });
     } finally {
       raw.fill(0);
     }
+    r.lockKind = kind;
     delete r.ldkWrapped;
+    await this.persist();
+    await this.writeLock({ ...ZERO_LOCK_STATE });
+  }
+
+  /** Checks the current secret through the throttle (used before Change / Switch / Turn off ask for anything new). */
+  async verifyAppLock(secret: string): Promise<void> {
+    (await this.verify(secret)).fill(0);
+  }
+
+  /** Verifies the CURRENT secret (through the throttle), then rewraps under the new one; `ldkLock` and `lockKind` land in ONE persist(). */
+  async changeAppLock(oldSecret: string, newSecret: string, kind: LockKind): Promise<void> {
+    this.checkSecret(newSecret, kind);
+    const r = this.need();
+    if (!r.ldkLock) throw new EngineError('BAD_ARGUMENT', 'app-lock is not enabled');
+    const raw = await this.verify(oldSecret);
+    try {
+      r.ldkLock = await wrapLdk(newSecret, raw, { iterations: this.iterationsFor(kind) });
+    } finally {
+      raw.fill(0);
+    }
+    r.lockKind = kind;
     await this.persist();
   }
 
-  async disableAppLock(passphrase: string): Promise<void> {
+  async disableAppLock(secret: string): Promise<void> {
     const r = this.need();
     if (!r.ldkLock) return;
-    const raw = await this.unwrap(passphrase, r.ldkLock);
+    const raw = await this.verify(secret);
     const nonce = randomBytes(12);
     r.ldkWrapped = concat(nonce, new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce, additionalData: AAD_DEV }, r.deviceKey, raw)));
     raw.fill(0);
     delete r.ldkLock;
+    delete r.lockKind;
     await this.persist();
+    await this.writeLock({ ...ZERO_LOCK_STATE });
   }
 
   /** Forget the in-memory LDK. Requires app-lock to be enabled (otherwise it would be unrecoverable by the user). */
@@ -410,17 +681,86 @@ export class Session {
     this.recKeys.clear();
   }
 
-  async unlock(passphrase: string): Promise<void> {
+  async unlock(secret: string): Promise<void> {
     const r = this.need();
     if (!r.ldkLock) return;
-    const raw = await this.unwrap(passphrase, r.ldkLock);
+    const raw = await this.verify(secret);
     await this.setLdk(raw);
     raw.fill(0);
   }
 
-  private async unwrap(passphrase: string, blob: Uint8Array): Promise<Bytes> {
+  // ---- wrong-attempt throttle ------------------------------------------------------------------
+
+  private async readLock(): Promise<LockState> {
+    const idb = parseLockState(await this.store.getMeta<unknown>('lockState'));
+    let ls: LockState | undefined;
     try {
-      return await unwrapLdk(passphrase, blob, { minIterations: this.o.minIterations ?? PBKDF2_ITERATIONS });
+      const raw = this.mirror?.get();
+      if (raw) ls = parseLockState(JSON.parse(raw));
+    } catch {
+      /* unreadable copy = no copy */
+    }
+    return mergeLockStates(idb, ls);
+  }
+
+  private async writeLock(s: LockState): Promise<void> {
+    await this.store.apply([put('meta', { key: 'lockState', value: s })]);
+    try {
+      this.mirror?.set(JSON.stringify(s));
+    } catch {
+      /* the IndexedDB copy stands */
+    }
+  }
+
+  async lockStatus(): Promise<LockStatus> {
+    const st = await this.readLock();
+    return { enabled: this.appLockEnabled, kind: this.lockKind ?? 'passphrase', failures: st.failures, nextAllowedAt: st.nextAllowedAt, eraseAfter10: st.eraseAfter10 };
+  }
+
+  /** "Erase this device after 10 wrong attempts" (off by default). */
+  async setEraseAfterFailures(on: boolean): Promise<void> {
+    if (!this.appLockEnabled) throw new EngineError('BAD_ARGUMENT', 'app-lock is not enabled');
+    await this.serial(async () => this.writeLock({ ...(await this.readLock()), eraseAfter10: on }));
+  }
+
+  private serial<T>(f: () => Promise<T>): Promise<T> {
+    const p = this.lockChain.then(f, f);
+    this.lockChain = p.catch(() => undefined);
+    return p;
+  }
+
+  /**
+   * One guarded attempt at the lock secret. Refused (no KDF) while throttled; otherwise the counter is persisted BEFORE the
+   * key derivation, so killing the tab mid-attempt still counts it. Success resets the counter.
+   */
+  private verify(secret: string): Promise<Bytes> {
+    return this.serial(async () => {
+      const r = this.need();
+      if (!r.ldkLock) throw new EngineError('BAD_ARGUMENT', 'app-lock is not enabled');
+      const st = await this.readLock();
+      const now = Math.max(this.now(), st.lastAttemptAt); // a clock set backwards never shortens the wait
+      if (now < st.nextAllowedAt) throw new EngineError('LOCK_THROTTLED', 'too many attempts', { until: st.nextAllowedAt, failures: st.failures });
+      const failures = st.failures + 1;
+      const delay = delayAfter(failures);
+      const counted: LockState = { ...st, failures, lastAttemptAt: now, nextAllowedAt: delay > 0 ? Math.max(st.nextAllowedAt, now + delay) : st.nextAllowedAt };
+      await this.writeLock(counted);
+      let raw: Bytes;
+      try {
+        raw = await this.unwrap(secret, r.ldkLock);
+      } catch (e) {
+        if (e instanceof EngineError && e.code === 'WRONG_PASSPHRASE') {
+          throw new EngineError('WRONG_PASSPHRASE', 'wrong secret', { failures, nextAllowedAt: counted.nextAllowedAt, erase: counted.eraseAfter10 && failures >= ERASE_AFTER });
+        }
+        throw e;
+      }
+      await this.writeLock({ ...counted, failures: 0, nextAllowedAt: 0 });
+      return raw;
+    });
+  }
+
+  private async unwrap(secret: string, blob: Uint8Array): Promise<Bytes> {
+    try {
+      return await (this.o.kdf ?? unwrapLdk)(secret, blob, { minIterations: this.o.minIterations ?? PBKDF2_ITERATIONS });
     } catch (e) {
       if (e instanceof CryptoError && (e.code === 'AUTH_FAILED' || e.code === 'MALFORMED')) throw new EngineError('WRONG_PASSPHRASE');
       throw e;

@@ -33,6 +33,8 @@ export interface ChatRecord {
   lastActivityTs: number;
   lastPreview?: { kind: MessageKind; text: string; ts: number; outgoing: boolean; seq: number | null };
   unread: number;
+  /** Which version of MY profile (`rev`) and photo (`avatarRev`) has been queued into this chat. Missing = {1,1} (an upgrade resends nothing); written in the same atomic write as the outbox row. */
+  profSent?: { rev: number; avatarRev: number };
 }
 
 export interface MemberRecord {
@@ -68,6 +70,18 @@ export interface ContactRecord {
   name?: string;
   /** Profile photo announced by this user (raw base64 JPEG, validated on receipt). Sealed at rest together with `name`. */
   avatar?: string;
+  /** Short hash of `avatar`, computed once when a photo is applied (cheap change detection / cache key). Sealed together with the photo. */
+  avatarKey?: string;
+  /** Server timestamp of the newest profile message applied: an older one arriving later is ignored. */
+  profileTs?: number;
+  /** Continuity: ts of the newest link we accepted for this user (monotonic: an older chain can never be adopted again). Plain, like `trust`. */
+  linkTs?: number;
+  /** Continuity: the key we pinned BEFORE the last verified move. Its messages (not pulled yet) still verify until `until`. Plain, like `identityPub`. */
+  prior?: { deviceId: string; identityPub: Uint8Array; until: number };
+  /** Continuity: the last verified move/recovery; `noticed` once the user dismissed the notice. */
+  moved?: { kind: 'move' | 'recovery'; at: number; noticed?: true; /** the contact was 'verified' when we adopted the key: only then the notice says the verification still holds */ wasVerified?: true };
+  /** Chats in which our sender key still has to rotate after the key was adopted (written in the SAME write as the pin; removed one by one, so a crash never rotates a chat twice). */
+  rotateOwed?: string[];
   firstSeenAt: number;
 }
 
@@ -162,6 +176,8 @@ export interface LocalStore {
   getSetting<T = unknown>(key: string): Promise<T | undefined>;
   listChats(): Promise<ChatRecord[]>;
   listMembers(chatId: string): Promise<MemberRecord[]>;
+  /** Every member row in ONE read, grouped by chat; per chat the same records in the same order as `listMembers` (boot: one read instead of one per chat). */
+  listAllMembers(): Promise<Map<string, MemberRecord[]>>;
   listContacts(): Promise<ContactRecord[]>;
   getMessage(chatId: string, seq: number): Promise<MessageRecord | undefined>;
   hasMessage(chatId: string, seq: number): Promise<boolean>;

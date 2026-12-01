@@ -199,6 +199,10 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		bad()
 		return
 	}
+	if d.Retired { // proven by the old key: this device was replaced (moved/restored); it must wipe itself
+		writeErr(w, http.StatusUnauthorized, "device_retired")
+		return
+	}
 	if d.Disabled {
 		writeErr(w, http.StatusForbidden, "disabled")
 		return

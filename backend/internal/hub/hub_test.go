@@ -141,3 +141,44 @@ func TestFirstAndLastConnHooksFireOncePerOnlineSpan(t *testing.T) {
 		t.Fatal(n)
 	}
 }
+
+func TestCallFramesTreatSilentSocketsAsOffline(t *testing.T) {
+	h := New()
+	h.CallStale = 35 * time.Second
+	var offline []string
+	h.OnOffline = func(userID string, frame []byte) { offline = append(offline, userID+" "+string(frame)) }
+	c := NewClient("u1", "d1", 8, nil)
+	h.Register(c)
+	call := []byte(`{"t":"call","callId":"x"}`)
+	msg := []byte(`{"t":"msg","chatId":"c"}`)
+
+	h.SendUser("u1", call, nil)
+	if len(offline) != 0 {
+		t.Fatalf("a fresh socket must keep the push away: %v", offline)
+	}
+	c.TouchAt(time.Now().Add(-40 * time.Second)) // no inbound frame for 40 s: half dead or a throttled background tab
+	if h.SendUser("u1", call, nil) != 1 {
+		t.Fatal("the silent socket must still receive the frame")
+	}
+	if len(offline) != 1 {
+		t.Fatalf("a silent socket must let the call push through: %v", offline)
+	}
+	h.SendUser("u1", msg, nil)
+	if len(offline) != 1 {
+		t.Fatal("only call frames use the stale rule: messages are still suppressed while a socket is open")
+	}
+	if h.OnlineForCall("u1") != 0 || h.Online("u1") != 1 {
+		t.Fatalf("OnlineForCall %d Online %d", h.OnlineForCall("u1"), h.Online("u1"))
+	}
+	c.Touch() // any inbound frame (a ping) makes it live again
+	h.SendUser("u1", call, nil)
+	if len(offline) != 1 || h.OnlineForCall("u1") != 1 {
+		t.Fatal("a socket that spoke again is live again")
+	}
+	h.CallStale = 0 // feature off: old behaviour
+	c.TouchAt(time.Now().Add(-time.Hour))
+	h.SendUser("u1", call, nil)
+	if len(offline) != 1 {
+		t.Fatal("CallStale 0 must keep the old behaviour")
+	}
+}

@@ -36,8 +36,9 @@ export const SHELL_KEY = '/index.html';
 export const shellCacheName = (build: string): string => `shell-${build}`;
 export const runtimeCacheName = (build: string): string => `rt-${build}`;
 export const isOurCache = (name: string): boolean => name.startsWith('shell-') || name.startsWith('rt-');
-export const staleCaches = (names: readonly string[], build: string): string[] =>
-  names.filter((n) => isOurCache(n) && n !== shellCacheName(build) && n !== runtimeCacheName(build));
+/** Caches to delete: ours, not of this build and not of a build in `keep` (the previous one: pages still open on it load their lazy chunks from it). */
+export const staleCaches = (names: readonly string[], build: string, keep: readonly string[] = []): string[] =>
+  names.filter((n) => isOurCache(n) && ![build, ...keep].some((b) => n === shellCacheName(b) || n === runtimeCacheName(b)));
 
 /** Only successful, same-origin, complete responses are stored (never 206/opaque/errors). */
 export const cacheable = (res: Response): boolean => res.status === 200 && res.type === 'basic';

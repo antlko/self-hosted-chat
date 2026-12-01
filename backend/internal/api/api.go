@@ -34,6 +34,17 @@ type Limits struct {
 	Circuit   *ratelimit.Circuit // global invite failure circuit
 	API       *ratelimit.Limiter // authenticated REST, per device
 	WSUpgrade *ratelimit.Limiter // WebSocket upgrades, per IP (nil = unlimited)
+	// Recovery (docs/BACKEND.md); every field nil = unlimited (tests), DefaultLimits sets all of them.
+	RecoveryMe       *ratelimit.Limiter // PUT/DELETE /api/me/recovery, per user
+	RecoveryStart    *ratelimit.Limiter // POST /api/recovery/start, per IP
+	RecoveryGlobal   *ratelimit.Limiter // POST /api/recovery/start, all clients together (key is constant)
+	RecoveryComplete *ratelimit.Limiter // POST /api/recovery/complete, per IP
+	Restore          *ratelimit.Limiter // POST /api/restore/complete, per IP
+	// QR move (docs/BACKEND.md); nil = unlimited (tests).
+	MoveCreate *ratelimit.Limiter // POST /api/move, per IP
+	MoveUser   *ratelimit.Limiter // offer + commit, per user
+	MovePoll   *ratelimit.Limiter // GET /api/move/{rid}, per rid, authenticated parties only
+	MoveProbe  *ratelimit.Limiter // failed party checks on /api/move/{rid}..., per IP
 }
 
 // DefaultLimits: auth 10/min/IP, register 5/h/IP, invite 20/min/IP + circuit (200 failures/min -> 1 min), API 20/s burst 40.
@@ -45,6 +56,17 @@ func DefaultLimits() Limits {
 		Circuit:   ratelimit.NewCircuit(200, time.Minute, time.Minute),
 		API:       ratelimit.New(20, time.Second, 40),
 		WSUpgrade: ratelimit.New(30, time.Minute, 30),
+
+		RecoveryMe:       ratelimit.New(20, time.Hour, 20),
+		RecoveryStart:    ratelimit.New(5, time.Hour, 5),
+		RecoveryGlobal:   ratelimit.New(50, time.Hour, 50),
+		RecoveryComplete: ratelimit.New(5, time.Hour, 5),
+		Restore:          ratelimit.New(5, time.Hour, 5),
+
+		MoveCreate: ratelimit.New(10, time.Hour, 10),
+		MoveUser:   ratelimit.New(10, time.Hour, 10),
+		MovePoll:   ratelimit.New(1, time.Second, 3),
+		MoveProbe:  ratelimit.New(120, time.Minute, 120),
 	}
 }
 
@@ -54,6 +76,7 @@ type Config struct {
 	Hub                 *hub.Hub
 	Auth                *auth.Service
 	Nonces              *auth.NonceStore
+	RecoveryNonces      *auth.NonceStore // recovery challenges (nil = built with auth.NewRecoveryNonceStore)
 	Limits              Limits
 	RegistrationDefault string // invite | open | closed (admin setting overrides)
 	MaxUsers            int    // MAX_USERS: cap on enabled accounts, 0 = unlimited
@@ -86,6 +109,9 @@ func New(c Config) *Server {
 	if c.Nonces == nil {
 		c.Nonces = auth.NewNonceStore()
 	}
+	if c.RecoveryNonces == nil {
+		c.RecoveryNonces = auth.NewRecoveryNonceStore()
+	}
 	if c.Limits.Auth == nil {
 		c.Limits = DefaultLimits()
 	}
@@ -97,6 +123,12 @@ func New(c Config) *Server {
 	}
 	c.WS.Store, c.WS.Hub, c.WS.Auth, c.WS.Presence = c.Store, c.Hub, c.Auth, c.Presence
 	return &Server{c: c, ws: ws.New(c.WS)}
+}
+
+// NotifyDeviceChanged is for the endpoints that rebind a user's device (continuity links): it closes the sockets of the retired
+// device and re-sends the existing chat_state frame, now with the new device and `links`, to the online co-members.
+func (s *Server) NotifyDeviceChanged(ctx context.Context, userID string) {
+	s.ws.NotifyDeviceChanged(ctx, userID)
 }
 
 var b64 = base64.RawURLEncoding
@@ -116,6 +148,19 @@ func (s *Server) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/logout", s.guard(s.logout))
 	mux.Handle("GET /api/me", s.guard(s.me))
 	mux.Handle("DELETE /api/me", s.guard(s.deleteMe))
+	mux.Handle("PUT /api/me/recovery", s.guard(s.putRecovery))
+	mux.Handle("GET /api/me/recovery", s.guard(s.getRecovery))
+	mux.Handle("DELETE /api/me/recovery", s.guard(s.deleteRecovery))
+	mux.Handle("POST /api/recovery/start", s.public(s.recoveryStart))
+	mux.Handle("POST /api/recovery/complete", s.public(s.recoveryComplete))
+	mux.Handle("POST /api/restore/complete", s.public(s.restoreComplete))
+	mux.Handle("POST /api/move", s.public(s.moveCreate))
+	mux.Handle("POST /api/move/{rid}/offer", s.guard(s.moveOffer))
+	mux.Handle("GET /api/move/{rid}", s.public(s.moveGet))
+	mux.Handle("POST /api/move/{rid}/answer", s.public(s.moveAnswer))
+	mux.Handle("POST /api/move/{rid}/commit", s.guard(s.moveCommit))
+	mux.Handle("GET /api/move/{rid}/package", s.public(s.movePackage))
+	mux.Handle("DELETE /api/move/{rid}", s.public(s.moveDelete))
 	mux.Handle("GET /api/presence", s.guard(s.presence))
 	mux.Handle("PUT /api/me/presence", s.guard(s.putPresence))
 	mux.Handle("GET /api/invites", s.guard(s.listInvites))
@@ -191,10 +236,15 @@ var bodyReadTimeout = 15 * time.Second
 
 // readJSON decodes a capped JSON body; on failure it writes the error response and returns false.
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	return readJSONMax(w, r, v, maxBody, bodyReadTimeout)
+}
+
+// readJSONMax is readJSON with an explicit body cap and read deadline (the QR move commit carries up to 8 MiB).
+func readJSONMax(w http.ResponseWriter, r *http.Request, v any, max int64, timeout time.Duration) bool {
 	// A body that trickles in must not hold the goroutine and socket forever (only ReadHeaderTimeout is set server-wide).
 	// Unsupported writers (tests with httptest.ResponseRecorder) just skip the deadline.
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(bodyReadTimeout))
-	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(timeout))
+	r.Body = http.MaxBytesReader(w, r.Body, max)
 	if err := json.NewDecoder(r.Body).Decode(v); err != nil {
 		var mbe *http.MaxBytesError
 		if errors.As(err, &mbe) {

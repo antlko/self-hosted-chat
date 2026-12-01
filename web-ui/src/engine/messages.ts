@@ -10,6 +10,8 @@ import type { Ctx } from './ctx';
 import { defaultHighWater } from './highwater';
 import type { DeleteOutcome, DeleteResult, HighWaterStore, MessagePage, MessageView, RotationReason } from './types';
 import { b64, newUuid, unb64, uuidToBytes } from './util';
+import { type SendOpts } from './profsync';
+import { mergeByOrdinal } from './outbox-index';
 
 const BATCH = 100;
 const WINDOW = 64;
@@ -118,6 +120,23 @@ export class MessageService {
     this.stateSeen.clear();
     this.openChat = null;
     this.helloDone = false;
+    this.c.profsync.reset();
+  }
+
+  /** True once the hello burst has been processed (nothing is sent before that). */
+  ready(): boolean {
+    return this.helloDone;
+  }
+
+  /** Connected and every active chat is caught up (no pull in flight, cursor at the server's last seq): the QR move may start. */
+  allCaughtUp(): boolean {
+    for (const chat of this.c.chats.values()) if (chat.state === 'active' && !this.caughtUp(chat.chatId)) return false;
+    return this.c.online() && this.helloDone;
+  }
+
+  /** The chat on screen, if any. */
+  currentChat(): string | null {
+    return this.openChat;
   }
 
   /** The chat was erased locally: drop every in-memory trace of it (timers, cursors, read/ack state, queued sends). */
@@ -130,6 +149,7 @@ export class MessageService {
       this.inflight.delete(id);
       this.retryAt.delete(id);
     }
+    this.c.profsync.forgetOutbox(clientMsgIds);
     if (this.openChat === chatId) this.openChat = null;
   }
 
@@ -148,8 +168,7 @@ export class MessageService {
   }
 
   private hasUnsealed(chatId: string): boolean {
-    for (const o of this.c.outbox.values()) if (o.chatId === chatId && o.unsealed) return true;
-    return false;
+    return this.c.outbox.hasUnsealed(chatId);
   }
 
   /**
@@ -221,13 +240,17 @@ export class MessageService {
   /**
    * Queue a message. Normally seals once and persists (outbox row + advanced chain state, one atomic write) before the flush
    * loop may send. Throws KEY_CHANGE_BLOCKED while a member's key change is unaccepted.
+   * `opts.chatPatch` is merged into the chat record in the SAME atomic write as the outbox row (the profile-sync marker: both durable or neither).
+   * `opts.internal` marks protocol messages (they never trigger the lazy profile push).
    */
-  async enqueue(chatId: string, body: MessageBody): Promise<string> {
+  async enqueue(chatId: string, body: MessageBody, opts: { chatPatch?: Partial<ChatRecord>; internal?: boolean } = {}): Promise<string> {
     const c = this.c;
     if (c.session.state === 'unregistered') throw new EngineError('NOT_REGISTERED');
     if (!c.isActive()) throw new EngineError('PASSIVE_TAB');
     if (!c.chats.get(chatId)) throw new EngineError('NOT_FOUND', 'unknown chat');
     if (encodeBody(body).length > MAX_BODY_BYTES) throw new EngineError('MESSAGE_TOO_LARGE');
+    // The owner writes in a chat that has not got my photo yet: the profile is queued FIRST (lower ordinal than this message).
+    if (!opts.internal && PREVIEWABLE.has(body.t)) await this.c.profsync.touch(chatId);
     let rotated: RotationReason | null = null;
     const id = await c.locks.run(chatId, async () => {
       const chat = c.chats.get(chatId); // may have been erased (deleteChat) while we waited for the lock
@@ -246,7 +269,7 @@ export class MessageService {
       }
       c.outbox.set(clientMsgId, ob); // visible to the preview refresh below; rolled back on failure
       try {
-        const next = await this.refreshPreview(chat);
+        const next = { ...(await this.refreshPreview(chat)), ...opts.chatPatch };
         await c.applyActive([...ops, put('chats', next)]);
         c.chats.set(chatId, next);
       } catch (e) {
@@ -284,7 +307,7 @@ export class MessageService {
     let rotated: RotationReason | null = null;
     await c.locks.run(chatId, async () => {
       if (!this.caughtUp(chatId)) return;
-      const items = [...c.outbox.values()].filter((o) => o.chatId === chatId && o.unsealed).sort((a, b) => a.ordinal - b.ordinal);
+      const items = c.outbox.chatItems(chatId).filter((o) => o.unsealed);
       for (const it of items) {
         const r = await this.sealInto(chatId, it);
         await c.applyActive(r.ops);
@@ -297,19 +320,22 @@ export class MessageService {
     this.kick();
   }
 
-  /** Protocol messages (member_add, meta, profile): failures are reported, never thrown into the caller's flow. */
-  async enqueueInternal(chatId: string, body: MessageBody): Promise<void> {
+  /**
+   * Protocol messages (member_add, meta, profile): failures are reported (`error` event), never thrown into the caller's flow.
+   * Resolves with the clientMsgId, or null when nothing was queued (then a `chatPatch` was NOT written either).
+   */
+  async enqueueInternal(chatId: string, body: MessageBody, opts: { chatPatch?: Partial<ChatRecord> } = {}): Promise<string | null> {
     try {
-      await this.enqueue(chatId, body);
+      return await this.enqueue(chatId, body, { ...opts, internal: true });
     } catch (e) {
       this.c.events.emit('error', { code: e instanceof EngineError ? e.code : 'INTERNAL', message: `could not queue ${body.t} message`, chatId });
+      return null;
     }
   }
 
-  async sendProfile(chatId: string): Promise<void> {
-    const p = await this.c.store.getSetting<{ name: string; avatar?: string }>('profile');
-    // avatar '' = "no photo" (an explicit removal reaches peers that have the old one); old clients ignore the field
-    if (p?.name) await this.enqueueInternal(chatId, { v: 1, t: 'profile', name: p.name, avatar: p.avatar ?? '' });
+  /** Queue my profile into a chat. Default = a new chat or member (heavy, even when current); the eager fan-out passes its own options. */
+  async sendProfile(chatId: string, o: SendOpts = { heavy: true, force: true }): Promise<void> {
+    await this.c.profsync.sendTo(chatId, o);
   }
 
   /** Re-queue a failed outbox item (same envelope, same clientMsgId). */
@@ -364,19 +390,18 @@ export class MessageService {
     if (!c.online() || !this.helloDone) return;
     const now = c.now();
     for (const [id, at] of this.inflight) if (now - at > STALE_INFLIGHT_MS) this.inflight.delete(id);
-    // One sort per pass. Per chat, nothing newer is sent past an item that is backed off (retryAt in the future).
-    const list = [...c.outbox.values()].filter((o) => o.state === 'pending' && !o.unsealed).sort((a, b) => a.ordinal - b.ordinal);
+    // Global ordinal order via the per-chat index (no whole-outbox sort). Per chat, nothing newer is sent past an item that is backed off (retryAt in the future).
     const blocked = new Set<string>();
     const open = new Map<string, boolean>();
-    for (const o of list) {
-      if (this.inflight.size >= WINDOW) return; // woken again by onSent
-      if (blocked.has(o.chatId)) continue;
+    await mergeByOrdinal(c.outbox.sendableByChat(), async (o) => {
+      if (this.inflight.size >= WINDOW) return 'stop'; // woken again by onSent
+      if (blocked.has(o.chatId)) return false;
       const due = this.retryAt.get(o.clientMsgId) ?? 0;
       if (due > now) {
         // timers can fire a hair early: always re-arm for the remaining time, or the item would wait forever
-        if (!blocked.has(o.chatId)) this.scheduleFlush(due - now + 2);
+        this.scheduleFlush(due - now + 2);
         blocked.add(o.chatId);
-        continue;
+        return false;
       }
       let ok = open.get(o.chatId);
       if (ok === undefined) {
@@ -385,14 +410,15 @@ export class MessageService {
       }
       if (!ok) {
         blocked.add(o.chatId);
-        continue;
+        return false;
       }
-      if (this.inflight.has(o.clientMsgId) || !c.outbox.has(o.clientMsgId)) continue;
+      if (this.inflight.has(o.clientMsgId) || !c.outbox.has(o.clientMsgId)) return true;
       await c.pacer.take();
-      if (!c.online() || !this.helloDone) return;
-      if (!c.send({ t: 'send', chatId: o.chatId, clientMsgId: o.clientMsgId, envelope: b64(o.envelope) })) return;
+      if (!c.online() || !this.helloDone) return 'stop';
+      if (!c.send({ t: 'send', chatId: o.chatId, clientMsgId: o.clientMsgId, envelope: b64(o.envelope) })) return 'stop';
       this.inflight.set(o.clientMsgId, c.now());
-    }
+      return true;
+    });
   }
 
   private scheduleFlush(ms: number): void {
@@ -404,6 +430,7 @@ export class MessageService {
     const c = this.c;
     this.inflight.delete(f.clientMsgId);
     this.retryAt.delete(f.clientMsgId);
+    c.profsync.noteSent(f.clientMsgId);
     if (!c.outbox.has(f.clientMsgId)) {
       this.kick();
       return;
@@ -446,17 +473,33 @@ export class MessageService {
         await c.chatsvc.markClosed(ob.chatId, 'removed');
       } else if (['rate_limited', 'internal', 'queue_full', 'not_ready'].includes(f.code)) {
         this.inflight.delete(ref);
+        if (f.code === 'rate_limited' && ob.body.t === 'profile') c.profsync.noteRateLimited();
         const delay = c.o.sendRetryMs ?? FLUSH_RETRY_MS;
         this.retryAt.set(ref, c.now() + delay);
         this.scheduleFlush(delay);
       } else {
-        const n = { ...ob, state: 'failed' as const, failure: f.code };
         // Stay "in flight" until the in-memory state says failed: a flush running during the write below must not send the refused frame again.
         try {
-          await c.apply([put('outbox', n)]);
-          c.outbox.set(ref, n);
+          await c.locks.run(ob.chatId, async () => {
+            // re-read under the lock: the row may have been sent, deleted or replaced while we waited for it
+            const cur = c.outbox.get(ref);
+            if (!cur) return;
+            const n = { ...cur, state: 'failed' as const, failure: f.code };
+            const ops: StoreOp[] = [put('outbox', n)];
+            // A profile row that failed for good: the chat is behind again ({0,0}), the next trigger queues it anew (same write as the failure).
+            const chat = ob.body.t === 'profile' ? c.chats.get(ob.chatId) : undefined;
+            const reset = chat ? { ...chat, profSent: { rev: 0, avatarRev: 0 } } : undefined;
+            if (reset) ops.push(put('chats', reset));
+            await c.apply(ops);
+            c.outbox.set(ref, n);
+            if (reset) c.chats.set(ob.chatId, reset);
+          });
         } finally {
           this.inflight.delete(ref);
+        }
+        if (ob.body.t === 'profile') {
+          c.profsync.noteFailed(ref, ob.chatId);
+          c.events.emit('error', { code: 'PROFILE_REJECTED', message: `server refused a profile update (${f.code}); it is queued again on the next trigger`, chatId: ob.chatId });
         }
         c.events.emit('messages', { chatId: ob.chatId, change: 'updated', seqs: [], clientMsgIds: [ref] });
         c.emitChats(ob.chatId);
@@ -520,6 +563,7 @@ export class MessageService {
 
   onPong(): void {
     this.helloDone = true;
+    this.c.profsync.kickTrickle();
     if (!this.probePending) return;
     this.probePending = false;
     for (const chat of this.c.chats.values()) {
@@ -663,6 +707,7 @@ export class MessageService {
           ops.push(del('outbox', it.clientMsgId));
           doneOutbox.push(it.clientMsgId);
           this.inflight.delete(it.clientMsgId);
+          this.c.profsync.noteSent(it.clientMsgId);
         } else {
           // Our own message that we have no record of: local state was lost or rolled back.
           if (await this.isRollback(chat.chatId, it.envelope)) rollback = true;
@@ -716,6 +761,7 @@ export class MessageService {
     const okRecs = recs.filter((r) => r.state === 'ok' && !r.deleted);
     const incoming = recs.some((r) => !r.outgoing && !r.deleted && r.seq > chat.readSeq && weight(r) > 0); // only NEW, still-visible messages bring an archived chat back
     if (incoming) effects.push(() => c.archive.onIncoming(chat.chatId)); // an archived chat that gets a new message comes back to the list
+    if (recs.some((r) => !r.outgoing)) effects.push(async () => void (await c.profsync.touch(chat.chatId))); // lazy profile push: this chat is alive and may be behind on my photo
     effects.push(() => {
       c.events.emit('messages', { chatId: chat.chatId, change: 'added', seqs: recs.map((r) => r.seq), clientMsgIds: recs.map((r) => r.clientMsgId) });
       this.emitDeleted(chat.chatId, 'all', dx.removed);
@@ -738,7 +784,7 @@ export class MessageService {
       if (!b || r.outgoing) continue;
       if (b.t === 'member_add') effects.push(() => this.c.chatsvc.handleVouch(r.chatId, r.senderUserId, b));
       else if (b.t === 'meta') effects.push(() => this.c.chatsvc.applyMeta(r.chatId, r.senderUserId, b.name));
-      else if (b.t === 'profile') effects.push(() => this.c.chatsvc.applyProfile(r.senderUserId, b.name, b.avatar));
+      else if (b.t === 'profile') effects.push(() => this.c.chatsvc.applyProfile(r.senderUserId, b.name, b.avatar, r.ts));
     }
   }
 
@@ -759,7 +805,8 @@ export class MessageService {
     const groups = new Map<string, { g: DecryptGroup; dev: string; skId: number; installedAt: number; cands: Cand[]; userId: string }>();
     const members = [...(c.members.get(chat.chatId)?.values() ?? [])];
     for (const cand of cands) {
-      const mem = members.find((m) => m.deviceId === cand.from);
+      let mem = members.find((m) => m.deviceId === cand.from);
+      const viaPrior = !mem && (mem = c.chatsvc.priorSender(chat.chatId, cand.from, cand.ts)) !== undefined; // the device before a verified move: only what it sent up to the move
       const ct = mem ? c.contacts.get(mem.userId) : undefined;
       const userId = mem?.userId ?? '';
       if (!mem || !ct) {
@@ -770,7 +817,7 @@ export class MessageService {
         results.set(cand.seq, { c: cand, state: 'failed', reason: 'UNTRUSTED', senderUserId: userId });
         continue;
       }
-      if (ct.pendingChange || ct.trust === 'awaiting' || ct.deviceId !== cand.from || !c.chatsvc.isChatTrusted(chat.chatId, mem.userId)) {
+      if (ct.pendingChange || ct.trust === 'awaiting' || (ct.deviceId !== cand.from && !viaPrior) || !c.chatsvc.isChatTrusted(chat.chatId, mem.userId)) {
         results.set(cand.seq, { c: cand, state: 'pending', reason: 'untrusted', senderUserId: userId });
         continue;
       }
@@ -789,7 +836,7 @@ export class MessageService {
           results.set(cand.seq, { c: cand, state: 'pending', reason: 'no-key', senderUserId: userId });
           continue;
         }
-        grp = { g: { senderDev: uuidToBytes(cand.from), senderIk: ct.identityPub, chainState: cur.state, items: [] }, dev: cand.from, skId, installedAt: cur.installedAt, cands: [], userId };
+        grp = { g: { senderDev: uuidToBytes(cand.from), senderIk: viaPrior ? ct.prior!.identityPub : ct.identityPub, chainState: cur.state, items: [] }, dev: cand.from, skId, installedAt: cur.installedAt, cands: [], userId };
         groups.set(gk, grp);
       }
       grp.g.items.push({ seq: cand.seq, clientMsgId: uuidToBytes(cand.clientMsgId), envelope: cand.envelope });
@@ -916,9 +963,19 @@ export class MessageService {
     const c = this.c;
     let best: ChatRecord['lastPreview'];
     let newest: OutboxRecord | undefined;
-    for (const o of c.outbox.values()) if (o.chatId === chat.chatId && !exclude.includes(o.clientMsgId) && PREVIEWABLE.has(o.body.t) && (!newest || o.ordinal > newest.ordinal)) newest = o;
+    for (const o of c.outbox.chatItems(chat.chatId)) if (!exclude.includes(o.clientMsgId) && PREVIEWABLE.has(o.body.t) && (!newest || o.ordinal > newest.ordinal)) newest = o;
     if (newest) best = { kind: newest.body.t, text: previewOf(newest.body), ts: newest.createdAt, outgoing: true, seq: null };
     else {
+      // Incremental (no delete involved): the newest stored previewable message is the kept preview or the newest of the new items, no need to read and decrypt the tail.
+      // Exact because every stored row is written through `extra` (or tombstoned through `del`). With no stored baseline the new item must also be at/after serverLastSeq (nothing newer can be stored).
+      const lp = chat.lastPreview;
+      let cand: MessageRecord | undefined;
+      for (const m of extra) if (m.state === 'ok' && !m.deleted && PREVIEWABLE.has(m.kind) && (!cand || m.seq > cand.seq)) cand = m;
+      if (!del && (lp && lp.seq !== null ? true : cand && cand.seq >= chat.serverLastSeq)) {
+        if (cand && (!lp || lp.seq === null || cand.seq >= lp.seq)) best = { kind: cand.kind, text: previewOf(cand.body), ts: cand.ts, outgoing: cand.outgoing, seq: cand.seq };
+        else best = lp;
+        return best ? (best === chat.lastPreview && chat.lastActivityTs === Math.max(chat.createdAt, best.ts) ? chat : { ...chat, lastPreview: best, lastActivityTs: Math.max(chat.createdAt, best.ts) }) : chat;
+      }
       const recent = (await c.store.queryMessages(chat.chatId, { limit: del?.deep ? 300 : 20, order: 'desc' })).filter((m) => !del?.drop.has(m.seq));
       const all = [...extra, ...recent].filter((m) => m.state === 'ok' && !m.deleted && PREVIEWABLE.has(m.kind)).sort((a, b) => b.seq - a.seq);
       const m = all[0];
@@ -1187,6 +1244,7 @@ export class MessageService {
   /** UI: which chat is on screen (read receipts are only sent for it). */
   setOpenChat(chatId: string | null): void {
     this.openChat = chatId;
+    if (chatId) void this.c.profsync.touch(chatId); // lazy profile push: opening a chat that is behind on my photo
     if (chatId && this.viewed.has(chatId)) this.armRead(chatId);
   }
 
@@ -1277,7 +1335,7 @@ export class MessageService {
   }
 
   private outboxViews(chatId: string): MessageView[] {
-    return [...this.c.outbox.values()].filter((o) => o.chatId === chatId && o.body.t !== 'delete').sort((a, b) => a.ordinal - b.ordinal).map((o) => this.outboxView(o));
+    return this.c.outbox.chatItems(chatId).filter((o) => o.body.t !== 'delete').map((o) => this.outboxView(o));
   }
 
   async loadLatest(chatId: string, n: number): Promise<MessagePage> {
@@ -1329,5 +1387,6 @@ export class MessageService {
     this.c.timers.clearTimeout(this.ackTimer);
     this.c.timers.clearTimeout(this.flushTimer);
     this.ackTimer = undefined;
+    this.c.profsync.stop();
   }
 }

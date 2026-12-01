@@ -118,6 +118,8 @@ export interface CallBody {
   /** base64url 32 B key used to seal the ephemeral `call` relay frames. */
   callKey: string;
   video: boolean;
+  /** 1 = the caller sends a `ring` relay frame every 5 s while it rings; the callee ends the ring as missed after 15 s of silence. Absent on old clients. */
+  hb?: 1;
 }
 /** "Delete for everyone": asks every member to replace the listed messages (clientMsgIds) of THIS chat by a tombstone. Honoured only from the original sender. */
 export interface DeleteBody {
@@ -334,7 +336,7 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
       return { v: 1, t: 'member_add', userId: o.userId, deviceId: o.deviceId, fp: o.fp, ...(others ? { others } : {}) };
     }
     case 'call':
-      return isStr(o.callId) && isStr(o.callKey) && typeof o.video === 'boolean' ? { v: 1, t: 'call', callId: o.callId, callKey: o.callKey, video: o.video } : null;
+      return isStr(o.callId) && isStr(o.callKey) && typeof o.video === 'boolean' ? { v: 1, t: 'call', callId: o.callId, callKey: o.callKey, video: o.video, ...(o.hb === 1 ? { hb: 1 as const } : {}) } : null;
     case 'delete': {
       const ids = o.ids;
       if (!Array.isArray(ids) || ids.length < 1 || ids.length > MAX_DELETE_IDS) return { v: 1, t: 'unknown' };

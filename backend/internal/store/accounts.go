@@ -146,17 +146,18 @@ type DeviceAuth struct {
 	UserID      string
 	IdentityPub []byte
 	Disabled    bool
+	Retired     bool // the device was replaced by a rebind (continuity link): it can no longer log in
 }
 
 // DeviceAuthInfo loads a device for challenge verification.
 func (s *Store) DeviceAuthInfo(ctx context.Context, deviceID string) (DeviceAuth, error) {
 	var d DeviceAuth
-	var dis *time.Time
-	err := s.Pool.QueryRow(ctx, `SELECT d.user_id, d.identity_pub, u.disabled_at FROM devices d JOIN users u ON u.id=d.user_id WHERE d.id=$1`, deviceID).Scan(&d.UserID, &d.IdentityPub, &dis)
+	var dis, ret *time.Time
+	err := s.Pool.QueryRow(ctx, `SELECT d.user_id, d.identity_pub, u.disabled_at, d.retired_at FROM devices d JOIN users u ON u.id=d.user_id WHERE d.id=$1`, deviceID).Scan(&d.UserID, &d.IdentityPub, &dis, &ret)
 	if isNoRows(err) {
 		return d, ErrNotFound
 	}
-	d.Disabled = dis != nil
+	d.Disabled, d.Retired = dis != nil, ret != nil
 	return d, err
 }
 
@@ -172,7 +173,7 @@ func (s *Store) LookupSession(ctx context.Context, hash []byte) (p Principal, bu
 	var dis *time.Time
 	err = s.Pool.QueryRow(ctx, `SELECT d.id, d.user_id, u.role, u.disabled_at FROM sessions s
 		JOIN devices d ON d.id=s.device_id JOIN users u ON u.id=d.user_id
-		WHERE s.token_hash=$1 AND s.expires_at>now()`, hash).Scan(&p.DeviceID, &p.UserID, &p.Role, &dis)
+		WHERE s.token_hash=$1 AND s.expires_at>now() AND d.retired_at IS NULL`, hash).Scan(&p.DeviceID, &p.UserID, &p.Role, &dis)
 	if isNoRows(err) {
 		return p, false, ErrNotFound
 	}
@@ -227,7 +228,7 @@ func loadBundle(ctx context.Context, q queryer, deviceID string) (Bundle, error)
 	var pub, sig []byte
 	var ik []byte
 	err := q.QueryRow(ctx, `SELECT d.id, d.user_id, d.identity_pub, k.key_id, k.pub, k.sig FROM devices d
-		JOIN signed_prekeys k ON k.device_id=d.id WHERE d.id=$1 ORDER BY k.created_at DESC, k.key_id DESC LIMIT 1`, deviceID).
+		JOIN signed_prekeys k ON k.device_id=d.id WHERE d.id=$1 AND d.retired_at IS NULL ORDER BY k.created_at DESC, k.key_id DESC LIMIT 1`, deviceID).
 		Scan(&b.DeviceID, &b.UserID, &ik, &b.SPK.KeyID, &pub, &sig)
 	if isNoRows(err) {
 		return b, ErrNotFound
@@ -236,10 +237,10 @@ func loadBundle(ctx context.Context, q queryer, deviceID string) (Bundle, error)
 	return b, err
 }
 
-// DeviceOfUser returns the device id of a user.
+// DeviceOfUser returns the id of a user's ACTIVE device.
 func (s *Store) DeviceOfUser(ctx context.Context, userID string) (string, error) {
 	var id string
-	err := s.Pool.QueryRow(ctx, `SELECT id FROM devices WHERE user_id=$1`, userID).Scan(&id)
+	err := s.Pool.QueryRow(ctx, `SELECT id FROM devices WHERE user_id=$1 AND retired_at IS NULL`, userID).Scan(&id)
 	if isNoRows(err) {
 		return "", ErrNotFound
 	}
@@ -285,7 +286,7 @@ type UserRow struct {
 // ListUsers lists all accounts.
 func (s *Store) ListUsers(ctx context.Context) ([]UserRow, error) {
 	rows, err := s.Pool.Query(ctx, `SELECT u.id, u.role, d.id, u.admin_label, u.disabled_at, u.deleted_at, u.created_at, d.last_seen_day::text
-		FROM users u JOIN devices d ON d.user_id=u.id ORDER BY u.created_at, u.id`)
+		FROM users u JOIN devices d ON d.user_id=u.id AND d.retired_at IS NULL ORDER BY u.created_at, u.id`)
 	if err != nil {
 		return nil, err
 	}
@@ -408,6 +409,9 @@ func (s *Store) DeleteAccount(ctx context.Context, userID string) (left []LeftCh
 			`UPDATE invites SET revoked_at=COALESCE(revoked_at, now()) WHERE created_by=$1`,
 			`DELETE FROM sessions WHERE device_id IN (SELECT id FROM devices WHERE user_id=$1)`,
 			`DELETE FROM push_subscriptions WHERE user_id=$1`,
+			`DELETE FROM recovery_keys WHERE user_id=$1`,
+			`DELETE FROM restore_tokens WHERE user_id=$1`,
+			`DELETE FROM move_sessions WHERE user_id=$1`,
 			`DELETE FROM device_messages WHERE recipient_device_id IN (SELECT id FROM devices WHERE user_id=$1)`,
 			`UPDATE users SET disabled_at=now(), deleted_at=now() WHERE id=$1`,
 		} {

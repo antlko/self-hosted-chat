@@ -21,6 +21,8 @@ export class PresenceService {
   private tick = 0;
   private frameTick = new Map<string, number>();
   private peerKey = '';
+  /** chatId -> the other members' ids of each active direct chat (see onChats). */
+  private peersOf: Map<string, string> | undefined;
   private timer: unknown;
   private epoch = 0;
 
@@ -90,16 +92,29 @@ export class PresenceService {
     this.frameTick.set(f.userId, ++this.tick);
     this.map.set(f.userId, { online: f.online === true, lastSeenAt: parse(f.lastSeenAt) });
     this.changed([f.userId]);
+    if (f.online === true) this.c.profsync.onPeerOnline(f.userId); // lazy profile push: a peer that is behind on my photo is here now
   }
 
   /** Called when chats changed: a new/removed direct-chat peer needs a fresh list (coalesced). */
-  onChats(): void {
-    if (!this.show) return;
-    const key = [...this.c.chats.values()]
-      .filter((ch) => ch.kind === 'direct' && ch.state === 'active')
-      .flatMap((ch) => this.c.activeMembers(ch.chatId).filter((m) => m.userId !== this.c.session.userId).map((m) => m.userId))
-      .sort()
-      .join(',');
+  onChats(chatIds?: readonly string[]): void {
+    if (!this.show) {
+      this.peersOf = undefined;
+      return;
+    }
+    // Only the chats named by the event are looked at (the per-chat peers are remembered); the sorted key is rebuilt only when some chat's peers really changed.
+    let changed = !this.peersOf;
+    const all = !this.peersOf || !chatIds;
+    if (all) this.peersOf = new Map();
+    for (const id of all ? this.c.chats.keys() : chatIds!) {
+      const ch = this.c.chats.get(id);
+      const now = ch && ch.kind === 'direct' && ch.state === 'active' ? this.c.activeMembers(id).filter((m) => m.userId !== this.c.session.userId).map((m) => m.userId).join(',') : '';
+      if ((this.peersOf!.get(id) ?? '') === now) continue;
+      changed = true;
+      if (now) this.peersOf!.set(id, now);
+      else this.peersOf!.delete(id);
+    }
+    if (!changed) return;
+    const key = [...this.peersOf!.values()].join(',').split(',').filter(Boolean).sort().join(',');
     if (key === this.peerKey) return;
     const first = this.peerKey === '';
     this.peerKey = key;
@@ -130,6 +145,7 @@ export class PresenceService {
     this.map = new Map();
     this.frameTick.clear();
     this.peerKey = '';
+    this.peersOf = undefined;
     this.show = true;
   }
 }

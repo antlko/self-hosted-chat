@@ -7,10 +7,11 @@ import { boot, engine, tabState } from '../../app/state';
 import type { Engine, MessageRecord } from '../../engine';
 import { appBanners, bubbleKinds, headerActions } from '../../ui/extensions';
 import { CallBanner } from './banner';
+import { closeRingNotifications } from './notify';
 import { CallBubble } from './CallBubble';
 import { CallButtons } from './CallButtons';
 import { probeTurn } from './host';
-import { forwardCallMessage, forwardRelay, loadRuntime, peekRuntime, unlockAudio } from './loader';
+import { forwardCallMessage, forwardConnected, forwardRelay, loadRuntime, peekRuntime, unlockAudio } from './loader';
 
 headerActions.register('calls', 20, CallButtons);
 bubbleKinds.register('call', CallBubble);
@@ -22,12 +23,12 @@ let detach: (() => void) | null = null;
 function incomingCall(m: MessageRecord): void {
   const b = m.body;
   if (m.kind !== 'call' || m.outgoing || !b || b.t !== 'call') return;
-  forwardCallMessage({ chatId: m.chatId, fromUserId: m.senderUserId, callId: b.callId, callKey: b.callKey, video: b.video, ts: m.ts, outgoing: false, direct: engine.getChat(m.chatId)?.kind === 'direct' });
+  forwardCallMessage({ chatId: m.chatId, fromUserId: m.senderUserId, callId: b.callId, callKey: b.callKey, video: b.video, hb: b.hb === 1, ts: m.ts, outgoing: false, direct: engine.getChat(m.chatId)?.kind === 'direct' });
 }
 
 /** Messages stored by the first catch-up may have been committed before we subscribed (the app opened from a push): look at the newest few. */
 async function scanRecent(e: Engine): Promise<void> {
-  const horizon = Date.now() - 50_000;
+  const horizon = e.serverNow() - 50_000;
   for (const c of e.listChats()) {
     if (c.kind !== 'direct' || c.state !== 'active' || !c.lastMessage || c.lastMessage.outgoing || c.lastActivityTs < horizon) continue;
     try {
@@ -35,7 +36,7 @@ async function scanRecent(e: Engine): Promise<void> {
       for (const v of page.messages) {
         const b = v.body;
         if (v.kind === 'call' && !v.outgoing && v.ts >= horizon && b && b.t === 'call' && v.senderUserId) {
-          forwardCallMessage({ chatId: c.chatId, fromUserId: v.senderUserId, callId: b.callId, callKey: b.callKey, video: b.video, ts: v.ts, outgoing: false, direct: true });
+          forwardCallMessage({ chatId: c.chatId, fromUserId: v.senderUserId, callId: b.callId, callKey: b.callKey, video: b.video, hb: b.hb === 1, ts: v.ts, outgoing: false, direct: true });
         }
       }
     } catch {
@@ -54,9 +55,13 @@ effect(() => {
   if (attached === engine) return;
   attached = engine;
   probeTurn();
+  void closeRingNotifications(); // boot: a call notification left over from a push must not outlive its call (a ring found below shows its own)
   void scanRecent(engine);
   const off = engine.subscribe((type, p) => {
-    if (type === 'connection' && (p as { state: string }).state === 'connected') void scanRecent(engine);
+    if (type === 'connection' && (p as { state: string }).state === 'connected') {
+      void scanRecent(engine);
+      forwardConnected();
+    }
     else if (type === 'call') forwardRelay(p as { fromUser: string; callId: string; blob: Uint8Array });
     else if (type === 'stored') for (const m of (p as { messages: MessageRecord[] }).messages) incomingCall(m);
   });

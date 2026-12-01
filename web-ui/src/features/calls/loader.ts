@@ -26,6 +26,10 @@ export function forwardRelay(f: { fromUser: string; callId: string; blob: Uint8A
 export function forwardCallMessage(m: CallMessage): void {
   chain = chain.then(() => loadRuntime()).then((r) => r.onCallMessage(m)).catch(() => undefined);
 }
+/** The engine (re)connected: resend call frames that failed while it was offline. Only loads the runtime when a call exists. */
+export function forwardConnected(): void {
+  chain = chain.then(() => (rt ? rt : null)).then((r) => r?.flushPending()).catch(() => undefined);
+}
 export function unlockAudio(): void {
   void loadRuntime().then((r) => r.unlockAudio()).catch(() => undefined);
 }

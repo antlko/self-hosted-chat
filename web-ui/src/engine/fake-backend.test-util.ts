@@ -35,6 +35,8 @@ export class FakeSocket implements WebSocketLike {
 }
 
 export class FakeBackend {
+  /** The server clock minus the local clock (ms), reported in `welcome`. */
+  serverClockSkew = 0;
   userId = newUuid();
   deviceId = '';
   sockets = new Set<FakeSocket>();
@@ -151,7 +153,7 @@ export class FakeBackend {
     if (this.intercept?.(s, f)) return;
     switch (f.t) {
       case 'hello':
-        s.push({ t: 'welcome', serverTime: Date.now(), userId: this.userId, deviceId: this.deviceId });
+        s.push({ t: 'welcome', serverTime: Date.now() + this.serverClockSkew, userId: this.userId, deviceId: this.deviceId });
         return;
       case 'sync_more':
         if (f.ref?.startsWith('sync:')) s.push({ t: 'msgs', chatId: f.chatId, items: [], hasMore: false });

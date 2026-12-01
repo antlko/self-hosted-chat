@@ -12,7 +12,7 @@ type Phase = 'starting' | 'live' | 'denied' | 'nocam' | 'unavailable' | 'error';
  * Full-screen camera view that reads an invite or setup QR code. Only a code that parses as an invite/setup link (or a bare invite code)
  * is accepted; anything else shows a short hint and scanning goes on. The camera is stopped on success, on close, on unmount and when the page is hidden.
  */
-export function Scan({ onEntry, onClose }: { onEntry: (e: Entry) => void; onClose: () => void }) {
+export function Scan({ onEntry, onText, notText, onClose }: { onEntry?: (e: Entry) => void; onText?: (raw: string) => boolean; notText?: string; onClose: () => void }) {
   const video = useRef<HTMLVideoElement>(null);
   const closeBtn = useRef<HTMLButtonElement>(null);
   const [phase, setPhase] = useState<Phase>('starting');
@@ -75,11 +75,19 @@ export function Scan({ onEntry, onClose }: { onEntry: (e: Entry) => void; onClos
             ctx.drawImage(v, 0, 0, d.w, d.h);
             const text = decode(ctx.getImageData(0, 0, d.w, d.h).data, d.w, d.h);
             if (text) {
-              const e = parseLinkInput(text);
-              if (e) {
-                stop();
-                onEntry(e);
-                return;
+              if (onText) {
+                // another kind of code (the QR move): the caller decides; true = taken
+                if (onText(text)) {
+                  stop();
+                  return;
+                }
+              } else {
+                const e = parseLinkInput(text);
+                if (e) {
+                  stop();
+                  onEntry?.(e);
+                  return;
+                }
               }
               setNotLink(true);
               if (hintTimer) clearTimeout(hintTimer);
@@ -109,7 +117,7 @@ export function Scan({ onEntry, onClose }: { onEntry: (e: Entry) => void; onClos
       <video ref={video} class="scan-video" muted playsInline autoplay />
       {phase === 'live' && <div class="scan-frame" aria-hidden="true" />}
       <p class={`scan-msg${notLink || (phase !== 'live' && phase !== 'starting') ? ' warn' : ''}`} role="status">
-        {sc(msg)}
+        {notLink && notText ? notText : sc(msg)}
       </p>
       <button type="button" class="btn secondary scan-close" ref={closeBtn} onClick={onClose}>
         <IconClose />

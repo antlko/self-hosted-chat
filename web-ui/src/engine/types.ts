@@ -69,7 +69,7 @@ export interface EngineOptions {
   /** Client-side frame budget (server allows 30/s, burst 60). Default 25/s, burst 50. */
   sendRatePerSec?: number;
   /** Test-only hooks. */
-  testHooks?: { dropIncoming?: (frame: { t: string; [k: string]: unknown }) => boolean };
+  testHooks?: { dropIncoming?: (frame: { t: string; [k: string]: unknown }) => boolean; /** QR move poll interval (default 2000 ms) */ movePollMs?: number };
 }
 
 export interface StoredBatch {
@@ -83,8 +83,8 @@ export interface EngineEvents {
   connection: { state: ConnectionState; attempt: number; retryInMs?: number; failures: number; lastFailure: ConnectPhase | null };
   /** Session state changed (unregistered/locked/ready). */
   session: { state: 'unregistered' | 'locked' | 'ready' };
-  /** The server refuses this device for good: 'missing' (account unknown after 3 clean 401 logins) or 'disabled' (turned off / deleted). `null` = fine again. See Engine.accountGone. */
-  accountGone: { reason: 'missing' | 'disabled' | null };
+  /** The server refuses this device for good: 'missing' (account unknown after 3 clean 401 logins) or 'disabled' (turned off / deleted) or 'moved' (401 device_retired: the account continues on another device). `null` = fine again. See Engine.accountGone. */
+  accountGone: { reason: 'missing' | 'disabled' | 'moved' | null };
   /** Chat list data changed (order, previews, unread, members, trust, titles). Re-read with listChats()/getChat(). */
   chats: { chatIds: string[] };
   /** Message data changed for a chat. `added`: new rows; `updated`: existing rows changed (decrypted, failed, outbox state);
@@ -125,6 +125,8 @@ export interface MemberView {
   name?: string;
   /** Profile photo (raw base64 JPEG, already validated) of another member; undefined = none / unknown (show initials). Build the image with `data:image/jpeg;base64,`. */
   avatar?: string;
+  /** Short hash of `avatar` (defined exactly when `avatar` is): changes whenever the photo changes. Use it as a cache / change-detection key instead of the 24 KB string. */
+  avatarKey?: string;
   role: 'admin' | 'member';
   left: boolean;
   self: boolean;
@@ -145,6 +147,8 @@ export interface ChatSummary {
   title: string | null;
   /** Direct chats: the peer's profile photo (same format as MemberView.avatar). Groups: always undefined (initials). */
   avatar?: string;
+  /** `MemberView.avatarKey` of that peer. */
+  avatarKey?: string;
   role: 'admin' | 'member';
   unread: number;
   lastActivityTs: number;
@@ -159,6 +163,8 @@ export interface ChatSummary {
   draft: string;
   /** Hidden from the main list by the user (this device only). Closed chats are never flagged: they are listed under Archive by their state. */
   archived: boolean;
+  /** A contact of this chat moved to a new device (or restored their account) and our verification survived a verified chain: show a one-time notice; `Engine.dismissMoved(userId)`. `verified`: the contact was verified before the move (only then say the verification still holds). */
+  moved?: { userId: string; kind: 'move' | 'recovery'; name?: string; verified: boolean };
 }
 
 export interface MessageView {

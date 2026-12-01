@@ -5,6 +5,7 @@
 import { effect } from '@preact/signals';
 import { boot, engine } from '../../app/state';
 import { initPwa } from '../../pwa';
+import { registerBusy } from '../../pwa/busy';
 import { pushLogoutCleanup, syncSubscription } from '../../pwa/push';
 import { listHeaderExtras } from '../../ui/extensions';
 import { settingsItems } from '../settings/slots';
@@ -17,6 +18,8 @@ settingsItems.register('notifications', 30, NotificationsRow);
 settingsItems.register('install', 40, InstallRow);
 listHeaderExtras.register('update', 5, UpdateBar);
 initPwa();
+// first run / sign-in / restore / move flows keep unsaved input: a silent update waits for them
+registerBusy(() => boot.peek() === 'onboarding' || boot.peek() === 'busy');
 
 const hooked = new WeakSet<object>();
 effect(() => {

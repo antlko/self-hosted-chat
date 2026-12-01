@@ -58,8 +58,8 @@ export class SealedStore implements LocalStore {
         const ct = v as unknown as ContactRecord;
         if (ct.name === undefined && ct.avatar === undefined) return op;
         // Name-only records keep the original format (a JSON string); with a photo the payload is {n, a}. Both open to the same fields.
-        const payload = ct.avatar === undefined ? ct.name : { n: ct.name, a: ct.avatar };
-        return { ...op, value: { ...ct, name: undefined, avatar: undefined, _s: await this.sealJson('contacts', ct, payload) } } as unknown as StoreOp;
+        const payload = ct.avatar === undefined ? ct.name : { n: ct.name, a: ct.avatar, k: ct.avatarKey };
+        return { ...op, value: { ...ct, name: undefined, avatar: undefined, avatarKey: undefined, _s: await this.sealJson('contacts', ct, payload) } } as unknown as StoreOp;
       }
       default:
         return op;
@@ -100,8 +100,8 @@ export class SealedStore implements LocalStore {
     const r = ct as unknown as Rec;
     if (!r._s) return ct;
     const { _s, ...rest } = r;
-    const v = await this.openJson<string | { n?: string; a?: string } | undefined>('contacts', ct, _s);
-    if (v && typeof v === 'object') return { ...(rest as unknown as ContactRecord), name: v.n, avatar: v.a };
+    const v = await this.openJson<string | { n?: string; a?: string; k?: string } | undefined>('contacts', ct, _s);
+    if (v && typeof v === 'object') return { ...(rest as unknown as ContactRecord), name: v.n, avatar: v.a, ...(v.k ? { avatarKey: v.k } : {}) };
     return { ...(rest as unknown as ContactRecord), name: v };
   }
 
@@ -119,6 +119,9 @@ export class SealedStore implements LocalStore {
   }
   listMembers(chatId: string) {
     return this.inner.listMembers(chatId);
+  }
+  listAllMembers() {
+    return this.inner.listAllMembers(); // members are not sealed (no sensitive fields), exactly like listMembers
   }
   async listContacts(): Promise<ContactRecord[]> {
     return Promise.all((await this.inner.listContacts()).map((c) => this.openContact(c)));

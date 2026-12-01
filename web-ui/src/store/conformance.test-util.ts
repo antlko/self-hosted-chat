@@ -98,6 +98,13 @@ export function storeConformance(name: string, f: StoreFactory): void {
         put('contacts', { userId: 'u1', deviceId: 'd', identityPub: new Uint8Array([1]), trust: 'verified', firstSeenAt: 1 }),
       ]);
       expect((await s.listMembers('a')).map((m) => m.userId).sort()).toEqual(['u1', 'u2']);
+      const all = await s.listAllMembers();
+      expect([...all.keys()].sort()).toEqual(['a', 'ab']);
+      expect(all.get('a')).toEqual(await s.listMembers('a'));
+      expect(all.get('ab')).toEqual(await s.listMembers('ab'));
+      expect((await s.listAllMembers()).get('a')![0]!.identityPub).toEqual(new Uint8Array([1]));
+      all.get('a')!.length = 0; // copies: mutating the result never changes the store
+      expect((await s.listMembers('a')).length).toBe(2);
       expect((await s.listPending('a')).map((p) => p.seq)).toEqual([2, 10]);
       expect((await s.listOutbox()).map((o) => o.clientMsgId)).toEqual(['y', 'z']);
       expect(await s.listSecretKeys('recv:a:')).toEqual(['recv:a:1', 'recv:a:2']);

@@ -28,16 +28,16 @@ export function parseKind(raw: string | null | undefined): Kind {
 
 export interface NotifPlan {
   title: string;
-  options: { tag: string; renotify: false; icon: string; badge: string; data: { t: Kind }; requireInteraction: boolean; vibrate?: number[]; silent: false };
+  options: { tag: string; renotify: boolean; icon: string; badge: string; data: { t: Kind; at?: number }; requireInteraction: boolean; vibrate?: number[]; silent: false };
 }
 
-/** Same tag per kind: repeats replace each other instead of stacking; renotify stays off (no repeated buzz). */
+/** Same tag per kind: repeats replace each other instead of stacking. Messages never renotify (no repeated buzz); a call always does (a second call must ring again). */
 export function plan(kind: Kind, lang: Lang): NotifPlan {
   return {
     title: TEXT[lang][kind],
     options: {
       tag: `chat-${kind}`,
-      renotify: false,
+      renotify: kind === 'c',
       icon: '/icons/icon-192.png',
       badge: '/icons/badge-96.png',
       data: { t: kind },

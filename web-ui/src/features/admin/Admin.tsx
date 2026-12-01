@@ -28,6 +28,8 @@ export function Admin() {
   const [mode, setMode] = useState<Mode | null>(null);
   const [users, setUsers] = useState<User[]>([]);
   const [link, setLink] = useState<string | null>(null);
+  const [askRestore, setAskRestore] = useState<string | null>(null);
+  const [restore, setRestore] = useState<{ userId: string; link: string } | null>(null);
 
   const loadUsers = () => api<{ users: User[] }>('GET', '/api/admin/users').then((r) => setUsers(r.users), () => toast(t('admin.failed')));
   useEffect(() => {
@@ -52,6 +54,16 @@ export function Admin() {
       setLink(`${location.origin}/j#${code}`);
     } catch {
       toast(t('admin.failed'));
+    }
+  };
+
+  const issueRestore = async (u: User) => {
+    setAskRestore(null);
+    try {
+      const r = await api<{ token: string }>('POST', `/api/admin/users/${u.id}/restore`);
+      setRestore({ userId: u.id, link: `${location.origin}/r#${r.token}` });
+    } catch {
+      toast(t('admin.restore.failed'));
     }
   };
 
@@ -85,7 +97,7 @@ export function Admin() {
           {users.map((u) => {
             const self = u.id === engine.me.userId;
             return (
-              <li key={u.id} class="member">
+              <li key={u.id} class="member restore-row">
                 <span class="member-main static">
                   <Avatar id={u.id} name={u.label || u.id.slice(0, 2)} size={40} />
                   <span class="member-text">
@@ -100,6 +112,34 @@ export function Admin() {
                   <button type="button" class="btn text small" onClick={() => toggle(u)}>
                     {u.disabledAt ? t('admin.enable') : t('admin.disable')}
                   </button>
+                )}
+                {!self && !u.deletedAt && !u.disabledAt && (
+                  <button type="button" class="btn text small" onClick={() => { setRestore(null); setAskRestore(u.id); }}>
+                    {t('admin.restore')}
+                  </button>
+                )}
+                {askRestore === u.id && (
+                  <div class="stack restore-box" role="group" aria-label={t('admin.restore.title')}>
+                    <p>{t('admin.restore.ask')}</p>
+                    <button type="button" class="btn danger small" onClick={() => void issueRestore(u)}>
+                      {t('admin.restore.yes')}
+                    </button>
+                    <button type="button" class="btn text small" onClick={() => setAskRestore(null)}>
+                      {t('common.cancel')}
+                    </button>
+                  </div>
+                )}
+                {restore?.userId === u.id && (
+                  <div class="stack restore-box" role="group" aria-label={t('admin.restore.title')}>
+                    <p class="restore-link" dir="ltr">
+                      {restore.link}
+                    </p>
+                    <InviteActions link={restore.link} />
+                    <p class="set-hint">{t('admin.restore.note')}</p>
+                    <button type="button" class="btn text small" onClick={() => setRestore(null)}>
+                      {t('common.close')}
+                    </button>
+                  </div>
                 )}
               </li>
             );

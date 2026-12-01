@@ -10,7 +10,7 @@ import (
 
 // SigKeys lists vector keys whose values contain randomised ECDSA signatures;
 // they differ between generator runs and are excluded from determinism checks.
-var SigKeys = []string{"sig_hex", "envelope_hex", "wire_hex", "spk_sig_hex"}
+var SigKeys = []string{"sig_hex", "envelope_hex", "wire_hex", "spk_sig_hex", "rka_sig_hex"}
 
 type detRand struct {
 	seed []byte
@@ -205,7 +205,78 @@ func GenerateVectors() (M, error) {
 		return nil, err
 	}
 	v["ldk"] = M{"passphrase": pass, "iterations": 1000, "ldk_hex": hx(ldk), "salt_hex": hx(salt), "nonce_hex": hx(ln), "wrapped_hex": hx(wrapped)}
+	cv, err := continuityVectors()
+	if err != nil {
+		return nil, err
+	}
+	v["continuity"] = cv
 	return v, nil
+}
+
+// continuityVectors builds the "continuity" section: one move link and one recovery link (fixed keys, ids and ts; the ECDSA
+// signatures are randomised) plus tampered link bytes that must fail under the same signature.
+func continuityVectors() (M, error) {
+	ikOld, err := IdentityFromScalar(lbl("cont-ik-old"))
+	if err != nil {
+		return nil, err
+	}
+	ikNew, err := IdentityFromScalar(lbl("cont-ik-new"))
+	if err != nil {
+		return nil, err
+	}
+	rk, err := IdentityFromScalar(lbl("cont-rk"))
+	if err != nil {
+		return nil, err
+	}
+	user, oldDev, newDev := lbln("cont-user", 16), lbln("cont-dev-old", 16), lbln("cont-dev-new", 16)
+	const ts, rkaTS = uint64(1790000000000), uint64(1789999000000)
+	ikOldPub, ikNewPub, rkPub := PubRaw(&ikOld.PublicKey), PubRaw(&ikNew.PublicKey), PubRaw(&rk.PublicKey)
+
+	move, err := LinkBytes(LinkKindMove, user, oldDev, newDev, ikNewPub, ts)
+	if err != nil {
+		return nil, err
+	}
+	moveSig, err := SignLink(ikOld, move)
+	if err != nil {
+		return nil, err
+	}
+	rec, err := LinkBytes(LinkKindRecovery, user, oldDev, newDev, ikNewPub, ts)
+	if err != nil {
+		return nil, err
+	}
+	rka, err := RKABytes(user, oldDev, rkPub, rkaTS)
+	if err != nil {
+		return nil, err
+	}
+	rkaSig, err := SignRKA(ikOld, rka)
+	if err != nil {
+		return nil, err
+	}
+	recSig, err := SignLink(rk, rec)
+	if err != nil {
+		return nil, err
+	}
+	flip := func(b []byte, i int, x byte) []byte { c := append([]byte(nil), b...); c[i] ^= x; return c }
+	tamper := func(base []byte) []M {
+		return []M{
+			{"name": "wrong-user-id", "link_hex": hx(flip(base, 2, 1))},
+			{"name": "wrong-kind-byte", "link_hex": hx(flip(base, 1, 3))},
+			{"name": "wrong-new-device", "link_hex": hx(flip(base, 34, 1))},
+			{"name": "wrong-ik-new", "link_hex": hx(flip(base, 60, 1))},
+			{"name": "wrong-ts", "link_hex": hx(flip(base, 122, 1))},
+			{"name": "truncated", "link_hex": hx(base[:LinkLen-1])},
+		}
+	}
+	return M{
+		"labels":      M{"link": "cont-v1", "rka": "rk-v1"},
+		"user_id_hex": hx(user), "old_device_id_hex": hx(oldDev), "new_device_id_hex": hx(newDev), "ts_ms": ts,
+		"ik_old_priv_hex": hx(lbl("cont-ik-old")), "ik_old_pub_hex": hx(ikOldPub), "ik_new_pub_hex": hx(ikNewPub),
+		"move": M{"link_hex": hx(move), "sig_hex": hx(moveSig), "tampered_link": tamper(move)},
+		"recovery": M{
+			"rk_priv_hex": hx(lbl("cont-rk")), "rk_pub_hex": hx(rkPub), "rka_hex": hx(rka), "rka_ts_ms": rkaTS, "rka_sig_hex": hx(rkaSig),
+			"link_hex": hx(rec), "sig_hex": hx(recSig), "tampered_link": tamper(rec),
+		},
+	}, nil
 }
 
 // MarshalVectors renders the document as stable indented JSON.
