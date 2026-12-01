@@ -102,19 +102,35 @@ test('3. a push event shows ONE generic localised notification with a collapsing
   const cdp = await u.ctx.newCDPSession(keeper);
   const regs: string[] = [];
   cdp.on('ServiceWorker.workerRegistrationUpdated', (e: { registrations: { registrationId: string }[] }) => e.registrations.forEach((r) => regs.push(r.registrationId)));
+  // A push sent before the worker version is ACTIVATED is dropped silently (CI trace: registration event, push, then no notification for 10 s).
+  const activated = new Set<string>();
+  cdp.on('ServiceWorker.workerVersionUpdated', (e: { versions: { registrationId: string; status: string }[] }) =>
+    e.versions.forEach((v) => v.status === 'activated' && activated.add(v.registrationId)),
+  );
   await cdp.send('ServiceWorker.enable');
   await expect.poll(() => regs.length).toBeGreaterThan(0);
+  await expect.poll(() => activated.has(regs[0]!)).toBe(true);
   const deliver = (data: unknown) => cdp.send('ServiceWorker.deliverPushMessage', { origin: stack.url, registrationId: regs[0]!, data: JSON.stringify(data) });
+  // CDP gives no acknowledgement for a pushed message and Chromium drops it now and then on a loaded runner (a real push service is at-least-once too).
+  // The tag collapses repeats, so: deliver again only while the expected state is not there yet.
+  const deliverUntil = (data: unknown, ready: () => Promise<boolean>) =>
+    expect
+      .poll(async () => {
+        const ok = await ready();
+        if (!ok) await deliver(data);
+        return ok;
+      }, { timeout: 30_000, intervals: [250, 500, 1000, 2000] })
+      .toBe(true);
   const shown = () =>
     u.page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((n) => ({ title: n.title, tag: n.tag, body: n.body, data: n.data as unknown, renotify: (n as { renotify?: boolean }).renotify })));
 
-  await deliver({ t: 'm' });
-  await expect.poll(shown).toEqual([{ title: 'New message', tag: 'chat-m', body: '', data: { t: 'm' }, renotify: false }]);
+  await deliverUntil({ t: 'm' }, async () => (await shown()).length > 0);
+  expect(await shown()).toEqual([{ title: 'New message', tag: 'chat-m', body: '', data: { t: 'm' }, renotify: false }]);
   await deliver({ t: 'm' }); // repeat collapses into the same notification
   await deliver({ t: 'm', text: 'ignored' });
   await expect.poll(async () => (await shown()).length).toBe(1);
-  await deliver({ t: 'c' });
-  await expect.poll(async () => (await shown()).map((n) => n.title).sort()).toEqual(['Incoming call', 'New message']);
+  await deliverUntil({ t: 'c' }, async () => (await shown()).length === 2);
+  expect((await shown()).map((n) => n.title).sort()).toEqual(['Incoming call', 'New message']);
   await deliver('garbage'); // broken payload still yields the generic message
   await expect.poll(async () => (await shown()).length).toBe(2);
 
@@ -124,8 +140,8 @@ test('3. a push event shows ONE generic localised notification with a collapsing
   await expect(u.page.getByRole('heading', { name: 'Уведомления' })).toBeVisible();
   await u.page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).forEach((n) => n.close()));
   await expect.poll(async () => (await shown()).length).toBe(0);
-  await deliver({ t: 'c' });
-  await expect.poll(async () => (await shown()).map((n) => n.title)).toEqual(['Входящий звонок']);
+  await deliverUntil({ t: 'c' }, async () => (await shown()).length === 1);
+  expect((await shown()).map((n) => n.title)).toEqual(['Входящий звонок']);
 
   // click: an open window is focused and told about it
   await u.page.evaluate(() => {
@@ -147,8 +163,7 @@ test('3. a push event shows ONE generic localised notification with a collapsing
 
   // click with no window open: the app opens at /
   await u.page.close();
-  await deliver({ t: 'm' });
-  await expect.poll(async () => (await worker.evaluate(async () => (await (self as unknown as { registration: { getNotifications(): Promise<unknown[]> } }).registration.getNotifications()).length))).toBe(1);
+  await deliverUntil({ t: 'm' }, async () => (await worker.evaluate(async () => (await (self as unknown as { registration: { getNotifications(): Promise<unknown[]> } }).registration.getNotifications()).length)) === 1);
   // headless Chromium cannot open a real window from a worker: record the call instead
   const openedUrl = await worker.evaluate(async () => {
     const calls: string[] = [];
