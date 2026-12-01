@@ -67,7 +67,7 @@ test('reply: bar above the composer, Escape cancels, quote on both sides, deleti
   const { a, b } = await pair(browser, stack);
   await send(a, 'question one');
   await expect(msgOf(b, 'question one')).toBeVisible();
-  await expect(msgOf(b, 'question one').locator('.msg-more')).toHaveCount(1); // sequenced
+  await expect(msgOf(b, 'question one').locator('.bubble.can-act')).toHaveCount(1); // sequenced
 
   await chooseFromMenu(b, 'question one', 'Reply');
   const bar = b.page.locator('.reply-bar');
@@ -92,7 +92,7 @@ test('reply: bar above the composer, Escape cancels, quote on both sides, deleti
   await expect(msgOf(b, 'plain').locator('.quote')).toHaveCount(0);
 
   // A deletes the original for everyone: the quote follows (resolve-only, nothing was copied into the reply)
-  await expect(msgOf(a, 'question one').locator('.msg-more')).toHaveCount(1);
+  await expect(msgOf(a, 'question one').locator('.bubble.can-act')).toHaveCount(1);
   await msgOf(a, 'question one').locator('.bubble').click({ button: 'right' });
   await a.page.getByRole('menuitem', { name: 'Delete' }).click();
   await a.page.getByRole('button', { name: 'Delete for everyone' }).click();
@@ -106,7 +106,7 @@ test('reply, then send a photo: the photo quotes the original on both sides, the
   test.setTimeout(120_000);
   const { a, b } = await pair(browser, stack);
   await send(a, 'look at this');
-  await expect(msgOf(b, 'look at this').locator('.msg-more')).toHaveCount(1);
+  await expect(msgOf(b, 'look at this').locator('.bubble.can-act')).toHaveCount(1);
   const jpg = await b.page.evaluate(async () => {
     const cv = document.createElement('canvas');
     cv.width = 64;
@@ -156,7 +156,7 @@ test('forward: text and a photo to another chat; the copy shows "Forwarded from 
   await send(b, 'from bob with love');
   await a.page.locator('.row', { hasText: 'Bob' }).click();
   await expect(msgOf(a, 'from bob with love')).toBeVisible({ timeout: 30_000 });
-  await expect(msgOf(a, 'from bob with love').locator('.msg-more')).toHaveCount(1);
+  await expect(msgOf(a, 'from bob with love').locator('.bubble.can-act')).toHaveCount(1);
   await chooseFromMenu(a, 'from bob with love', 'Forward');
   const dlg = a.page.getByRole('dialog', { name: 'Forward to' });
   await expect(dlg).toBeVisible();
@@ -197,7 +197,7 @@ test('forward: text and a photo to another chat; the copy shows "Forwarded from 
   await a.page.getByRole('button', { name: 'Send' }).click();
   await expect(a.page.locator('.msg.out .pb')).toHaveCount(1, { timeout: 30_000 });
   const photo = a.page.locator('.msg.out', { has: a.page.locator('.pb') });
-  await expect(photo.locator('.msg-more')).toHaveCount(1, { timeout: 30_000 });
+  await expect(photo.locator('.bubble.can-act')).toHaveCount(1, { timeout: 30_000 });
   await photo.locator('.bubble').click({ button: 'right' });
   await a.page.getByRole('menuitem', { name: 'Forward' }).click();
   const dlg2 = a.page.getByRole('dialog', { name: 'Forward to' });

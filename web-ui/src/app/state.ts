@@ -208,6 +208,7 @@ export function wire(e: Engine): void {
         break;
       }
       case 'presence':
+      case 'typing':
         presenceVersion.value++;
         break;
       case 'tabState':

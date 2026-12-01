@@ -1,7 +1,7 @@
 /**
  * SealedStore: field-level encryption at the LocalStore boundary (ADR-001).
  * Sensitive fields are replaced by one sealed blob `_s` per record (AES-256-GCM, HKDF(LDK, table) subkey, AAD = table + primary key):
- *   messages.body, outbox.body, chats.name + chats.lastPreview.text, drafts.text, settings.value, contacts.name + contacts.avatar.
+ *   messages.body, outbox.body, chats.name + chats.lastPreview.text, drafts.text, settings.value, meta `rxintents:*` (reaction intents), contacts.name + contacts.avatar.
  * Metadata (ids, seq, ts, kind, state, cursors, key material blobs that are already ciphertext) stays readable by the store.
  */
 import { keyOf } from './keys';
@@ -14,6 +14,8 @@ export interface FieldCipher {
 
 const te = new TextEncoder();
 const td = new TextDecoder();
+/** meta keys whose values are sealed. */
+const SEALED_META = 'rxintents:';
 type Rec = Record<string, unknown> & { _s?: Uint8Array };
 
 export class SealedStore implements LocalStore {
@@ -35,7 +37,11 @@ export class SealedStore implements LocalStore {
     switch (op.table) {
       case 'messages': {
         const m = v as unknown as MessageRecord;
-        return m.body === null ? op : ({ ...op, value: { ...m, body: null, _s: await this.sealJson('messages', m, m.body) } } as unknown as StoreOp);
+        if (m.body === null) return op;
+        // reactions ride in the same blob (who reacted with what is content); `{ __rx, body }` is unambiguous: a decoded body never has an `__rx` key
+        const { reactions, ...plain } = m;
+        const payload = reactions?.length ? { __rx: reactions, body: m.body } : m.body;
+        return { ...op, value: { ...plain, body: null, _s: await this.sealJson('messages', m, payload) } } as unknown as StoreOp;
       }
       case 'outbox': {
         const o = v as unknown as OutboxRecord;
@@ -53,6 +59,12 @@ export class SealedStore implements LocalStore {
       case 'settings': {
         const s = v as unknown as { key: string; value: unknown };
         return { ...op, value: { key: s.key, value: { _s: await this.sealJson('settings', s, s.value) } } } as unknown as StoreOp;
+      }
+      case 'meta': {
+        // reaction intents (emoji + user + target id) are content: sealed; every other meta key stays readable
+        const m = v as unknown as { key: string; value: unknown };
+        if (!m.key.startsWith(SEALED_META)) return op;
+        return { ...op, value: { key: m.key, value: { _s: await this.sealJson('meta', m, m.value) } } } as unknown as StoreOp;
       }
       case 'contacts': {
         const ct = v as unknown as ContactRecord;
@@ -74,7 +86,9 @@ export class SealedStore implements LocalStore {
     const r = m as Rec | undefined;
     if (!r?._s) return m;
     const { _s, ...rest } = r;
-    return { ...(rest as unknown as MessageRecord), body: await this.openJson('messages', m!, _s) };
+    const p = await this.openJson<MessageRecord['body'] | { __rx: NonNullable<MessageRecord['reactions']>; body: MessageRecord['body'] }>('messages', m!, _s);
+    if (p && typeof p === 'object' && '__rx' in p) return { ...(rest as unknown as MessageRecord), body: p.body, reactions: p.__rx };
+    return { ...(rest as unknown as MessageRecord), body: p };
   }
   private async openOutbox(o: OutboxRecord): Promise<OutboxRecord> {
     const r = o as unknown as Rec;
@@ -106,7 +120,9 @@ export class SealedStore implements LocalStore {
   }
 
   async getMeta<T>(key: string): Promise<T | undefined> {
-    return this.inner.getMeta<T>(key);
+    const raw = await this.inner.getMeta<T | { _s?: Uint8Array }>(key);
+    if (!key.startsWith(SEALED_META) || !raw || typeof raw !== 'object' || !(raw as { _s?: Uint8Array })._s) return raw as T | undefined; // also reads values written before sealing
+    return JSON.parse(td.decode(await this.c.open('meta', key, (raw as { _s: Uint8Array })._s))) as T;
   }
   async getSetting<T>(key: string): Promise<T | undefined> {
     const raw = await this.inner.getSetting<{ _s?: Uint8Array } | undefined>(key);

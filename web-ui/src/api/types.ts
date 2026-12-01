@@ -159,6 +159,7 @@ export type ServerFrame =
   | { t: 'removed'; chatId: string }
   | { t: 'member'; chatId: string; op: 'join' | 'leave' | 'removed' | 'promoted'; userId: string; deviceBundle?: WireBundle; joinProof?: string; invitedBy?: string }
   | { t: 'presence'; userId: string; online: boolean; lastSeenAt: string | null }
+  | { t: 'typing'; chatId: string; userId: string }
   | { t: 'call'; fromUser: string; fromDevice: string; callId: string; blob: string }
   | { t: 'error'; code: string; ref?: string }
   | { t: 'pong' };
@@ -173,5 +174,6 @@ export type ClientFrame = { ref?: string } & (
   | { t: 'sync_more'; chatId: string; afterSeq: number }
   | { t: 'send_dm'; toDevice: string; chatId: string; payload: string }
   | { t: 'call'; toUser: string; callId: string; blob: string }
+  | { t: 'typing'; chatId: string }
   | { t: 'ping' }
 );

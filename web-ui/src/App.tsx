@@ -1,6 +1,5 @@
-import { OtherTab, Unlock } from './features/onboarding/Unlock';
 import { LangPicker, needsLangChoice } from './features/onboarding/LangPicker';
-import { Onboarding } from './features/onboarding/Onboarding';
+import { Lazy } from './ui/Lazy';
 import { AskLock } from './features/onboarding/AskLock';
 import { AskRecovery } from './features/recovery/Gate';
 import { MoveResume } from './features/move/Gate';
@@ -8,7 +7,6 @@ import { AskInstall } from './features/notifications/AskInstall';
 import { AskNotifications } from './features/notifications/AskNotifications';
 import { Shell } from './app/Shell';
 import { Toasts } from './ui/Toasts';
-import { AccountGone } from './features/onboarding/AccountGone';
 import { eraseNote } from './app/eraseNote';
 import { accountGone, boot, tabState } from './app/state';
 import { t } from './i18n';
@@ -28,21 +26,21 @@ function EraseNote() {
 }
 
 export function App() {
-  if (accountGone.value && boot.value === 'ready') return <AccountGone />;
-  if (tabState.value !== 'active' && boot.value === 'ready') return <OtherTab unsupported={tabState.value === 'unsupported'} />;
+  if (accountGone.value && boot.value === 'ready') return <Lazy key="gone" load={() => import('./features/onboarding/AccountGone')} pick={(m) => m.AccountGone} />;
+  if (tabState.value !== 'active' && boot.value === 'ready') return <Lazy key="other" load={() => import('./features/onboarding/Unlock')} pick={(m) => m.OtherTab} unsupported={tabState.value === 'unsupported'} />;
   switch (boot.value) {
     case 'busy':
-      return <OtherTab unsupported={tabState.value === 'unsupported'} />;
+      return <Lazy key="other" load={() => import('./features/onboarding/Unlock')} pick={(m) => m.OtherTab} unsupported={tabState.value === 'unsupported'} />;
     case 'onboarding':
       return (
         <>
           <EraseNote />
-          {needsLangChoice() ? <LangPicker /> : <Onboarding />}
+          {needsLangChoice() ? <LangPicker /> : <Lazy key="onboarding" load={() => import('./features/onboarding/Onboarding')} pick={(m) => m.Onboarding} />}
           <Toasts />
         </>
       );
     case 'locked':
-      return <Unlock />;
+      return <Lazy key="unlock" load={() => import('./features/onboarding/Unlock')} pick={(m) => m.Unlock} />;
     case 'ready':
       return (
         <MoveResume>

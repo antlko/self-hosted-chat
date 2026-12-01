@@ -8,7 +8,7 @@
  */
 import { EngineError } from './errors';
 import { mediaIdsOf } from './body';
-import { idxRmKey, intentKey } from './messages';
+import { idxRmKey, intentKey, rxIntentKey } from './messages';
 import { type StoreOp, del, put } from '../store/types';
 import type { Ctx } from './ctx';
 import type { InviteLinks } from './invitelinks';
@@ -176,7 +176,7 @@ export class ChatArchive {
       for (const p of await c.store.listPending(chatId)) ops.push(del('pending', chatId, p.seq));
       for (const m of await c.store.listMembers(chatId)) ops.push(del('members', chatId, m.userId));
       for (const o of [...c.outbox.values()]) if (o.chatId === chatId) ops.push(del('outbox', o.clientMsgId));
-      ops.push(del('drafts', chatId), del('meta', idxRmKey(chatId)), del('meta', intentKey(chatId)), del('secrets', `sender:${chatId}`));
+      ops.push(del('drafts', chatId), del('meta', idxRmKey(chatId)), del('meta', intentKey(chatId)), del('meta', rxIntentKey(chatId)), del('secrets', `sender:${chatId}`));
       for (const k of await c.store.listSecretKeys(`recv:${chatId}:`)) ops.push(del('secrets', k));
       ops.push(...(await c.chatsvc.inviteSecretOps(chatId)));
       await c.apply(ops);

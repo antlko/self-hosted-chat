@@ -112,7 +112,8 @@ type conn struct {
 	hello   bool
 	revoked bool // the first-hello session re-check failed: readLoop closes the socket
 	strike  int
-	tokHash []byte // session token hash Authenticate used; re-checked on the first hello
+	typedAt time.Time // last typing frame handled on this socket (1 per typingGap)
+	tokHash []byte    // session token hash Authenticate used; re-checked on the first hello
 }
 
 // ServeHTTP authenticates (cookie + Origin) and upgrades.
@@ -284,6 +285,8 @@ func (c *conn) dispatch(f inFrame) {
 		c.doSendDM(ctx, f)
 	case "call":
 		c.doCall(ctx, f)
+	case "typing":
+		c.doTyping(ctx, f)
 	default:
 		c.fail("unknown_frame", f.Ref)
 	}
@@ -536,4 +539,31 @@ func (c *conn) doCall(ctx context.Context, f inFrame) {
 		CallID   string    `json:"callId"`
 		Blob     store.B64 `json:"blob"`
 	}{"call", c.p.UserID, c.p.DeviceID, f.CallID, blob}), nil)
+}
+
+// typingGap is the minimum gap between typing frames handled per socket; faster ones are dropped silently (no strike).
+const typingGap = time.Second
+
+// doTyping relays "this user is typing in a direct chat" to the peer. Ephemeral and metadata-only (no content): never stored,
+// never answered (no error, so nothing leaks about the peer), never a Web Push. Allowed only when both sides show presence
+// (docs/decisions/ADR-004-typing.md); everything else is dropped silently.
+func (c *conn) doTyping(ctx context.Context, f inFrame) {
+	now := time.Now()
+	if now.Sub(c.typedAt) < typingGap {
+		return
+	}
+	chatID, ok := store.NormUUID(f.ChatID)
+	if !ok {
+		return
+	}
+	c.typedAt = now
+	peer, ok, err := c.h.o.Store.TypingPeer(ctx, c.p.UserID, chatID)
+	if err != nil || !ok {
+		return
+	}
+	c.h.o.Hub.SendLive(peer, enc(struct {
+		T      string `json:"t"`
+		ChatID string `json:"chatId"`
+		UserID string `json:"userId"`
+	}{"typing", chatID, c.p.UserID}))
 }

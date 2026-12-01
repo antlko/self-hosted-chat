@@ -19,12 +19,13 @@ import type { Ctx } from './ctx';
 import { InviteLinks } from './invitelinks';
 import { KeyService } from './keys';
 import { PresenceService, type PresenceInfo } from './presence';
+import { TypingService } from './typing';
 import { OutboxMap } from './outbox-index';
 import { ProfileSync } from './profsync';
 import { MessageService } from './messages';
 import { type FwdInfo, type MessageBody, type ReplyRef, isValidAvatar, normalizeExtras } from './body';
 import type { MoveIn, MoveOut } from './move/types';
-import type { ChatSummary, ConnectionState, DeleteChatResult, DeleteResult, EngineEvents, EngineOptions, InviteLinkView, InvitePreview, MessagePage, MessageView, SafetyInfo } from './types';
+import type { ChatSummary, ConnectionState, DeleteChatResult, DeleteResult, EngineEvents, EngineOptions, InviteLinkView, InvitePreview, MessagePage, MessageView, ReactionOutcome, SafetyInfo } from './types';
 import { type LockHandle, type LockProvider, defaultLocks, noLocks } from './locks';
 import { Emitter, KeyedMutex, Pacer, type Unsubscribe, b64, randomBytes, realTimers, unb64 } from './util';
 
@@ -60,6 +61,7 @@ export class Engine {
   private readonly session: Session;
   private readonly links: InviteLinks;
   private readonly presence: PresenceService;
+  private readonly typing: TypingService;
   private readonly frameMu = new KeyedMutex();
   private loaded = false;
   private gone: 'missing' | 'disabled' | 'moved' | null = null;
@@ -159,6 +161,7 @@ export class Engine {
     this.ctx = ctx;
     this.links = new InviteLinks(ctx);
     this.presence = new PresenceService(ctx);
+    this.typing = new TypingService(ctx, this.presence);
     events.on('chats', (p) => this.presence.onChats(p.chatIds));
     events.on('removed', ({ chatId }) => void this.links.forgetChat(chatId));
     const env = opts.env ?? browserEnv();
@@ -177,6 +180,7 @@ export class Engine {
       onClosed: () => {
         ctx.msgs.onDisconnected();
         this.presence.onDisconnected();
+        this.typing.clear();
       },
       beforeConnect: () => this.ensureSession(),
       dropIncoming: opts.testHooks?.dropIncoming ? (f) => opts.testHooks!.dropIncoming!(f as unknown as { t: string }) : undefined,
@@ -428,6 +432,7 @@ export class Engine {
     c.keys.reset();
     c.msgs.reset();
     this.presence.reset();
+    this.typing.reset();
     this.loaded = false;
     this.session.lock();
     this.setSessionState();
@@ -786,6 +791,9 @@ export class Engine {
         case 'presence':
           this.presence.onFrame(f);
           return;
+        case 'typing':
+          this.typing.onFrame(f);
+          return;
         case 'pong':
           c.msgs.onPong();
           await this.afterHello();
@@ -801,6 +809,7 @@ export class Engine {
           await c.msgs.onMsgs(f);
           return;
         case 'msg':
+          this.typing.onMessage(f.chatId, f.from); // a message from the peer ends "typing"
           await c.msgs.onMsg(f);
           return;
         case 'sent':
@@ -1023,6 +1032,15 @@ export class Engine {
     this.guard();
     return this.ctx.msgs.deleteForEveryone(chatId, ids);
   }
+  /**
+   * Set (`emoji` from REACTIONS_KNOWN) or clear (`null`) MY reaction on a message: one reaction per person per message. Queues a sender-key `reaction` message.
+   * 'queued' | 'unchanged' (my effective reaction already equals it; nothing sent) | 'not-found' | 'not-reactable' (tombstone, system or unreadable row) | 'not-sent' (target still in the outbox).
+   * Throws EngineError: BAD_ARGUMENT (emoji / id), NOT_FOUND (chat), NOT_REGISTERED, PASSIVE_TAB, CHAT_CLOSED, KEY_CHANGE_BLOCKED. Emits `reactions`; the view shows the queued reaction at once (`myReaction.pending`).
+   */
+  setReaction(chatId: string, clientMsgId: string, emoji: string | null): Promise<ReactionOutcome> {
+    this.guard();
+    return this.ctx.msgs.setReaction(chatId, clientMsgId, emoji);
+  }
   /** Search-index removals not yet acknowledged (durable: a delete can arrive while the index is closed). */
   pendingIndexRemovals(): Promise<{ chatId: string; seqs: number[] }[]> {
     return this.ctx.msgs.listIndexRemovals();
@@ -1129,6 +1147,17 @@ export class Engine {
   }
   setShowPresence(show: boolean): Promise<void> {
     return this.presence.setShow(show);
+  }
+
+  // ---- typing (docs/decisions/ADR-004-typing.md) ---------------------------------------------------------------
+
+  /** Tell the peer of a direct chat that the user is typing (call on every input; throttled inside, a no-op when not allowed or offline). */
+  notifyTyping(chatId: string): void {
+    this.typing.notify(chatId);
+  }
+  /** True while the peer of a direct chat is typing. Updates arrive as the `typing` event. */
+  isTyping(chatId: string): boolean {
+    return this.typing.isTyping(chatId);
   }
 
   // ---- public facade for features (S9): replaces `internals` ------------------------------------------------------

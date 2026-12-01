@@ -128,12 +128,24 @@ export interface DeleteBody {
   ids: string[];
 }
 export const MAX_DELETE_IDS = 50;
+/**
+ * One reaction per (reacting user, target message). `id` = target clientMsgId, `from` = the target's real author userId (binds the
+ * reaction to the real author: a member could reuse another's clientMsgId), `e` = emoji or '' (remove), `at` = sender clock (ms, orders the sender's own slot).
+ */
+export interface ReactionBody {
+  v: 1;
+  t: 'reaction';
+  id: string;
+  from: string;
+  e: string;
+  at: number;
+}
 export interface UnknownBody {
   v: 1;
   t: 'unknown';
 }
 
-export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | PhotoBody | FileBody | VoiceBody | DeleteBody | UnknownBody;
+export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | PhotoBody | FileBody | VoiceBody | DeleteBody | ReactionBody | UnknownBody;
 export type MessageKind = MessageBody['t'];
 
 /** Kinds that count for unread badges and last-message previews. */
@@ -141,6 +153,14 @@ export const PREVIEWABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text
 
 /** Kinds a user can delete (text and attachments). Calls, meta, profile, member_add, delete are protocol/system messages. */
 export const DELETABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice']);
+
+/** Kinds that can carry reactions. */
+export const REACTABLE: ReadonlySet<MessageKind> = DELETABLE;
+
+/** Picker set, in display order. */
+export const REACTIONS: readonly string[] = ['\u2764\uFE0F', '👍', '😁', '🤣', '😢', '🔥', '👀'];
+/** Picker set plus emoji reserved for later pickers: accepted on receive. Anything else decodes as "no reaction". */
+export const REACTIONS_KNOWN: ReadonlySet<string> = new Set([...REACTIONS, '👎', '😮', '😱', '🙏', '👏', '🎉', '🤔', '💯', '😍']);
 
 /** Server envelope limit is 64 KiB; keep JSON comfortably below it after 256 B padding + 90 B overhead. */
 export const MAX_BODY_BYTES = 60_000;
@@ -162,6 +182,7 @@ const isInt = (x: unknown, min: number, max: number): x is number => typeof x ==
 
 // ---- reply / forward extras: optional, strict, and DROPPED (never fatal) when malformed ----
 const USER_RE = /^[\w.:-]{1,64}$/;
+export const isUuid = (x: unknown): x is string => isStr(x) && UUID_RE.test(x);
 export const MAX_FWD_NAME = 64;
 // C0/C1 controls, line/paragraph separators, bidi embeddings/overrides/isolates, zero-width marks and BOM, plus invisible "blank" letters
 // (Arabic letter mark, soft hyphen, combining grapheme joiner, Hangul fillers, Braille blank, Mongolian vowel separator): nothing a name should contain.
@@ -342,6 +363,12 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
       if (!Array.isArray(ids) || ids.length < 1 || ids.length > MAX_DELETE_IDS) return { v: 1, t: 'unknown' };
       if (!ids.every((x) => isStr(x) && UUID_RE.test(x))) return { v: 1, t: 'unknown' };
       return { v: 1, t: 'delete', ids: [...new Set(ids as string[])] };
+    }
+    case 'reaction': {
+      // well-formed `e` outside the allowlist = "no reaction" (never rendered); structural problems = unknown. Only the five known keys are read.
+      if (!isUuid(o.id) || !isStr(o.from) || !USER_RE.test(o.from) || !isStr(o.e) || o.e.length > 16 || !isInt(o.at, 0, Number.MAX_SAFE_INTEGER)) return { v: 1, t: 'unknown' };
+      const e = o.e === '\u2764' ? '\u2764\uFE0F' : o.e;
+      return { v: 1, t: 'reaction', id: o.id, from: o.from, e: REACTIONS_KNOWN.has(e) ? e : '', at: o.at };
     }
     case 'photo':
       return decodePhoto(o);

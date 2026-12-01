@@ -73,6 +73,22 @@ export function storeConformance(name: string, f: StoreFactory): void {
       expect(await s.hasMessage('c1', 4)).toBe(false);
     });
 
+    it('messages: reactions round-trip through every read path and an overwrite without them clears them', async () => {
+      const s = await f.open();
+      const reactions = [
+        { u: 'u1', e: '\u2764\uFE0F', at: 5, s: 7 },
+        { u: 'u2', e: '', at: 6, s: 8 },
+      ];
+      await s.apply([put('messages', msg('c1', 1, { reactions })), put('messages', msg('c1', 2))]);
+      expect((await s.getMessage('c1', 1))!.reactions).toEqual(reactions);
+      expect((await s.queryMessages('c1', { limit: 5, order: 'asc' }))[0]!.reactions).toEqual(reactions);
+      expect((await s.findMessageByClientId('c1', 'cm-c1-1'))!.reactions).toEqual(reactions);
+      expect((await s.getMessage('c1', 1))!.body).toEqual({ v: 1, t: 'text', text: 'm1' });
+      expect((await s.getMessage('c1', 2))!.reactions).toBeUndefined();
+      await s.apply([put('messages', msg('c1', 1))]);
+      expect((await s.getMessage('c1', 1))!.reactions).toBeUndefined();
+    });
+
     it('apply is atomic: an invalid op leaves nothing applied', async () => {
       const s = await f.open();
       await expect(s.apply([put('chats', chat('a')), { op: 'del', table: 'members', key: ['only-one-part'] }])).rejects.toBeDefined();

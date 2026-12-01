@@ -2,12 +2,12 @@ import { expect, pair, send, test, type User } from './fixtures';
 
 const bubbleOf = (u: User, text: string) => u.page.locator('.msg', { has: u.page.getByText(text, { exact: true }) });
 
-/** The visible, no-long-press path: hover (or focus) the message and press its "..." button, then choose Delete. */
-async function chooseDelete(u: User, text: string, via: 'button' | 'rightclick') {
+/** Keyboard path (focus the bubble, Enter) or the mouse path (right click), then choose Delete. */
+async function chooseDelete(u: User, text: string, via: 'keyboard' | 'rightclick') {
   const msg = bubbleOf(u, text);
-  if (via === 'button') {
-    await msg.hover();
-    await msg.getByRole('button', { name: 'Message actions' }).click();
+  if (via === 'keyboard') {
+    await msg.locator('.bubble').focus();
+    await u.page.keyboard.press('Enter');
   } else await msg.locator('.bubble').click({ button: 'right' });
   await expect(u.page.getByRole('menu', { name: 'Message actions' })).toBeVisible();
   await u.page.getByRole('menuitem', { name: 'Delete' }).click();
@@ -25,14 +25,14 @@ test('A deletes for everyone: B sees "Message deleted" without reload and the te
   await expect(bubbleOf(b, 'oops wrong chat')).toBeVisible();
   await expect(b.page.locator('.msg .text')).toHaveCount(2);
 
-  const dlg = await chooseDelete(a, 'oops wrong chat', 'button');
+  const dlg = await chooseDelete(a, 'oops wrong chat', 'keyboard');
   await expect(dlg.getByRole('button')).toHaveText(['Delete for everyone', 'Delete only for me', 'Cancel']);
   // Cancel is a no-op
   await dlg.getByRole('button', { name: 'Cancel' }).click();
   await expect(dlg).toHaveCount(0);
   await expect(bubbleOf(a, 'oops wrong chat')).toBeVisible();
-  // focus is back on the "..." button of that message
-  await expect(bubbleOf(a, 'oops wrong chat').getByRole('button', { name: 'Message actions' })).toBeFocused();
+  // focus is back on that message's bubble
+  await expect(bubbleOf(a, 'oops wrong chat').locator('.bubble')).toBeFocused();
 
   const dlg2 = await chooseDelete(a, 'oops wrong chat', 'rightclick');
   await dlg2.getByRole('button', { name: 'Delete for everyone' }).click();
@@ -42,7 +42,7 @@ test('A deletes for everyone: B sees "Message deleted" without reload and the te
     await expect(u.page.locator('.msg.tomb')).toContainText('Message deleted');
     await expect(u.page.getByText('oops wrong chat')).toHaveCount(0);
     await expect(bubbleOf(u, 'keep this')).toBeVisible();
-    await expect(u.page.locator('.msg.tomb .msg-more, .msg.tomb [role="button"]')).toHaveCount(0);
+    await expect(u.page.locator('.msg.tomb [tabindex], .msg.tomb [role="button"]')).toHaveCount(0);
   }
   // the chat list row falls back to the previous message (the text is nowhere on the page: no preview, no live region)
   await expect(b.page.locator('.row').first()).toContainText('keep this');
@@ -75,7 +75,7 @@ test('own message: "Delete only for me" keeps it for B; received messages offer 
   const { a, b } = await pair(browser, stack);
   await send(a, 'mine only');
   await expect(bubbleOf(b, 'mine only')).toBeVisible();
-  const dlg = await chooseDelete(a, 'mine only', 'button');
+  const dlg = await chooseDelete(a, 'mine only', 'keyboard');
   await dlg.getByRole('button', { name: 'Delete only for me' }).click();
   await expect(a.page.getByText('mine only')).toHaveCount(0);
   await a.page.waitForTimeout(500);
@@ -109,13 +109,41 @@ test('a deleted photo disappears for B and the uploader asks the server to drop 
 
   const del = a.page.waitForRequest((r) => r.method() === 'DELETE' && /\/api\/media\//.test(r.url()));
   const msg = a.page.locator('.msg.out');
-  await expect(msg.locator('.msg-more')).toHaveCount(1, { timeout: 30_000 }); // sequenced by the server
-  await msg.hover();
-  await msg.getByRole('button', { name: 'Message actions' }).click();
+  await expect(msg.locator('.bubble.can-act')).toHaveCount(1, { timeout: 30_000 }); // sequenced by the server
+  await msg.locator('.bubble').click({ button: 'right' });
   await a.page.getByRole('menuitem', { name: 'Delete' }).click();
   await a.page.getByRole('button', { name: 'Delete for everyone' }).click();
   await del;
   await expect(b.page.locator('.msg.tomb')).toHaveCount(1);
   await expect(b.page.locator('.msg.in .pb')).toHaveCount(0);
   await expect(a.page.locator('.msg.out .pb')).toHaveCount(0);
+});
+
+test('select several messages (menu "Select", then a click on another row) and delete them in one batch; Escape leaves the mode', async ({ browser, stack }) => {
+  test.setTimeout(120_000);
+  const { a, b } = await pair(browser, stack);
+  for (const t of ['one', 'two', 'three']) await send(a, t);
+  await expect(bubbleOf(b, 'three')).toBeVisible();
+  await expect(bubbleOf(a, 'three').locator('.bubble.can-act')).toHaveCount(1, { timeout: 30_000 });
+
+  await bubbleOf(a, 'one').locator('.bubble').click({ button: 'right' });
+  await a.page.getByRole('menuitem', { name: 'Select' }).click();
+  await expect(a.page.getByRole('button', { name: 'Delete 1' })).toBeVisible();
+  await bubbleOf(a, 'two').click(); // anywhere on the row
+  await expect(a.page.getByRole('button', { name: 'Delete 2' })).toBeVisible();
+  await a.page.keyboard.press('Escape');
+  await expect(a.page.locator('.sel-check')).toHaveCount(0);
+
+  await bubbleOf(a, 'one').locator('.bubble').click({ button: 'right' });
+  await a.page.getByRole('menuitem', { name: 'Select' }).click();
+  await bubbleOf(a, 'two').click();
+  await a.page.getByRole('button', { name: 'Delete 2' }).click();
+  const dlg = a.page.getByRole('dialog', { name: 'Delete 2 messages?' });
+  await expect(dlg.getByRole('button')).toHaveText(['Delete for everyone', 'Delete only for me', 'Cancel']);
+  await dlg.getByRole('button', { name: 'Delete for everyone' }).click();
+  await expect(a.page.locator('.sel-check')).toHaveCount(0);
+  for (const u of [a, b]) {
+    await expect(u.page.locator('.msg.tomb')).toHaveCount(2);
+    await expect(bubbleOf(u, 'three')).toBeVisible();
+  }
 });

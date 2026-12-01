@@ -17,11 +17,12 @@ import './reply.css';
 import { forwardFits } from './reply';
 import { ms } from './strings';
 
-export function openForward(msg: MessageView, opener: HTMLElement | null): void {
+/** One or several messages (ascending order); `onDone` runs once every copy went out (selection mode leaves then). */
+export function openForward(msgs: MessageView[], opener: HTMLElement | null, onDone?: () => void): void {
   openOverlay({
     id: 'forward-message',
     label: ms('fwdTitle'),
-    render: (close) => <ForwardPicker msg={msg} close={close} />,
+    render: (close) => <ForwardPicker msgs={msgs} close={close} onDone={onDone} />,
     onClose: () => {
       setTimeout(() => {
         if (opener?.isConnected) opener.focus({ preventScroll: true });
@@ -67,11 +68,25 @@ export async function forwardMessage(msg: MessageView, targets: string[]): Promi
   }
 }
 
+/**
+ * Several messages, in the given order, into every target. Per target the order is kept and a failure stops that target: later messages are not sent
+ * there, so a chat never gets a gap. Resolves with the chats where a copy failed.
+ */
+export async function forwardMessages(msgs: MessageView[], targets: string[]): Promise<string[]> {
+  const failed = new Set<string>();
+  for (const m of msgs) {
+    const open = targets.filter((id) => !failed.has(id));
+    if (!open.length) break;
+    for (const id of await forwardMessage(m, open)) failed.add(id);
+  }
+  return [...failed];
+}
+
 function usable(c: ChatSummary): boolean {
   return c.state === 'active';
 }
 
-export function ForwardPicker({ msg, close }: { msg: MessageView; close: () => void }) {
+export function ForwardPicker({ msgs, close, onDone }: { msgs: MessageView[]; close: () => void; onDone?: () => void }) {
   const [q, setQ] = useState('');
   const [sel, setSel] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -96,7 +111,8 @@ export function ForwardPicker({ msg, close }: { msg: MessageView; close: () => v
     setBusy(true);
     const targets = [...sel];
     close();
-    const failed = await forwardMessage(msg, targets);
+    const failed = await forwardMessages(msgs, targets);
+    if (!failed.length) onDone?.();
     // some copies may already be queued: say exactly how many went, never a blanket failure that invites a duplicating retry
     toast(!failed.length ? ms('fwdDone') : failed.length < targets.length ? ms('fwdPartial', { done: targets.length - failed.length, total: targets.length }) : ms('fwdFail'));
   };

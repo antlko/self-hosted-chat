@@ -7,17 +7,19 @@ import { setDict } from '../../i18n';
 import en from '../../i18n/en.json';
 import { usePresenceText } from './usePresenceText';
 
-function Line({ id }: { id: string | undefined }) {
-  return <span data-testid="line">{usePresenceText(id)}</span>;
+function Line({ id, chat }: { id: string | undefined; chat?: string }) {
+  return <span data-testid="line">{usePresenceText(id, chat)}</span>;
 }
 const line = () => screen.getByTestId('line').textContent;
 
 let info: PresenceInfo | undefined;
+let typing = false;
 beforeEach(() => {
+  typing = false;
   setDict(en, 'en');
   info = undefined;
   connection.value = 'connected';
-  setEngineForTests({ presenceOf: () => info } as unknown as Engine);
+  setEngineForTests({ presenceOf: () => info, isTyping: () => typing } as unknown as Engine);
 });
 afterEach(() => {
   vi.useRealTimers();
@@ -44,6 +46,21 @@ describe('presence line (UI store)', () => {
     act(() => void (connection.value = 'connecting'));
     expect(line()).toBe('');
     act(() => void (connection.value = 'connected'));
+    expect(line()).toBe('online');
+  });
+
+  it('"typing…" replaces the presence text while the peer types in this chat, and goes back afterwards', () => {
+    info = { online: true, lastSeenAt: null };
+    render(<Line id="p" chat="c" />);
+    expect(line()).toBe('online');
+    typing = true;
+    act(() => void presenceVersion.value++);
+    expect(line()).toBe('typing…');
+    act(() => void (connection.value = 'waiting')); // disconnected: nothing stale, not even "typing"
+    expect(line()).toBe('');
+    act(() => void (connection.value = 'connected'));
+    typing = false;
+    act(() => void presenceVersion.value++);
     expect(line()).toBe('online');
   });
 

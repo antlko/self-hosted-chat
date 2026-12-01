@@ -88,20 +88,20 @@ describe('main list and Archive screen', () => {
 });
 
 describe('drawer item', () => {
-  const openDrawer = () => {
+  const openDrawer = async () => {
     fireEvent.click(screen.getByRole('button', { name: 'Open menu' }));
-    return screen.getByRole('dialog', { name: 'Menu' });
+    return screen.findByRole('dialog', { name: 'Menu' }); // lazy chunk
   };
-  it('is hidden when nothing is archived or closed', () => {
+  it('is hidden when nothing is archived or closed', async () => {
     chats.value = [A];
     render(<ChatList />);
-    const d = openDrawer();
+    const d = await openDrawer();
     expect(within(d).queryByRole('button', { name: /Archive/ })).toBeNull();
   });
-  it('shows the number of archived + closed chats and the archived unread total; opens /archive', () => {
+  it('shows the number of archived + closed chats and the archived unread total; opens /archive', async () => {
     chats.value = [A, R, L, X];
     render(<ChatList />);
-    const d = openDrawer();
+    const d = await openDrawer();
     const item = within(d).getByRole('button', { name: /Archive/ });
     expect(item.querySelector('.drawer-count')!.textContent).toBe('3');
     expect(item.querySelector('.badge')!.textContent).toBe('3'); // only unread chats of the archive
@@ -109,10 +109,10 @@ describe('drawer item', () => {
     expect(path.value).toBe('/archive');
     expect(screen.queryByRole('dialog', { name: 'Menu' })).toBeNull();
   });
-  it('no unread badge when the archive has nothing unread', () => {
+  it('no unread badge when the archive has nothing unread', async () => {
     chats.value = [A, { ...R, unread: 0 }];
     render(<ChatList />);
-    const item = within(openDrawer()).getByRole('button', { name: /Archive/ });
+    const item = within(await openDrawer()).getByRole('button', { name: /Archive/ });
     expect(item.querySelector('.badge')).toBeNull();
   });
 });

@@ -93,6 +93,8 @@ export interface EngineEvents {
   /** Messages were turned into tombstones (delete for me / for everyone, local or received). Content, search entries and cached media of these rows must go.
    *  `mediaIds` lists the attachments the erased bodies referenced. Only emitted for rows that were actually changed. */
   deleted: { chatId: string; mode: 'me' | 'all'; seqs: number[]; clientMsgIds: string[]; mediaIds: string[] };
+  /** Reactions of some messages changed (received, own echo, queued, or reverted after a refused send). `clientMsgIds`: the TARGET messages; re-read them (they may be outside the latest window: Engine.findMessage). */
+  reactions: { chatId: string; clientMsgIds: string[] };
   /** A chat was erased from this device (Engine.deleteChat). `mediaIds`: attachments of its messages (cached decrypted media must go). */
   chatDeleted: { chatId: string; mediaIds: string[] };
   /** Same batches as onMessagesStored. */
@@ -111,6 +113,8 @@ export interface EngineEvents {
   call: { fromUser: string; fromDevice: string; callId: string; blob: Uint8Array };
   /** Presence of direct-chat peers changed (or the connection dropped: `Engine.presenceOf` then answers undefined). Re-read with presenceOf(userId). */
   presence: { userIds: string[] };
+  /** The typing state of a direct chat changed (a peer frame, its expiry, a message or a disconnect). Re-read with Engine.isTyping(chatId). */
+  typing: { chatId: string };
   /** A profile photo changed: the own one (userIds contains our userId; re-read Engine.getProfile()) or a contact's (also reflected in the `chats` event). */
   profile: { userIds: string[] };
   /** Non-fatal problem worth surfacing or logging (never contains secrets). */
@@ -188,7 +192,14 @@ export interface MessageView {
   status?: OutgoingStatus;
   /** Outbox failure code for status 'failed'. */
   failure?: string;
+  /** Reactions on this message (absent when none): count descending, then earliest first. `userIds` oldest first. `mine`: one of them is me (any of my devices). Includes my queued, unsent reaction. */
+  reactions?: { emoji: string; userIds: string[]; mine: boolean }[];
+  /** My reaction on this message; `pending`: queued in the outbox, not yet confirmed by the server. */
+  myReaction?: { emoji: string; pending: boolean };
 }
+
+/** Result of Engine.setReaction. 'unchanged': my effective reaction already equals the request, nothing was sent. 'not-sent': the target is still in the outbox. */
+export type ReactionOutcome = 'queued' | 'unchanged' | 'not-found' | 'not-reactable' | 'not-sent';
 
 /** Result of Engine.deleteChat: nothing is erased unless 'deleted'. 'offline'/'failed': the chat was still active and leaving it on the server did not work. */
 export type DeleteChatResult = 'deleted' | 'not-found' | 'offline' | 'failed';

@@ -21,3 +21,30 @@ describe('SealedStore.listAllMembers', () => {
     expect(all.get('a')!.map((m) => m.userId)).toEqual(['u1', 'u2']);
   });
 });
+
+describe('SealedStore: reactions at rest', () => {
+  const row = { chatId: 'c', seq: 1, clientMsgId: 'cm', senderDevice: 'd', senderUserId: 'u', ts: 1, outgoing: false, state: 'ok' as const, kind: 'text' as const, body: { v: 1 as const, t: 'text' as const, text: 'hello' } };
+  it('who reacted with what is sealed with the body, not stored in the clear', async () => {
+    const inner = new MemoryStore();
+    const s = new SealedStore(inner, cipher);
+    await s.apply([put('messages', { ...row, reactions: [{ u: 'secret-user', e: '\u{1F525}', at: 1, s: 2 }] }), put('messages', { ...row, seq: 2, clientMsgId: 'cm2' })]);
+    const raw = (await inner.getMessage('c', 1)) as unknown as Record<string, unknown>;
+    expect(raw.reactions).toBeUndefined();
+    expect(JSON.stringify(raw)).not.toContain('secret-user');
+    expect((await s.getMessage('c', 1))!.reactions).toEqual([{ u: 'secret-user', e: '\u{1F525}', at: 1, s: 2 }]);
+    // rows written before reactions existed (payload = the bare body) still open
+    expect((await s.getMessage('c', 2))).toMatchObject({ body: row.body });
+    expect((await s.getMessage('c', 2))!.reactions).toBeUndefined();
+  });
+  it('reaction intents (meta rxintents:*) are sealed; other meta stays readable; an old plaintext value still reads', async () => {
+    const inner = new MemoryStore();
+    const s = new SealedStore(inner, cipher);
+    const val = [{ id: 'x', userId: 'secret-user', e: '\u{1F525}' }];
+    await s.apply([put('meta', { key: 'rxintents:c', value: val }), put('meta', { key: 'idxrm:c', value: [1] })]);
+    expect(JSON.stringify(await inner.getMeta('rxintents:c'))).not.toContain('secret-user');
+    expect(await inner.getMeta('idxrm:c')).toEqual([1]);
+    expect(await s.getMeta('rxintents:c')).toEqual(val);
+    await inner.apply([put('meta', { key: 'rxintents:old', value: val })]);
+    expect(await s.getMeta('rxintents:old')).toEqual(val);
+  });
+});

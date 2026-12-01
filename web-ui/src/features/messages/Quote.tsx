@@ -51,9 +51,10 @@ export function QuoteBlock({ chatId, reply }: { chatId: string; reply: ReplyRef 
           }
         : {})}
     >
-      {ok && (
+      {/* while unresolved, the name line is reserved (a blank one): the row must not grow when the quote resolves after the first paint */}
+      {(ok || !q) && (
         <span class="quote-name">
-          <bdi>{name}</bdi>
+          <bdi>{ok ? name : '\u00a0'}</bdi>
         </span>
       )}
       <span class="quote-text">

@@ -8,7 +8,8 @@ import en from '../../i18n/en.json';
 import { initOverlays, overlays } from '../../ui/overlays';
 import { Composer } from '../composer/Composer';
 import { Bubble } from './Bubble';
-import { MessageMenuHost, closeMenu } from './actions';
+import { closeMenu } from './actions';
+import { MessageMenuHost } from './menuHost';
 import { ForwardPicker, forwardMessage, forwardName } from './forward';
 import { ReplyBar } from './ReplyBar';
 import { cachedQuote, clearReply, forwardFits, forwardable, judge, oneLine, registerJumper, replies, replyOf, resetQuotes, resolveQuote, startReply } from './reply';
@@ -344,7 +345,7 @@ describe('forward', () => {
     chats.value = [chat({ chatId: 'a', title: 'Alpha' }), chat({ chatId: 'b', title: 'Beta' })];
     toasts.value = [];
     sendText.mockRejectedValueOnce(new Error('x'));
-    render(<ForwardPicker msg={view()} close={vi.fn()} />);
+    render(<ForwardPicker msgs={[view()]} close={vi.fn()} />);
     fireEvent.click(screen.getByRole('checkbox', { name: /Alpha/ }));
     fireEvent.click(screen.getByRole('checkbox', { name: /Beta/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Send' }));
@@ -362,7 +363,7 @@ describe('forward', () => {
     it('lists active chats (archived last, closed excluded), filters, multi-selects and sends; blocked chats are disabled', async () => {
       chats.value = list;
       const close = vi.fn();
-      render(<ForwardPicker msg={view()} close={close} />);
+      render(<ForwardPicker msgs={[view()]} close={close} />);
       const ids = () => screen.getAllByRole('checkbox').map((r) => r.getAttribute('data-chat'));
       expect(ids()).toEqual(['a', 'b', 'k', 'z']); // archived last, the closed chat is not offered
       expect((screen.getByRole('checkbox', { name: /Blocked chat/ }) as HTMLButtonElement).disabled).toBe(true);

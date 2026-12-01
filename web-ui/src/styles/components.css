@@ -226,7 +226,15 @@
   overflow-anchor: none;
   -webkit-overflow-scrolling: touch;
 }
+.vl.vl-native {
+  overflow-anchor: auto;
+}
+.vl-pad,
+.vl-pin {
+  overflow-anchor: none;
+}
 .vl-inner {
+  position: relative; /* the rows' offsetTop is measured against it for the glide (FLIP, VirtualList) */
   min-block-size: 100%;
   display: flex;
   flex-direction: column;
@@ -277,7 +285,9 @@
   color: var(--accent);
 }
 .msg {
+  position: relative;
   display: flex;
+  flex-wrap: wrap; /* the reaction chips are a full-width row under the bubble */
   padding-block-start: 2px;
 }
 .msg.first {
@@ -320,50 +330,23 @@
 .msg.out.last .bubble {
   border-end-end-radius: 4px;
 }
+/* a new message slides up and fades in (transform + opacity only); reduced motion turns it off globally (base.css) */
 .msg.fresh .bubble {
-  animation: msg-in var(--dur-slow) var(--ease) both;
+  animation: msg-send 200ms var(--ease) both;
 }
+@keyframes msg-send {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+
 .msg.failed .bubble {
   cursor: pointer;
 }
-/* message actions: "..." button (never inflates the row: negative block margin), selected bubble, tombstone, menu */
+/* message actions: bubble that opened the menu, tombstone, menu, selection mode */
 .bubble.can-act {
   -webkit-touch-callout: none;
-}
-.msg-more {
-  flex: none;
-  align-self: center;
-  display: inline-grid;
-  place-items: center;
-  inline-size: 40px;
-  block-size: 40px;
-  margin-block: -6px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--text-2);
-}
-.msg.out .msg-more {
-  order: -1;
-}
-.msg-more:hover {
-  background: var(--hover);
-}
-@media (hover: hover) and (pointer: fine) {
-  .msg-more {
-    opacity: 0;
-  }
-  .msg:hover .msg-more,
-  .msg:focus-within .msg-more,
-  .msg-more[aria-expanded='true'] {
-    opacity: 1;
-  }
-}
-@media (hover: none), (pointer: coarse) {
-  .msg-more {
-    opacity: 0.75;
-  }
 }
 .msg.selected .bubble {
   outline: 2px solid var(--accent);
@@ -379,11 +362,91 @@
 .msg-menu {
   position: fixed;
   z-index: 40;
-  inline-size: 220px;
+  inline-size: 264px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.msg-menu-list {
   padding: 6px;
   border-radius: 14px;
   background: var(--panel);
   box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25), inset 0 0 0 1px var(--line);
+}
+.bubble.can-act:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+/* selection mode: round check at the start edge of every selectable row; the whole row is the tap target */
+.msglist.selecting {
+  user-select: none;
+  -webkit-user-select: none;
+}
+.msglist.selecting .msg {
+  padding-inline-start: 36px;
+  cursor: pointer;
+}
+.msglist.selecting .bubble {
+  touch-action: pan-y;
+}
+.sel-check {
+  position: absolute;
+  inset-inline-start: 4px;
+  inset-block-start: 50%;
+  margin-block-start: -11px;
+  inline-size: 22px;
+  block-size: 22px;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  border: 2px solid var(--text-2);
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+}
+.sel-check .icon {
+  inline-size: 14px;
+  block-size: 14px;
+  opacity: 0;
+}
+.msg.picked .sel-check {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+.msg.picked .sel-check .icon {
+  opacity: 1;
+}
+.msg.picked {
+  background: var(--accent-soft);
+}
+.sel-bar {
+  gap: 4px;
+  justify-content: flex-start;
+}
+.sel-btn {
+  min-block-size: 44px;
+  padding-inline: 12px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.sel-btn.danger {
+  color: var(--danger);
+}
+.sel-btn:disabled {
+  opacity: 0.4;
+}
+.sel-btn:hover:not(:disabled),
+.sel-btn:focus-visible {
+  background: var(--hover);
+}
+.sel-cancel {
+  margin-inline-start: auto;
+  color: var(--text-2);
 }
 .msg-menu-item {
   display: flex;
@@ -1302,4 +1365,164 @@ html[dir='rtl'] .drawer-panel {
 .restore-box {
   flex: 1 0 100%;
   padding-block: 8px 12px;
+}
+
+/* ---- reactions: chips under the bubble, the hover heart + picker (desktop), the row in the tap menu ---- */
+.rx-row {
+  flex: 0 0 100%;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-block-start: 3px;
+}
+.msg.out .rx-row {
+  justify-content: flex-end;
+}
+.rx-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-block-size: 28px;
+  padding: 2px 8px 2px 6px;
+  border: 0;
+  border-radius: 14px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-size: 14px;
+  line-height: 1;
+}
+.rx-chip.mine {
+  background: var(--accent-soft);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.rx-chip.pending {
+  opacity: 0.6;
+}
+.rx-emoji {
+  font-size: 16px;
+}
+.rx-who {
+  display: inline-flex;
+}
+.rx-who .avatar + .avatar {
+  margin-inline-start: -6px;
+  box-shadow: 0 0 0 1.5px var(--panel);
+}
+.rx-n {
+  font-weight: 600;
+  font-size: 13px;
+}
+.rx-heart {
+  display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .rx-heart {
+    position: absolute;
+    inset-block-start: 50%;
+    margin-block-start: -15px;
+    display: grid;
+    place-items: center;
+    inline-size: 30px;
+    block-size: 30px;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: var(--panel);
+    color: var(--text-2);
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2), inset 0 0 0 1px var(--line);
+    opacity: 0;
+    transform: scale(0.8);
+    pointer-events: none;
+    /* fade in at once, fade out after a short grace so the pointer can travel to the heart and on to the picker */
+    transition: opacity 160ms var(--ease) 140ms, transform 160ms var(--ease) 140ms;
+  }
+  .msg.in .rx-heart {
+    inset-inline-start: calc(100% + 6px);
+  }
+  .msg.out .rx-heart {
+    inset-inline-end: calc(100% + 6px);
+  }
+  .rx-heart .icon {
+    inline-size: 18px;
+    block-size: 18px;
+  }
+  .rx-heart.mine {
+    color: #e0245e;
+  }
+  .rx-heart.mine .icon {
+    fill: currentColor;
+  }
+  .msg:hover .rx-heart,
+  .msg:focus-within .rx-heart,
+  .msg.rx-on .rx-heart {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+    transition-delay: 0s;
+  }
+  .msg.selected .rx-heart,
+  .msglist.selecting .rx-heart {
+    display: none;
+  }
+}
+.rx-picker {
+  position: fixed;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  padding: 6px;
+  border-radius: 22px;
+  background: var(--panel);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25), inset 0 0 0 1px var(--line);
+  animation: rx-pop 150ms var(--ease) both;
+}
+.rx-picker::before {
+  /* hover bridge towards the heart */
+  content: '';
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: -10px;
+  inline-size: 10px;
+}
+.rx-picker.to-left::before {
+  inset-inline-start: auto;
+  inset-inline-end: -10px;
+}
+@keyframes rx-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+.rx-pick {
+  inline-size: 32px;
+  block-size: 32px;
+  margin: 3px 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
+}
+.rx-pick:hover,
+.rx-pick:focus-visible {
+  background: var(--hover);
+}
+.rx-pick.mine {
+  background: var(--accent-soft);
+}
+.msg-menu-react {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 6px;
+  border-radius: 22px;
+  background: var(--panel);
+  box-shadow: 0 4px 24px rgba(0, 0, 0, 0.25), inset 0 0 0 1px var(--line);
+}
+.msg-menu-react .rx-pick {
+  margin: 0;
+  inline-size: 34px;
+  block-size: 38px;
 }

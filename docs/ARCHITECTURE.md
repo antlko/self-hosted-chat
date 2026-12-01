@@ -94,7 +94,7 @@ Adversaries: state actor seizing/compelling server, passive/active network obser
 - No third-party CDN/fonts/analytics; system font stack; ban `dangerouslySetInnerHTML`; link-ify via text+`<a rel="noopener noreferrer">` nodes.
 - Rate limits (per IP + device): auth 10/min/IP; invite lookup/join 20/min/IP + global failure circuit; register 5/h/IP; WS frames 30/s burst 60; uploads 20/min + 2 GB/user quota; body caps everywhere.
 - Auth: random 256-bit session tokens stored as SHA-256; Origin checks on WS + state-changing requests; invites capped/expiring/revocable; admin can disable accounts and change registration mode.
-- Metadata minimisation: no IP/UA access logs by default (`LOG_IPS=false`); `devices.last_seen_day` (day, admin screen) plus, since ADR-003, `devices.last_seen_at` (minute precision) which is shown ONLY to the peers of an active direct chat who both keep `users.show_presence` on (default on, reciprocal opt-out, enforced on the server; no typing indicators); padding; retention purge; push opt-in; TURN relay-only. See `docs/decisions/ADR-003-presence.md`.
+- Metadata minimisation: no IP/UA access logs by default (`LOG_IPS=false`); `devices.last_seen_day` (day, admin screen) plus, since ADR-003, `devices.last_seen_at` (minute precision) which is shown ONLY to the peers of an active direct chat who both keep `users.show_presence` on (default on, reciprocal opt-out, enforced on the server; "typing..." for the same pairs, ephemeral, ADR-004); padding; retention purge; push opt-in; TURN relay-only. See `docs/decisions/ADR-003-presence.md`.
 - Crypto: correctness gate; key-change blocking banner; every message signed; AAD binds server columns.
 - Ops: pg_dump + media tar backup recipe (ciphertext+metadata only, still store encrypted); explicit volume names; never `down -v`; pin image digests in releases; nonroot; Postgres unexposed; coturn denies private peer ranges.
 - Residual risks (documented): malicious server can serve malicious JS (web-app trust model); unlocked device seizure without app-lock; traffic analysis; domain blocking out of scope.
@@ -130,7 +130,7 @@ Adversaries: state actor seizing/compelling server, passive/active network obser
 2. Server keeps ciphertext until all members received it + 30 days (configurable). ACCEPTED.
 3. Domain name required for HTTPS; "behind own proxy" mode also documented. ACCEPTED.
 4. UI languages at launch: English, Russian, Ukrainian (user writes ru/uk). RTL-ready CSS only.
-Also decided: Android 7+ / iOS 16.4+ floor; groups <=50; push opt-in; relay-only calls default; no typing indicators (online / last seen for direct-chat peers was added later: ADR-003).
+Also decided: Android 7+ / iOS 16.4+ floor; groups <=50; push opt-in; relay-only calls default; no typing indicators (online / last seen for direct-chat peers was added later: ADR-003; "typing..." for the same pairs: ADR-004).
 
 ## 10. Researcher checks needed before dependent stage
 - S1: real moneyfly files via `gh api`; current Go/Node/Postgres/Caddy/coturn tags.

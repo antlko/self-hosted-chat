@@ -3,11 +3,15 @@ import { timeOf } from '../../app/format';
 import { t } from '../../i18n';
 import { avatarColor } from '../../ui/Avatar';
 import { bubbleKinds } from '../../ui/extensions';
-import { IconMore } from '../../ui/Icons';
+import { IconCheck, IconHeart } from '../../ui/Icons';
 import { memo } from '../../ui/memo';
 import { FwdHeader, QuoteBlock, extrasOf } from './Quote';
 import { Ticks } from './Ticks';
-import { canAct, closeMenu, menu, openMenu, useBubbleGestures } from './actions';
+import { canAct, menu, useBubbleGestures } from './actions';
+import { Chips } from './Chips';
+import { closePicker, closePickerSoon, myEmoji, openPicker, picker, react, reactionSig } from './reactions';
+import { isPicked, isSelecting } from './selection';
+import { ms } from './strings';
 import { linkify } from './linkify';
 
 export interface BubbleProps {
@@ -70,16 +74,28 @@ function Tombstone({ msg, first, last }: { msg: MessageView; first: boolean; las
 
 function BubbleView({ msg, first, last, fresh, sender }: BubbleProps) {
   const act = canAct(msg);
-  const gestures = useBubbleGestures(msg, act);
+  const selecting = isSelecting(msg.chatId); // selection mode: the row toggles (MessageList), no menu / swipe / long press
+  const gestures = useBubbleGestures(msg, act && !selecting);
   if (msg.deleted) return <Tombstone msg={msg} first={first} last={last} />;
   const open = menu.value?.msg.key === msg.key;
+  const rxOn = picker.value?.msg.clientMsgId === msg.clientMsgId;
   const failed = !!msg.outgoing && (msg.status === 'failed' || !!msg.failure);
   const status = failed ? 'failed' : msg.outgoing ? (msg.status ?? 'sent') : null;
-  const cls = `msg ${msg.outgoing ? 'out' : 'in'}${first ? ' first' : ''}${last ? ' last' : ''}${fresh ? ' fresh' : ''}${failed ? ' failed' : ''}${open ? ' selected' : ''}`;
+  const cls = `msg ${msg.outgoing ? 'out' : 'in'}${first ? ' first' : ''}${last ? ' last' : ''}${fresh ? ' fresh' : ''}${failed ? ' failed' : ''}${open ? ' selected' : ''}${selecting && act && isPicked(msg.clientMsgId) ? ' picked' : ''}${rxOn ? ' rx-on' : ''}`;
   const ex = msg.state === 'ok' ? extrasOf(msg) : {};
+  const heart = act && !selecting && !failed;
   return (
     <div class={cls} data-state={msg.state} data-seq={msg.seq ?? ''} data-cmid={msg.clientMsgId}>
-      <div class={act ? 'bubble can-act' : 'bubble'} {...gestures} {...(failed ? { 'data-retry': msg.clientMsgId, role: 'button', tabIndex: 0, 'aria-label': t('tick.failed') } : {})}>
+      {selecting && act && (
+        <button type="button" class="sel-check" role="checkbox" aria-checked={isPicked(msg.clientMsgId)} aria-label={ms('selMessage')}>
+          <IconCheck />
+        </button>
+      )}
+      <div
+        class={act ? 'bubble can-act' : 'bubble'}
+        {...gestures}
+        {...(failed ? { 'data-retry': msg.clientMsgId, role: 'button', tabIndex: 0, 'aria-label': t('tick.failed') } : act && !selecting ? { tabIndex: 0, 'aria-haspopup': 'menu' } : {})}
+      >
         {sender && (
           <div class="sender" style={{ color: avatarColor(msg.senderUserId) }}>
             <bdi>{sender}</bdi>
@@ -92,30 +108,38 @@ function BubbleView({ msg, first, last, fresh, sender }: BubbleProps) {
           <time dateTime={new Date(msg.ts).toISOString()}>{timeOf(msg.ts)}</time>
           {status && <Ticks status={status} />}
         </span>
+        {heart && (
+          <button
+            type="button"
+            class={`rx-heart${myEmoji(msg) === '\u2764\uFE0F' ? ' mine' : ''}`}
+            aria-label={ms('rxReact')}
+            onPointerEnter={(e) => e.pointerType === 'mouse' && openPicker(msg, e.currentTarget as HTMLElement)}
+            onPointerLeave={(e) => e.pointerType === 'mouse' && closePickerSoon()}
+            onClick={(e) => {
+              e.stopPropagation();
+              closePicker();
+              react(msg, '\u2764\uFE0F');
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                e.preventDefault();
+                e.stopPropagation();
+                openPicker(msg, e.currentTarget as HTMLElement, true);
+              }
+            }}
+          >
+            <IconHeart />
+          </button>
+        )}
       </div>
-      {act && (
-        <button
-          type="button"
-          class="msg-more"
-          aria-haspopup="menu"
-          aria-expanded={open}
-          aria-label={t('msg.actions')}
-          onClick={(e) => {
-            if (open) return closeMenu(true);
-            const b = e.currentTarget as HTMLElement;
-            const r = b.getBoundingClientRect();
-            openMenu(msg, { x: msg.outgoing ? r.right - 220 : r.left, y: r.bottom }, b);
-          }}
-        >
-          <IconMore />
-        </button>
-      )}
+      {msg.reactions?.length ? <Chips msg={msg} /> : null}
     </div>
   );
 }
 
 export function sameMessage(a: MessageView, b: MessageView): boolean {
   if (a === b) return true;
+  if (reactionSig(a) !== reactionSig(b)) return false;
   if (a.key !== b.key || a.state !== b.state || a.status !== b.status || a.failure !== b.failure || a.ts !== b.ts || a.reason !== b.reason || a.deleted !== b.deleted) return false;
   const ta = (a.body as { text?: string } | null)?.text;
   const tb = (b.body as { text?: string } | null)?.text;

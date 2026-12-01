@@ -101,3 +101,21 @@ func (s *Store) PresenceViewers(ctx context.Context, subjectID string) (viewers 
 	}
 	return viewers, subjectShows, lastSeen, rows.Err()
 }
+
+// TypingPeer returns the other member of the DIRECT chat chatID when userID may send a typing signal there: both are active
+// members, both accounts are enabled and BOTH have show_presence = true (same pair rule as presence; groups never qualify).
+// ok is false otherwise.
+func (s *Store) TypingPeer(ctx context.Context, userID, chatID string) (peer string, ok bool, err error) {
+	err = s.Pool.QueryRow(ctx, `SELECT p.user_id
+		FROM chats c
+		JOIN chat_members me ON me.chat_id=c.id AND me.user_id=$1 AND me.left_at IS NULL
+		JOIN chat_members p ON p.chat_id=c.id AND p.user_id<>me.user_id AND p.left_at IS NULL
+		JOIN users pu ON pu.id=p.user_id AND pu.disabled_at IS NULL AND pu.show_presence
+		JOIN users mu ON mu.id=me.user_id AND mu.disabled_at IS NULL AND mu.show_presence
+		WHERE c.id=$2 AND c.kind='direct'
+		LIMIT 1`, userID, chatID).Scan(&peer)
+	if isNoRows(err) {
+		return "", false, nil
+	}
+	return peer, err == nil, err
+}

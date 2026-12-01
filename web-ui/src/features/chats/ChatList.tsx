@@ -5,7 +5,7 @@ import { lang, t } from '../../i18n';
 import { createFlip } from '../../ui/flip';
 import { listHeaderExtras, listOverride } from '../../ui/extensions';
 import { IconMenu, IconPlus } from '../../ui/Icons';
-import { Drawer } from './Drawer';
+import { Lazy } from '../../ui/Lazy';
 import { mainChats } from './archive';
 import { ChatRow, onRowClick } from './ChatRow';
 import { ConnBar } from './ConnBar';
@@ -70,7 +70,7 @@ export function ChatList() {
           </button>
         </>
       )}
-      {drawerOpen.value && <Drawer trigger={burger} />}
+      {drawerOpen.value && <Lazy load={() => import('./Drawer')} pick={(m) => m.Drawer} trigger={burger} />}
     </div>
   );
 }

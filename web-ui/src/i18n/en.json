@@ -83,6 +83,7 @@
   "chat.members_other": "{n} members",
   "chat.connecting": "Connecting",
   "chat.offline": "Waiting for network",
+  "chat.typing": "typing…",
   "chat.keyChanged": "{name}: security code changed",
   "chat.accept": "Accept",
   "chat.moved": "{name} moved to a new device. Their old device confirmed it, so your verification still holds.",

@@ -1,6 +1,6 @@
 # ADR-003: presence ("online" / "last seen") for direct-chat peers
 
-Status: accepted (2026-11-29). Supersedes, for online / last-seen ONLY, the v1 decisions "no typing/online indicators" and "day-granularity last_seen" (ARCHITECTURE.md: "Metadata minimisation" and "Also decided"). Typing indicators stay out.
+Status: accepted (2026-11-29). Supersedes, for online / last-seen ONLY, the v1 decisions "no typing/online indicators" and "day-granularity last_seen" (ARCHITECTURE.md: "Metadata minimisation" and "Also decided"). Typing indicators were added later: ADR-004.
 
 ## Context
 The users (many of them elderly) ask "is she online, did she see my message?". Telegram-style "last seen" answers that. The product owner chose: exact (minute precision), shown by default, with an opt-out. The cost is new metadata on a server that is otherwise blind to behaviour.

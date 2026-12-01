@@ -6,9 +6,15 @@ import { lang, t } from '../../i18n';
 import { IconDown } from '../../ui/Icons';
 import { VirtualList, type VListApi, type VListViewport } from '../../ui/VirtualList';
 import { Bubble, sameMessage } from './Bubble';
-import { MessageMenuHost, closeMenu } from './actions';
+import { overlays } from '../../ui/overlays';
+import { toast } from '../../app/toast';
+import { Lazy } from '../../ui/Lazy';
+import { canAct, closeMenu, menu } from './actions';
 import { type Item, buildItems } from './grouping';
 import { registerJumper } from './reply';
+import { picker } from './reactions';
+import { ms } from './strings';
+import { clearSelection, isSelecting, justStarted, pruneSelection, toggleSelect } from './selection';
 
 const PAGE = 40;
 const WINDOW = 80;
@@ -25,6 +31,21 @@ export function mergeLatest(prev: MessageView[], page: MessageView[]): { list: M
     return o && sameMessage(o, m) ? o : m;
   });
   return { list: older.length ? [...older, ...list] : list, added };
+}
+
+/** Height guess for a row that was never rendered: close enough that measuring it later moves the list by a few px, not by a whole row. */
+export function estimateRow(it: Item): number {
+  if (it.t === 'date') return 40;
+  if (it.t === 'unread') return 48;
+  const m = it.msg;
+  const b = (m.body ?? {}) as { text?: unknown; reply?: unknown; fwd?: unknown };
+  const top = (it.first ? 8 : 2) + (b.reply ? 46 : 0) + (b.fwd ? 22 : 0);
+  if (m.kind === 'photo') return top + 240;
+  if (m.kind === 'file' || m.kind === 'voice') return top + 56;
+  const text = typeof b.text === 'string' ? b.text : '';
+  let lines = 0;
+  for (const l of text.split('\n')) lines += Math.max(1, Math.ceil(l.length / 34));
+  return top + 14 + 21 * Math.min(lines, 40);
 }
 
 const isItem = (i: Item): i is Extract<Item, { t: 'msg' }> => i.t === 'msg';
@@ -100,6 +121,27 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
     const off = onChatMessages(chatId, () => void refresh());
     // rows older than the refreshed window are kept from earlier pages: patch them when they are deleted
     const offDel = engine.subscribe((type, p) => {
+      if (type === 'error') {
+        const e = p as { code: string; chatId?: string };
+        if (e.code === 'REACTION_FAILED' && (!e.chatId || e.chatId === chatId)) toast(ms('rxFail'));
+        return;
+      }
+      if (type === 'reactions') {
+        // re-read the target messages we hold (also rows older than the refreshed window); ids we do not hold (a hidden reaction row) are ignored
+        const r = p as { chatId: string; clientMsgIds: string[] };
+        if (r.chatId !== chatId) return;
+        for (const id of r.clientMsgIds) {
+          if (!msgsRef.current.some((m) => m.clientMsgId === id)) continue;
+          void engine
+            .findMessage(chatId, id)
+            .then((v) => {
+              if (!alive || !v) return;
+              setMessages((prev) => prev && prev.map((m) => (m.clientMsgId === id && !sameMessage(m, v) ? { ...v, key: m.key } : m)));
+            })
+            .catch(() => undefined);
+        }
+        return;
+      }
       if (type !== 'deleted') return;
       const d = p as { chatId: string; mode: 'me' | 'all'; clientMsgIds: string[] };
       if (d.chatId !== chatId) return;
@@ -113,6 +155,7 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
       off();
       offDel();
       closeMenu(false);
+      clearSelection(chatId);
     };
   }, [chatId]);
 
@@ -220,6 +263,31 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
     }
   };
 
+  const selecting = isSelecting(chatId);
+  // selection mode: a click anywhere on a message row toggles it and nothing else happens (no link, viewer, retry, quote jump)
+  const onPick = (e: MouseEvent) => {
+    if (!isSelecting(chatId)) return;
+    const row = (e.target as HTMLElement).closest<HTMLElement>('.vl-row');
+    if (!row) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (justStarted()) return;
+    const cmid = row.querySelector<HTMLElement>('.msg[data-cmid]')?.dataset.cmid;
+    const m = cmid ? msgsRef.current.find((x) => x.clientMsgId === cmid) : undefined;
+    if (m && canAct(m)) toggleSelect(m, { range: e.shiftKey, ordered: msgsRef.current.filter(canAct) });
+  };
+  useEffect(() => {
+    if (messages) pruneSelection(chatId, messages); // deleted (here or elsewhere) rows leave the selection
+  }, [messages, chatId]);
+  useEffect(() => {
+    if (!selecting) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !overlays.peek().length) clearSelection(chatId);
+    };
+    addEventListener('keydown', esc, true);
+    return () => removeEventListener('keydown', esc, true);
+  }, [selecting, chatId]);
+
   const onClick = (e: MouseEvent) => {
     const el = (e.target as HTMLElement).closest<HTMLElement>('[data-retry]');
     if (el) void engine.retrySend(el.dataset.retry!);
@@ -236,12 +304,13 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
   if (!messages) return <div class="vl" />;
   const initial = unreadFrom ? ({ key: 'unread', offset: 48 } as const) : 'bottom';
   return (
-    <div class="msglist" onClick={onClick} onKeyDown={onKey}>
+    <div class={selecting ? 'msglist selecting' : 'msglist'} onClickCapture={onPick} onClick={onClick} onKeyDown={onKey}>
       <VirtualList<Item>
         key={chatId}
         items={items}
         keyOf={(i) => i.key}
         estimate={56}
+        estimateOf={estimateRow}
         initial={initial}
         apiRef={apiRef}
         onViewport={onViewport}
@@ -260,7 +329,8 @@ export function MessageList({ chat, apiRef }: { chat: ChatSummary; apiRef: { cur
           {chat.unread > 0 && <span class="badge">{chat.unread > 99 ? '99+' : chat.unread}</span>}
         </button>
       )}
-      <MessageMenuHost />
+      {picker.value && <Lazy load={() => import('./ReactionPicker')} pick={(m) => m.ReactionPicker} />}
+      {menu.value && <Lazy load={() => import('./menuHost')} pick={(m) => m.MessageMenuHost} />}
       <div class="sr-only" role="status" aria-live="polite">
         {live}
       </div>

@@ -14,6 +14,16 @@ export const IconClose = (p: P) => (
     <path d="M6 6l12 12M18 6L6 18" />
   </svg>
 );
+export const IconCheck = (p: P) => (
+  <svg {...base} {...p} class={ic(p, 'icon')}>
+    <path d="M5 12.5l4.5 4.5L19 7.5" />
+  </svg>
+);
+export const IconHeart = (p: P) => (
+  <svg {...base} {...p} class={ic(p, 'icon')}>
+    <path d="M12 20.5s-7.5-4.6-9.2-9.4C1.6 7.6 3.6 4.5 6.8 4.5c2 0 3.6 1.1 5.2 3 1.6-1.9 3.2-3 5.2-3 3.2 0 5.2 3.1 4 6.6-1.7 4.8-9.2 9.4-9.2 9.4z" />
+  </svg>
+);
 export const IconPlus = (p: P) => (
   <svg {...base} {...p} class={ic(p, 'icon')}>
     <path d="M12 5v14M5 12h14" />

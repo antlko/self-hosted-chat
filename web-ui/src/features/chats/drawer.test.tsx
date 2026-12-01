@@ -33,9 +33,10 @@ afterEach(() => {
 });
 
 const burger = () => screen.getByRole('button', { name: 'Open menu' });
-const openIt = () => {
+// the dialog is a lazy chunk: it appears a moment after the click
+const openIt = async () => {
   fireEvent.click(burger());
-  return screen.getByRole('dialog', { name: 'Menu' });
+  return screen.findByRole('dialog', { name: 'Menu' });
 };
 
 describe('side menu (drawer)', () => {
@@ -52,7 +53,7 @@ describe('side menu (drawer)', () => {
 
   it('opens as a labelled dialog with profile card and the three items; focus moves in; body does not scroll', async () => {
     render(<ChatList />);
-    const d = openIt();
+    const d = await openIt();
     expect(d.getAttribute('aria-modal')).toBe('true');
     expect(document.activeElement).toBe(d);
     expect(burger().getAttribute('aria-expanded')).toBe('true');
@@ -67,7 +68,7 @@ describe('side menu (drawer)', () => {
 
   it('Escape closes it, returns focus to the hamburger and leaves no history entry', async () => {
     render(<ChatList />);
-    const d = openIt();
+    const d = await openIt();
     fireEvent.keyDown(d, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.activeElement).toBe(burger());
@@ -78,7 +79,7 @@ describe('side menu (drawer)', () => {
 
   it('Escape closes it even when the focus is outside the dialog (wide screens: the main pane)', async () => {
     render(<ChatList />);
-    openIt();
+    await openIt();
     (document.body as HTMLElement).focus();
     fireEvent.keyDown(document.body, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
@@ -87,7 +88,7 @@ describe('side menu (drawer)', () => {
 
   it('Escape that another handler already used, or that comes from another dialog or menu, does not close it', async () => {
     render(<ChatList />);
-    openIt();
+    await openIt();
     const used = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
     used.preventDefault();
     document.body.dispatchEvent(used);
@@ -107,7 +108,7 @@ describe('side menu (drawer)', () => {
 
   it('scrim click closes it the same way', async () => {
     render(<ChatList />);
-    openIt();
+    await openIt();
     fireEvent.click(document.querySelector('.drawer-scrim')!);
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(document.activeElement).toBe(burger());
@@ -116,16 +117,16 @@ describe('side menu (drawer)', () => {
 
   it('the browser/device Back button closes it (and does not navigate anywhere else)', async () => {
     render(<ChatList />);
-    openIt();
+    await openIt();
     history.back();
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(path.value).toBe('/');
     expect(document.activeElement).toBe(burger());
   });
 
-  it('Tab stays inside the menu (focus trap)', () => {
+  it('Tab stays inside the menu (focus trap)', async () => {
     render(<ChatList />);
-    const d = openIt();
+    const d = await openIt();
     const items = [...d.querySelectorAll<HTMLElement>('button')];
     items[items.length - 1]!.focus();
     fireEvent.keyDown(d, { key: 'Tab' });
@@ -136,7 +137,7 @@ describe('side menu (drawer)', () => {
 
   it('Settings: closes, goes to /settings, and the drawer entry is REPLACED (Back returns to the list, no stale entry)', async () => {
     render(<ChatList />);
-    openIt();
+    await openIt();
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(path.value).toBe('/settings');
@@ -150,22 +151,22 @@ describe('side menu (drawer)', () => {
 
   it('New chat goes to /new; the profile card opens Settings at the name field', async () => {
     render(<ChatList />);
-    const d = openIt();
+    const d = await openIt();
     fireEvent.click(within(d).getByRole('button', { name: 'New chat' }));
     await waitFor(() => expect(path.value).toBe('/new'));
     expect(drawerOpen.value).toBe(false);
     history.replaceState({ depth: 0 }, '', '/');
     path.value = '/';
-    openIt();
+    await openIt();
     await screen.findByText('Ann Lee');
     fireEvent.click(screen.getByRole('button', { name: /Ann Lee/ }));
     expect(path.value).toBe('/settings');
     expect(settingsTarget.value).toBe('name');
   });
 
-  it('Night mode uses the existing theme setting and toggles dark <-> light', () => {
+  it('Night mode uses the existing theme setting and toggles dark <-> light', async () => {
     render(<ChatList />);
-    openIt();
+    await openIt();
     const sw = screen.getByRole('switch', { name: 'Night mode' });
     expect(sw.getAttribute('aria-checked')).toBe('false');
     fireEvent.click(sw);
@@ -179,7 +180,7 @@ describe('side menu (drawer)', () => {
 
   it('other navigation while open (e.g. a notification click) closes it without extra history work', async () => {
     render(<ChatList />);
-    openIt();
+    await openIt();
     act(() => {
       history.pushState({ depth: 5 }, '', '/c/xyz');
       path.value = '/c/xyz';

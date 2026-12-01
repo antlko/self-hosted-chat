@@ -5,10 +5,10 @@ import { EngineError } from './errors';
 import { type ChatRecord, type MessageRecord, type OutboxRecord, type PendingRef, type StoreOp, del, put } from '../store/types';
 import type { DecryptGroup } from '../sync/decrypt';
 import { outgoingStatus } from '../sync/status';
-import { DELETABLE, MAX_BODY_BYTES, MAX_DELETE_IDS, type MessageBody, PREVIEWABLE, decodeBody, encodeBody, mediaIdsOf, previewOf } from './body';
+import { DELETABLE, MAX_BODY_BYTES, MAX_DELETE_IDS, type MessageBody, PREVIEWABLE, REACTABLE, REACTIONS_KNOWN, decodeBody, encodeBody, isUuid, mediaIdsOf, previewOf } from './body';
 import type { Ctx } from './ctx';
 import { defaultHighWater } from './highwater';
-import type { DeleteOutcome, DeleteResult, HighWaterStore, MessagePage, MessageView, RotationReason } from './types';
+import type { DeleteOutcome, DeleteResult, HighWaterStore, MessagePage, MessageView, ReactionOutcome, RotationReason } from './types';
 import { b64, newUuid, unb64, uuidToBytes } from './util';
 import { type SendOpts } from './profsync';
 import { mergeByOrdinal } from './outbox-index';
@@ -41,6 +41,21 @@ interface DeleteIntent {
   device: string;
   ts: number;
 }
+/** A reaction that arrived before (or while) its target could be matched. One per (id, userId): the highest (at, seq). Applied when the target is ok and its real author equals `from`. */
+interface ReactionIntent {
+  id: string;
+  from: string;
+  userId: string;
+  device: string;
+  e: string;
+  at: number;
+  seq: number;
+  ts: number;
+}
+type ReactionSlot = NonNullable<MessageRecord['reactions']>[number];
+const MAX_SLOTS = 256;
+const newer = (at: number, s: number, o: { at: number; s: number }): boolean => at > o.at || (at === o.at && s > o.s);
+export const rxIntentKey = (chatId: string): string => `rxintents:${chatId}`;
 const INTENT_MAX_AGE_MS = 120 * 24 * 3600 * 1000; // well beyond the default 30-day server retention: the target cannot arrive later than that
 const INTENT_PER_DEVICE = 100; // a hostile member cannot evict other members' intents or grow the list
 const INTENT_PER_CHAT = 2000;
@@ -50,6 +65,22 @@ export const idxRmKey = (chatId: string): string => `idxrm:${chatId}`;
 /** The delete's authenticated sender is the target's sender: same device and (when the target's user is known) same user. */
 const sameSender = (target: Pick<MessageRecord, 'senderDevice' | 'senderUserId'>, by: { device: string; userId: string }): boolean =>
   !!by.device && !!by.userId && target.senderDevice === by.device && (target.senderUserId === '' || target.senderUserId === by.userId);
+
+/** Shared bounds of the delete and reaction intent lists (oldest first in, oldest first out): age, per sending device, per chat. */
+function boundIntents<T extends { device: string; ts: number }>(list: T[], now: number): T[] {
+  const per = new Map<string, number>();
+  const kept: T[] = [];
+  for (let k = list.length - 1; k >= 0; k--) {
+    const x = list[k]!;
+    const n = per.get(x.device) ?? 0;
+    if (now - x.ts > INTENT_MAX_AGE_MS || n >= INTENT_PER_DEVICE) continue;
+    per.set(x.device, n + 1);
+    kept.push(x);
+  }
+  kept.reverse();
+  if (kept.length > INTENT_PER_CHAT) kept.splice(0, kept.length - INTENT_PER_CHAT);
+  return kept;
+}
 
 interface DeleteEffects {
   ops: StoreOp[];
@@ -436,6 +467,7 @@ export class MessageService {
       return;
     }
     let rec: MessageRecord | undefined;
+    let rx: { ops: StoreOp[]; changed: string[] } = { ops: [], changed: [] };
     await c.locks.run(f.chatId, async () => {
       const chat = c.chats.get(f.chatId);
       const ob = c.outbox.get(f.clientMsgId);
@@ -443,7 +475,11 @@ export class MessageService {
       const exists = await c.store.hasMessage(f.chatId, f.seq);
       rec = { chatId: f.chatId, seq: f.seq, clientMsgId: f.clientMsgId, senderDevice: c.session.deviceId, senderUserId: c.session.userId, ts: f.ts, outgoing: true, state: 'ok', kind: ob.body.t, body: ob.body };
       const ops: StoreOp[] = [del('outbox', f.clientMsgId)];
-      if (!exists) ops.push(put('messages', rec));
+      if (!exists) {
+        ops.push(put('messages', rec));
+        rx = await this.applyReactions(chat, [rec], new Set()); // my own reaction echo (the row is deduplicated when the server sends it back)
+        ops.push(...rx.ops);
+      }
       let next: ChatRecord = { ...chat, serverLastSeq: Math.max(chat.serverLastSeq, f.seq) };
       next.cursor = await this.advance(f.chatId, chat.cursor, new Set([f.seq]));
       next = await this.refreshPreview(next, [rec], [f.clientMsgId]);
@@ -456,6 +492,7 @@ export class MessageService {
     if (!rec) return;
     c.events.emit('messages', { chatId: f.chatId, change: 'updated', seqs: [f.seq], clientMsgIds: [f.clientMsgId] });
     this.emitStored(f.chatId, [rec]);
+    this.emitReactions(f.chatId, rx.changed);
     c.emitChats(f.chatId);
     this.scheduleGap(f.chatId);
     void this.trySeal(f.chatId);
@@ -477,6 +514,21 @@ export class MessageService {
         const delay = c.o.sendRetryMs ?? FLUSH_RETRY_MS;
         this.retryAt.set(ref, c.now() + delay);
         this.scheduleFlush(delay);
+      } else if (ob.body.t === 'reaction') {
+        // refused for good: no UI to retry it, so it is dropped and the view reverts to the stored state
+        try {
+          await c.locks.run(ob.chatId, async () => {
+            if (!c.outbox.has(ref)) return;
+            await c.apply([del('outbox', ref)]);
+            c.outbox.delete(ref);
+          });
+        } finally {
+          this.inflight.delete(ref);
+          this.retryAt.delete(ref);
+        }
+        this.emitReactions(ob.chatId, [ob.body.id]);
+        c.events.emit('error', { code: 'REACTION_FAILED', message: `server refused a reaction (${f.code})`, chatId: ob.chatId });
+        this.kick();
       } else {
         // Stay "in flight" until the in-memory state says failed: a flush running during the write below must not send the refused frame again.
         try {
@@ -745,13 +797,14 @@ export class MessageService {
     }
     recs.sort((a, b) => a.seq - b.seq);
     const dx = await this.applyDeletes(chat, recs); // tombstones recs in place; extra rows (already stored targets) come back as ops
+    const rx = await this.applyReactions(chat, recs, dx.dropSeqs);
     let next: ChatRecord = { ...chat };
     next.cursor = await this.advance(chat.chatId, chat.cursor, new Set(recs.map((r) => r.seq)));
     for (const r of recs) if (!r.outgoing && r.seq > chat.readSeq) next.unread += weight(r);
     next.unread = Math.max(0, next.unread + dx.unread);
     next = await this.refreshPreview(next, recs, doneOutbox, dx.removed.length ? { drop: dx.dropSeqs, deep: true } : undefined);
     for (const r of recs) ops.push(put('messages', r));
-    ops.push(...dx.ops);
+    ops.push(...dx.ops, ...rx.ops);
     for (const p of refs) ops.push(put('pending', p));
     ops.push(put('chats', next));
     await c.apply(ops); // store-then-ack: nothing is acked before this commit
@@ -765,6 +818,7 @@ export class MessageService {
     effects.push(() => {
       c.events.emit('messages', { chatId: chat.chatId, change: 'added', seqs: recs.map((r) => r.seq), clientMsgIds: recs.map((r) => r.clientMsgId) });
       this.emitDeleted(chat.chatId, 'all', dx.removed);
+      this.emitReactions(chat.chatId, rx.changed);
       this.emitStored(chat.chatId, okRecs);
       c.emitChats(chat.chatId);
       this.scheduleAck(chat.chatId);
@@ -919,12 +973,13 @@ export class MessageService {
         );
       }
       const dx = await this.applyDeletes(chat, resolved);
+      const rx = await this.applyReactions(chat, resolved, dx.dropSeqs);
       let delta = dx.unread;
       for (const rec of resolved) {
         if (rec.seq > chat.readSeq) delta += weight(rec) - 1;
         ops.push(put('messages', rec), del('pending', chatId, rec.seq));
       }
-      ops.push(...dx.ops);
+      ops.push(...dx.ops, ...rx.ops);
       if (!resolved.length && !ops.length) return;
       ops.push(...chainOps);
       let next: ChatRecord = { ...chat, unread: Math.max(0, chat.unread + delta) };
@@ -937,6 +992,7 @@ export class MessageService {
       effects.push(() => {
         c.events.emit('messages', { chatId, change: 'updated', seqs: [...resolved.map((r) => r.seq), ...dx.removed.map((r) => r.seq)], clientMsgIds: [...resolved.map((r) => r.clientMsgId), ...dx.removed.map((r) => r.clientMsgId)] });
         this.emitDeleted(chatId, 'all', dx.removed);
+        this.emitReactions(chatId, rx.changed);
         this.emitStored(chatId, ok);
         c.emitChats(chatId);
       });
@@ -1068,22 +1124,103 @@ export class MessageService {
       }
     }
     if (dirty) {
-      const now = c.now();
-      const per = new Map<string, number>();
-      const kept: DeleteIntent[] = [];
-      for (let k = intents.length - 1; k >= 0; k--) {
-        const x = intents[k]!;
-        const n = per.get(x.device) ?? 0;
-        if (now - x.ts > INTENT_MAX_AGE_MS || n >= INTENT_PER_DEVICE) continue;
-        per.set(x.device, n + 1);
-        kept.push(x);
-      }
-      kept.reverse();
-      if (kept.length > INTENT_PER_CHAT) kept.splice(0, kept.length - INTENT_PER_CHAT);
+      const kept = boundIntents(intents, c.now());
       fx.ops.push(kept.length ? put('meta', { key: intentKey(chat.chatId), value: kept }) : del('meta', intentKey(chat.chatId)));
     }
     if (fx.dropSeqs.size) fx.ops.push(await this.idxLogOp(chat.chatId, [...fx.dropSeqs]));
     return fx;
+  }
+
+  /** Slot update with last-writer-wins on (at, seq); null = nothing changes. A removal is kept as a slot with e '' so an older late reaction cannot bring it back. */
+  private withSlot(t: MessageRecord, u: string, e: string, at: number, s: number): MessageRecord | null {
+    const cur = t.reactions ?? [];
+    const i = cur.findIndex((x) => x.u === u);
+    let next: ReactionSlot[];
+    if (i >= 0) {
+      if (!newer(at, s, cur[i]!)) return null;
+      next = cur.slice();
+      next[i] = { u, e, at, s };
+    } else {
+      next = cur.slice();
+      if (next.length >= MAX_SLOTS) {
+        // full: make room by evicting the oldest cleared slot; otherwise the new user is ignored
+        let v = -1;
+        for (let k = 0; k < next.length; k++) if (next[k]!.e === '' && (v < 0 || next[k]!.at < next[v]!.at)) v = k;
+        if (v < 0) return null;
+        next.splice(v, 1);
+      }
+      next.push({ u, e, at, s });
+    }
+    return { ...t, reactions: next };
+  }
+
+  /**
+   * Received (or late-decrypted) rows `recs`: applies the reaction messages among them to their targets and stored reaction intents to the
+   * targets among them. Same authorization as deletes: same chat (lookups are per chat), target ok, not deleted, reactable, and the target's real author == body.from.
+   * Batch members are replaced IN PLACE; stored targets come back as ops. `skip`: stored seqs tombstoned by applyDeletes in this same step (their put is already in the ops).
+   */
+  private async applyReactions(chat: ChatRecord, recs: MessageRecord[], skip: Set<number>): Promise<{ ops: StoreOp[]; changed: string[] }> {
+    const c = this.c;
+    const out: { ops: StoreOp[]; changed: string[] } = { ops: [], changed: [] };
+    const rxs = recs.filter((r) => r.state === 'ok' && r.body?.t === 'reaction').sort((a, b) => a.seq - b.seq);
+    const targets = recs.some((r) => r.state === 'ok' && !r.deleted && REACTABLE.has(r.kind));
+    if (!rxs.length && !targets) return out;
+    let intents = (await c.store.getMeta<ReactionIntent[]>(rxIntentKey(chat.chatId))) ?? [];
+    let dirty = false;
+    const index = new Map(recs.map((r, i) => [r.clientMsgId, i] as const));
+    const stored = new Map<string, MessageRecord>(); // stored targets changed in this step (later reactions build on the earlier result)
+    const changed = new Set<string>();
+    for (const r of rxs) {
+      const b = r.body as { id: string; from: string; e: string; at: number };
+      const i = index.get(b.id);
+      const t: MessageRecord | undefined = i !== undefined ? recs[i] : (stored.get(b.id) ?? (await c.store.findMessageByClientId(chat.chatId, b.id)));
+      if (t && i === undefined && skip.has(t.seq)) continue;
+      if (t && t.seq === r.seq) continue;
+      if (!t || t.state === 'pending-decrypt') {
+        // target unknown yet (or its real author is not verified yet): remember the newest per (id, user), check when it shows up
+        const k = intents.findIndex((x) => x.id === b.id && x.userId === r.senderUserId);
+        const it: ReactionIntent = { id: b.id, from: b.from, userId: r.senderUserId, device: r.senderDevice, e: b.e, at: b.at, seq: r.seq, ts: r.ts };
+        if (k < 0) intents = [...intents, it];
+        else if (newer(b.at, r.seq, { at: intents[k]!.at, s: intents[k]!.seq })) intents = [...intents.slice(0, k), ...intents.slice(k + 1), it];
+        dirty = true;
+        continue;
+      }
+      if (t.state !== 'ok' || t.deleted || !REACTABLE.has(t.kind) || t.senderUserId !== b.from) continue;
+      const n = this.withSlot(t, r.senderUserId, b.e, b.at, r.seq);
+      if (!n) continue;
+      changed.add(n.clientMsgId);
+      if (i !== undefined) recs[i] = n;
+      else stored.set(n.clientMsgId, n);
+    }
+    for (let i = 0; i < recs.length; i++) {
+      let t = recs[i]!;
+      if (t.state !== 'ok' || !REACTABLE.has(t.kind) || !intents.some((x) => x.id === t.clientMsgId)) continue;
+      const hit = intents.filter((x) => x.id === t.clientMsgId);
+      intents = intents.filter((x) => x.id !== t.clientMsgId); // the target is known now: every intent for it is spent, valid or forged
+      dirty = true;
+      if (t.deleted) continue;
+      hit.sort((a, b) => a.at - b.at || a.seq - b.seq);
+      for (const x of hit) {
+        if (x.from !== t.senderUserId) continue;
+        const n = this.withSlot(t, x.userId, x.e, x.at, x.seq);
+        if (n) {
+          t = n;
+          changed.add(t.clientMsgId);
+        }
+      }
+      recs[i] = t;
+    }
+    for (const t of stored.values()) out.ops.push(put('messages', t));
+    if (dirty) {
+      const kept = boundIntents(intents, c.now());
+      out.ops.push(kept.length ? put('meta', { key: rxIntentKey(chat.chatId), value: kept }) : del('meta', rxIntentKey(chat.chatId)));
+    }
+    out.changed = [...changed];
+    return out;
+  }
+
+  private emitReactions(chatId: string, ids: string[]): void {
+    if (ids.length) this.c.events.emit('reactions', { chatId, clientMsgIds: ids });
   }
 
   private async classify(chatId: string, ids: string[], mode: 'me' | 'all'): Promise<{ results: Map<string, DeleteOutcome>; good: MessageRecord[] }> {
@@ -1097,7 +1234,7 @@ export class MessageService {
         continue;
       }
       const r = await c.store.findMessageByClientId(chatId, id);
-      if (!r || r.deleted || r.kind === 'delete') results.set(id, 'not-found');
+      if (!r || r.deleted || r.kind === 'delete' || r.kind === 'reaction') results.set(id, 'not-found');
       else if (r.state !== 'ok' || !DELETABLE.has(r.kind)) results.set(id, 'not-deletable');
       else if (mode === 'all' && !(r.outgoing && r.senderDevice === c.session.deviceId)) results.set(id, 'not-own');
       else good.push(r);
@@ -1165,6 +1302,38 @@ export class MessageService {
     return [...new Set(ids)].map((clientMsgId) => ({ clientMsgId, outcome: results.get(clientMsgId) ?? 'not-found' }));
   }
 
+  private rxQueue: Promise<unknown> = Promise.resolve();
+
+  /** Set (emoji) or clear (null) my reaction on a message. Calls are serialised so `at` is strictly increasing per target. */
+  setReaction(chatId: string, clientMsgId: string, emoji: string | null): Promise<ReactionOutcome> {
+    const p = this.rxQueue.then(() => this.setReactionNow(chatId, clientMsgId, emoji));
+    this.rxQueue = p.catch(() => undefined);
+    return p;
+  }
+
+  private async setReactionNow(chatId: string, clientMsgId: string, emoji: string | null): Promise<ReactionOutcome> {
+    const c = this.c;
+    if (!isUuid(clientMsgId) || (emoji !== null && !(typeof emoji === 'string' && REACTIONS_KNOWN.has(emoji)))) throw new EngineError('BAD_ARGUMENT', 'bad reaction arguments');
+    const chat = c.chats.get(chatId);
+    if (!chat) throw new EngineError('NOT_FOUND', 'unknown chat');
+    if (c.session.state === 'unregistered') throw new EngineError('NOT_REGISTERED');
+    if (!c.isActive()) throw new EngineError('PASSIVE_TAB');
+    if (chat.state !== 'active') throw new EngineError('CHAT_CLOSED');
+    if (c.outbox.get(clientMsgId)?.chatId === chatId) return 'not-sent';
+    const t = await c.store.findMessageByClientId(chatId, clientMsgId);
+    if (!t || t.kind === 'delete' || t.kind === 'reaction') return 'not-found';
+    if (t.state !== 'ok' || t.deleted || !REACTABLE.has(t.kind)) return 'not-reactable';
+    const me = c.session.userId;
+    const queued = this.pendingReactions(chatId).get(clientMsgId);
+    const own = t.reactions?.find((x) => x.u === me);
+    const want = emoji ?? '';
+    if ((queued ? queued.e : (own?.e ?? '')) === want) return 'unchanged';
+    const at = Math.max(c.now(), (own?.at ?? -1) + 1, (queued?.at ?? -1) + 1);
+    await this.enqueue(chatId, { v: 1, t: 'reaction', id: clientMsgId, from: t.senderUserId, e: want, at });
+    this.emitReactions(chatId, [clientMsgId]);
+    return 'queued';
+  }
+
   /** Newest-first rows that the UI may show (no delete-for-me rows, no delete control messages), `n + 1` at most when more exist. */
   private async visibleDesc(chatId: string, beforeSeq: number | undefined, n: number): Promise<{ rows: MessageRecord[]; hasMore: boolean }> {
     const out: MessageRecord[] = [];
@@ -1172,7 +1341,7 @@ export class MessageService {
     for (;;) {
       const rows = await this.c.store.queryMessages(chatId, { beforeSeq: before, limit: n + 1, order: 'desc' });
       for (const r of rows) {
-        if (r.deleted === 'me' || r.kind === 'delete') continue;
+        if (r.deleted === 'me' || r.kind === 'delete' || r.kind === 'reaction') continue;
         out.push(r);
         if (out.length > n) return { rows: out, hasMore: true };
       }
@@ -1311,9 +1480,45 @@ export class MessageService {
 
   // ---- views ------------------------------------------------------------------------------------------
 
-  private view(rec: MessageRecord): MessageView {
+  /** My newest queued reaction per target (highest ordinal wins): the display overlay while the send is in flight. */
+  private pendingReactions(chatId: string): Map<string, { e: string; at: number; ordinal: number }> {
+    const m = new Map<string, { e: string; at: number; ordinal: number }>();
+    for (const o of this.c.outbox.chatItems(chatId)) {
+      if (o.body.t !== 'reaction') continue;
+      const cur = m.get(o.body.id);
+      if (!cur || o.ordinal > cur.ordinal) m.set(o.body.id, { e: o.body.e, at: o.body.at, ordinal: o.ordinal });
+    }
+    return m;
+  }
+
+  private reactionFields(rec: MessageRecord, ov: Map<string, { e: string; at: number; ordinal: number }>): Pick<MessageView, 'reactions' | 'myReaction'> {
+    const me = this.c.session.userId;
+    let slots = rec.reactions ?? [];
+    // a queued reaction is shown only while it is newer than my stored slot (an older one that is still being retried must not cover a newer confirmed one)
+    const queued = ov.get(rec.clientMsgId);
+    const stored = slots.find((x) => x.u === me);
+    const mine = queued && (!stored || queued.at > stored.at) ? queued : undefined;
+    if (!slots.length && !mine) return {};
+    if (mine) slots = [...slots.filter((x) => x.u !== me), { u: me, e: mine.e, at: mine.at, s: Number.MAX_SAFE_INTEGER }];
+    const groups = new Map<string, { emoji: string; userIds: string[]; mine: boolean; first: number }>();
+    for (const x of [...slots].sort((a, b) => a.at - b.at || a.s - b.s)) {
+      if (!x.e) continue;
+      let g = groups.get(x.e);
+      if (!g) groups.set(x.e, (g = { emoji: x.e, userIds: [], mine: false, first: x.at }));
+      g.userIds.push(x.u);
+      if (x.u === me) g.mine = true;
+    }
+    const out: Pick<MessageView, 'reactions' | 'myReaction'> = {};
+    if (groups.size) out.reactions = [...groups.values()].sort((a, b) => b.userIds.length - a.userIds.length || a.first - b.first).map(({ emoji, userIds, mine: m }) => ({ emoji, userIds, mine: m }));
+    const own = mine ? mine.e : slots.find((x) => x.u === me)?.e;
+    if (own) out.myReaction = { emoji: own, pending: !!mine };
+    return out;
+  }
+
+  private view(rec: MessageRecord, ov: Map<string, { e: string; at: number; ordinal: number }>): MessageView {
     const members = [...(this.c.members.get(rec.chatId)?.values() ?? [])];
     return {
+      ...this.reactionFields(rec, ov),
       key: `${rec.chatId}:${rec.seq}`,
       chatId: rec.chatId,
       seq: rec.seq,
@@ -1335,7 +1540,7 @@ export class MessageService {
   }
 
   private outboxViews(chatId: string): MessageView[] {
-    return this.c.outbox.chatItems(chatId).filter((o) => o.body.t !== 'delete').map((o) => this.outboxView(o));
+    return this.c.outbox.chatItems(chatId).filter((o) => o.body.t !== 'delete' && o.body.t !== 'reaction').map((o) => this.outboxView(o));
   }
 
   async loadLatest(chatId: string, n: number): Promise<MessagePage> {
@@ -1346,7 +1551,8 @@ export class MessageService {
     const { rows, hasMore } = await this.visibleDesc(chatId, undefined, n);
     const kept = rows.slice(0, n);
     const ids = new Set(kept.map((r) => r.clientMsgId));
-    const stored = kept.reverse().map((r) => this.view(r));
+    const ov = this.pendingReactions(chatId);
+    const stored = kept.reverse().map((r) => this.view(r, ov));
     return { messages: [...stored, ...pending.filter((p) => !ids.has(p.clientMsgId))], hasMore };
   }
 
@@ -1354,16 +1560,17 @@ export class MessageService {
     if (!this.c.chats.has(chatId)) throw new EngineError('NOT_FOUND');
     if (typeof clientMsgId !== 'string' || clientMsgId.length > 64) return null;
     const ob = this.c.outbox.get(clientMsgId);
-    if (ob && ob.chatId === chatId && ob.body.t !== 'delete') return this.outboxView(ob);
+    if (ob && ob.chatId === chatId && ob.body.t !== 'delete' && ob.body.t !== 'reaction') return this.outboxView(ob);
     const r = await this.c.store.findMessageByClientId(chatId, clientMsgId);
-    if (!r || r.deleted === 'me' || r.kind === 'delete') return null;
-    return this.view(r);
+    if (!r || r.deleted === 'me' || r.kind === 'delete' || r.kind === 'reaction') return null;
+    return this.view(r, this.pendingReactions(chatId));
   }
 
   async loadBefore(chatId: string, beforeSeq: number, n: number): Promise<MessagePage> {
     if (!this.c.chats.has(chatId)) throw new EngineError('NOT_FOUND');
     const { rows, hasMore } = await this.visibleDesc(chatId, beforeSeq, n);
-    return { messages: rows.slice(0, n).reverse().map((r) => this.view(r)), hasMore };
+    const ov = this.pendingReactions(chatId);
+    return { messages: rows.slice(0, n).reverse().map((r) => this.view(r, ov)), hasMore };
   }
 
   async setDraft(chatId: string, text: string): Promise<void> {

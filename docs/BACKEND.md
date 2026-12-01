@@ -83,6 +83,7 @@ Client frames must be preceded by `hello` (otherwise `error not_ready`), except 
 | `dm_ack` | `ids:[int]` | deletes own `device_messages` |
 | `sync_more` | `chatId, afterSeq` | next page |
 | `send_dm` | `toDevice, chatId, payload` | stored until acked; both ends must be active members of `chatId`; max 1000 pending per recipient (`queue_full`); no success frame (errors only) |
+| `typing` | `chatId` | ephemeral "I am typing" relay to the peer of a DIRECT chat (ADR-004); never stored, never answered: not a member / a group / either side hides presence / bad id = dropped silently; at most 1 per second per socket (faster ones are dropped, no strike) |
 | `call` | `toUser, callId(<=64), blob` | ephemeral relay, never stored; sender and `toUser` must share an active chat (`forbidden`); offline peer = silently dropped (no presence leak) |
 | `ping` | | -> `pong` |
 
@@ -99,6 +100,7 @@ Client frames must be preceded by `hello` (otherwise `error not_ready`), except 
 | `member` | `chatId, op:"join"\|"leave"\|"removed"\|"promoted", userId, deviceBundle?, joinProof?, invitedBy?` |
 | `call` | `fromUser, fromDevice, callId, blob` |
 | `presence` | `userId, online, lastSeenAt\|null` (see Presence above) |
+| `typing` | `chatId, userId` (ADR-004): the direct-chat peer is typing; ephemeral, only to live connections of a peer for whom both sides show presence |
 | `error` | `code, ref?` : `bad_frame, bad_request, not_ready, unknown_frame, not_member, conflict, too_large, invalid_cursor, queue_full, forbidden, rate_limited, internal` |
 | `pong` | |
 

@@ -13,11 +13,13 @@ import { openDeleteChatDialog } from '../chats/rowMenu';
 import { ar } from '../chats/archiveStrings';
 import { isUnreachable } from '../chats/ConnBar';
 import { usePresenceText } from './usePresenceText';
+import { Lazy } from '../../ui/Lazy';
 import { Marquee } from '../../ui/Marquee';
 import { PresenceAvatar } from '../../ui/PresenceAvatar';
 import { MessageList } from './MessageList';
 import { MovedNotice } from './MovedNotice';
 import { PendingNotice } from './PendingNotice';
+import { clearSelection, isSelecting } from './selection';
 
 export function isVerified(chat: ChatSummary): boolean {
   const others = chat.members.filter((m) => !m.self && !m.left);
@@ -46,8 +48,13 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
     return () => engine.setOpenChat(null);
   }, [chatId, active]);
 
+  useEffect(() => {
+    if (!active) clearSelection(chatId); // a chat that is no longer the open one must not keep a selection (and its decrypted views)
+    return () => clearSelection(chatId);
+  }, [chatId, active]);
+
   const peer = chat && chat.kind === 'direct' && chat.state === 'active' ? chat.members.find((m) => !m.self && !m.left)?.userId : undefined;
-  const presence = usePresenceText(peer);
+  const presence = usePresenceText(peer, chatId);
 
   if (!chat) return <div class="chatview" />;
   const title = chat.title ?? t('chats.untitled');
@@ -67,6 +74,9 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
 
   return (
     <section class="chatview" aria-label={title}>
+      {isSelecting(chatId) ? (
+        <Lazy load={() => import('./SelectionBar')} pick={(m) => m.SelectionBar} chatId={chatId} />
+      ) : (
       <header class="bar chat-bar">
         <button type="button" class="icon-btn back" aria-label={t('common.back')} onClick={() => goBack('/')}>
           <IconBack />
@@ -95,6 +105,7 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
           </button>
         )}
       </header>
+      )}
       <div class="chat-body">
         {chat.state === 'active' || chat.lastMessage ? <MessageList key={chatId} chat={chat} apiRef={api} /> : <div class="vl" />}
         {chat.waitingForJoin && !closed && parse(path.value).name === 'chat' && (
@@ -123,7 +134,7 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
           </button>
         </div>
       ) : (
-        <Composer key={chatId} chatId={chatId} initialDraft={chat.draft} onSent={() => api.current?.scrollToBottom(true)} />
+        <Composer key={chatId} chatId={chatId} initialDraft={chat.draft} onSent={() => api.current?.scrollToBottom(true)} focusOnOpen={active && parse(path.value).name === 'chat'} />
       )}
     </section>
   );

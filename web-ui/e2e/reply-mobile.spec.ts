@@ -6,7 +6,7 @@ test('mobile: swipe right on a bubble starts a reply; the emoji button keeps the
   await send(a, 'swipe me');
   const msg = b.page.locator('.msg', { has: b.page.locator('.text', { hasText: /^swipe me$/ }) });
   await expect(msg).toBeVisible();
-  await expect(msg.locator('.msg-more')).toHaveCount(1);
+  await expect(msg.locator('.bubble.can-act')).toHaveCount(1);
   // touch pointer events straight on the bubble (Playwright has no swipe primitive)
   await msg.locator('.bubble').evaluate(async (el) => {
     const r = el.getBoundingClientRect();

@@ -68,4 +68,22 @@ describe('Composer', () => {
     fireEvent.keyDown(box, { key: 'Enter' });
     expect(sendText).not.toHaveBeenCalled();
   });
+  it('focuses the field when the chat opens with a fine pointer (caret after the draft)', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    mk();
+    render(<Composer chatId="c" initialDraft="abc" onSent={() => undefined} focusOnOpen />);
+    const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(document.activeElement).toBe(box);
+    expect(box.selectionStart).toBe(3);
+  });
+  it('does not focus on touch devices (the keyboard would pop up) nor while the chat is covered', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false }));
+    mk();
+    const a = render(<Composer chatId="c" initialDraft="" onSent={() => undefined} focusOnOpen />);
+    expect(document.activeElement).not.toBe(screen.getByRole('textbox'));
+    a.unmount();
+    vi.stubGlobal('matchMedia', () => ({ matches: true }));
+    render(<Composer chatId="c" initialDraft="" onSent={() => undefined} focusOnOpen={false} />);
+    expect(document.activeElement).not.toBe(screen.getByRole('textbox'));
+  });
 });

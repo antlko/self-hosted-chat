@@ -10,7 +10,7 @@ import { autogrow, hasFinePointer, isEnterSend, maxHeightPx, supportsFieldSizing
 import { EmojiButton } from './EmojiButton';
 
 /** Message input pill. Per-chat drafts live in the engine. Slots: `composerLeft` (attach) and `composerRight` (mic, shown only while empty); an empty slot renders nothing. */
-export function Composer({ chatId, initialDraft, onSent }: { chatId: string; initialDraft: string; onSent: () => void }) {
+export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: { chatId: string; initialDraft: string; onSent: () => void; focusOnOpen?: boolean }) {
   const ta = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   const draftTimer = useRef(0);
@@ -28,6 +28,14 @@ export function Composer({ chatId, initialDraft, onSent }: { chatId: string; ini
       void attempt(() => engine.setDraft(chatId, el.value)).catch(() => undefined);
     };
   }, [chatId]);
+
+  // Desktop (mouse / trackpad): the field is ready to type as soon as the chat is shown. Never on a touch device: it would pop the keyboard up.
+  useEffect(() => {
+    if (!focusOnOpen || !hasFinePointer()) return;
+    const el = ta.current!;
+    el.focus({ preventScroll: true });
+    el.setSelectionRange(el.value.length, el.value.length);
+  }, [chatId, focusOnOpen]);
 
   useEffect(() => {
     if (hasText) setBtn('in');
@@ -68,6 +76,7 @@ export function Composer({ chatId, initialDraft, onSent }: { chatId: string; ini
     const el = ta.current!;
     const has = el.value.trim().length > 0;
     if (has !== hasText) setHasText(has);
+    if (has && typeof engine.notifyTyping === 'function') engine.notifyTyping(chatId);
     if (!fieldSizing.current) autogrow(el, maxHeightPx());
     clearTimeout(draftTimer.current);
     draftTimer.current = window.setTimeout(() => void attempt(() => engine.setDraft(chatId, el.value)).catch(() => undefined), 500);

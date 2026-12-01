@@ -105,6 +105,8 @@ export interface MessageRecord {
   /** Tombstone: content erased (body null, kind 'unknown'), the row stays so the seq is still deduplicated and a replay cannot resurrect it.
    *  'all' = deleted for everyone (shown as "Message deleted"); 'me' = deleted on this device only (hidden). */
   deleted?: 'me' | 'all';
+  /** Reactions on this message, one slot per reacting user (`u`); `e` '' = removed (kept so an older late reaction cannot bring it back), `at` = sender clock, `s` = seq of the reaction message. At most 256 slots. Sealed at rest with the body. */
+  reactions?: { u: string; e: string; at: number; s: number }[];
 }
 
 export interface PendingRef {

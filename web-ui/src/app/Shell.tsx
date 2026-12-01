@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { ChatList } from '../features/chats/ChatList';
-import { NewChat } from '../features/chats/NewChat';
 import { Resizer, applyWidth } from '../features/chats/Resizer';
 import { loadWidth } from '../features/chats/sidebarWidth';
 import { ChatView } from '../features/messages/ChatView';
@@ -22,7 +21,7 @@ const isScreen = (r: Route): r is ScreenRoute => r.name !== 'home' && r.name !==
 function renderScreen(r: ScreenRoute) {
   switch (r.name) {
     case 'new':
-      return <NewChat />;
+      return <Lazy load={() => import('../features/chats/NewChat')} pick={(m) => m.NewChat} />;
     case 'settings':
       return <Lazy load={() => import('../features/settings/Settings')} pick={(m) => m.Settings} />;
     case 'archive':
