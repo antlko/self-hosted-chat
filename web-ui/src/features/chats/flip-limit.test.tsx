@@ -1,4 +1,4 @@
-import { render } from '@testing-library/preact';
+import { cleanup, render } from '@testing-library/preact';
 import { describe, expect, it } from 'vitest';
 import { chats, lockCleanup } from '../../app/state';
 import type { ChatSummary } from '../../engine';
@@ -22,5 +22,9 @@ describe('chat list FLIP', () => {
     expect(reads).toBeGreaterThan(0);
     expect(reads).toBeLessThanOrEqual(2 * 40);
     expect((document.querySelector('li[data-id="c5"]') as HTMLElement).style.transition).toContain('transform');
+    // Unmount now and let preact's deferred effect flush (RAF or a 100 ms timer) run while jsdom is still alive. On a slow runner it fired
+    // after the environment was torn down ("removeEventListener is not defined") and failed the whole run as an unhandled error.
+    cleanup();
+    await new Promise((r) => setTimeout(r, 150));
   });
 });
