@@ -167,6 +167,10 @@ test('reply: tapping a quote of a message far outside the loaded window jumps to
   await send(a, 'late answer');
   await expect(a.page.locator('.msg .text').last()).toHaveText('late answer');
 
+  // B has read everything before the reload (read marks trail a 300-message burst on a slow runner): a chat with unread messages opens
+  // at the "New messages" divider, not at the newest rows, which is a different scenario
+  await expect(msgOf(b, 'late answer')).toBeVisible({ timeout: 60_000 });
+  await expect(b.page.locator('.row .badge')).toHaveCount(0, { timeout: 60_000 });
   // B reloads: the window is only the newest rows, the target is ~300 messages above
   await b.page.reload();
   await expect(msgOf(b, 'late answer')).toBeVisible({ timeout: 60_000 });

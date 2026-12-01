@@ -4,12 +4,18 @@ import { createInvite, expect, joinViaLink, newUser, setupAdmin, test } from './
 /** The recovery screen is reached after 3 clean "401 invalid_credentials" logins (the websocket backoff spaces them): allow for it. */
 const GONE = { timeout: 45_000 };
 
-/** A wiped device is a real first run: after registering, browsers that can show notifications ask once (WebKit does); answer "Not now". */
+/**
+ * A wiped device is a real first run: after registering, the one-time steps come back, each with its own "Not now"
+ * ("Protect this app" everywhere, the notification question where the browser can show notifications, e.g. WebKit). Answer all of them.
+ */
 async function chatList(page: Page): Promise<void> {
   const notNow = page.getByRole('button', { name: 'Not now' });
   const list = page.getByRole('button', { name: 'New chat' });
-  await expect(notNow.or(list)).toBeVisible({ timeout: 30_000 });
-  if (await notNow.isVisible()) await notNow.click();
+  for (let step = 0; step < 4; step++) {
+    await expect(notNow.or(list)).toBeVisible({ timeout: 30_000 });
+    if (await list.isVisible()) return;
+    await notNow.click();
+  }
   await expect(list).toBeVisible({ timeout: 30_000 });
 }
 
