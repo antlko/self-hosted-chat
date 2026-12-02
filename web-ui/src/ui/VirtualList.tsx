@@ -48,6 +48,8 @@ const GLIDE_ROWS = 40;
 const GLIDE_VH_MAX = 160;
 /** A wheel / momentum scroll counts as running this long after its last scroll event. */
 const SCROLLING_MS = 150;
+/** A scroll event this soon after user input counts as the user's, whatever the layout did. */
+const INPUT_MS = 400;
 
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const nativeAnchoring = (): boolean => typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
@@ -69,6 +71,10 @@ interface S {
   vh: number;
   glideItems: unknown;
   glideVh: number;
+  /** scrollHeight at our last write / scroll event: a scroll event with a different one was caused by layout, not by the user. */
+  sh: number;
+  /** Last wheel / touch / key / pointer input on the list. */
+  input: number;
 }
 
 export function VirtualList<T>(props: VListProps<T>) {
@@ -91,6 +97,8 @@ export function VirtualList<T>(props: VListProps<T>) {
       vh: 0,
       glideItems: null,
       glideVh: 0,
+      sh: 0,
+      input: 0,
     };
   }
   const s = sref.current;
@@ -102,6 +110,7 @@ export function VirtualList<T>(props: VListProps<T>) {
     if (Math.abs(el.scrollTop - top) < 0.5) return;
     el.scrollTop = top;
     s.expect = el.scrollTop; // the browser clamps: remember what it kept
+    s.sh = el.scrollHeight;
   };
   const pin = (el: HTMLElement): void => write(el, Math.max(0, el.scrollHeight - el.clientHeight));
 
@@ -223,16 +232,30 @@ export function VirtualList<T>(props: VListProps<T>) {
       s.lastScroll = performance.now();
       if (s.expect !== null && Math.abs(el.scrollTop - s.expect) < 1) {
         s.expect = null; // our own write
+      } else if (s.stuck && !s.smooth && !s.target && el.scrollHeight !== s.sh && performance.now() - s.input > INPUT_MS) {
+        // not ours and not the user's: the content grew / shrank (image, content-visibility estimate) and the browser moved scrollTop (anchoring,
+        // clamping). Staying stuck is the point: put the bottom edge back instead of letting it count as "scrolled away".
+        s.expect = null;
+        pin(el);
       } else {
         s.expect = null;
         s.target = null; // the user took over
         if (!s.smooth) s.stuck = el.scrollHeight - el.scrollTop - el.clientHeight < STUCK_PX;
         recordAnchor(el);
       }
+      s.sh = el.scrollHeight;
       propsRef.current.onViewport?.(viewport(el));
     };
+    const onInput = () => {
+      s.input = performance.now();
+    };
+    const inputs = ['wheel', 'touchstart', 'touchmove', 'pointerdown', 'keydown'] as const;
     el.addEventListener('scroll', onScroll, { passive: true });
-    return () => el.removeEventListener('scroll', onScroll);
+    for (const n of inputs) el.addEventListener(n, onInput, { passive: true });
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      for (const n of inputs) el.removeEventListener(n, onInput);
+    };
   }, []);
 
   // ---- later size changes (images, fonts, rows rendered by content-visibility, the keyboard): no state, only a scroll correction ----
@@ -252,7 +275,25 @@ export function VirtualList<T>(props: VListProps<T>) {
     ro.observe(el);
     const inner = el.firstElementChild;
     if (inner) ro.observe(inner);
+    // things the observers can miss: an image that finished loading, a web font, rotation / the on-screen keyboard (visual viewport)
+    const kick = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(() => {
+        raf = 0;
+        settle(el);
+        propsRef.current.onViewport?.(viewport(el));
+      });
+    };
+    el.addEventListener('load', kick, true);
+    window.addEventListener('resize', kick);
+    window.addEventListener('orientationchange', kick);
+    window.visualViewport?.addEventListener('resize', kick);
+    void document.fonts?.ready.then(kick);
     return () => {
+      el.removeEventListener('load', kick, true);
+      window.removeEventListener('resize', kick);
+      window.removeEventListener('orientationchange', kick);
+      window.visualViewport?.removeEventListener('resize', kick);
       ro.disconnect();
       if (raf) cancelAnimationFrame(raf);
     };

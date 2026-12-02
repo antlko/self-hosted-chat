@@ -15,7 +15,8 @@ export function PhotoPlaceholder({ msg }: { msg: MessageView }) {
 export function Grid({ b, render }: { b: PhotoBody; render: (it: PhotoItem, i: number) => ComponentChildren }) {
   const items = itemsOf(b);
   const n = items.length;
-  const ratio = n === 1 ? Math.max(0.6, Math.min(1.8, b.w / b.h)) : 1;
+  const raw = b.w / b.h;
+  const ratio = n === 1 && Number.isFinite(raw) && raw > 0 ? Math.max(0.6, Math.min(1.8, raw)) : 1;
   return (
     <div class={`pb pb-${n > 4 ? 'many' : n}${b.caption ? ' has-cap' : ' no-cap'}`} style={n === 1 ? { '--r': String(ratio) } : undefined}>
       <div class="pb-grid">

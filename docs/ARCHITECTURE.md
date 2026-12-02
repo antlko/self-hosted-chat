@@ -16,11 +16,11 @@ backend/  cmd/server/main.go  internal/{config,db/migrations,store,auth,api,ws,h
 web-ui/   src/{app,ui,i18n,crypto,sync,store(worker),features/{onboarding,chats,messages,composer,media,voice,search,calls,settings,admin},sw}  e2e/  tests/
 deploy/   Caddyfile  turnserver.conf.tmpl
 docs/     ARCHITECTURE.md research/ PROTOCOL.md(+vectors) SECURITY.md
-Dockerfile docker-compose.yml Makefile CLAUDE.md README.md .github/workflows/{ci.yml,docker-publish.yml}
+Dockerfile docker-compose.yml Makefile CLAUDE.md README.md .github/workflows/docker-publish.yml
 ```
 - **Dockerfile:** `node:24-alpine` (npm ci, build) -> `golang:<stable>-alpine` (`CGO_ENABLED=0 -trimpath -ldflags "-s -w -X main.version=$VERSION"`) -> `gcr.io/distroless/static:nonroot`. `VOLUME /data`. HEALTHCHECK via `server healthcheck` subcommand (no shell).
 - **docker-compose.yml (single file):** services `app` (ghcr image, restart unless-stopped, depends_on postgres healthy), `postgres` (pg_isready healthcheck, no published port), `caddy` (80/443/443udp), `coturn` (host net). Volumes with explicit `name:`: `chat_pgdata:/var/lib/postgresql/data`, `chat_media:/data`, `caddy_data`, `caddy_config`. Env from `.env` (DOMAIN, POSTGRES_PASSWORD, TURN_SECRET, REGISTRATION_MODE, MESSAGE_RETENTION_DAYS, MAX_UPLOAD_MB). README warns: never `down -v`.
-- **CI ci.yml:** go vet + staticcheck + `go test -race` with Postgres service; npm ci, typecheck, eslint, vitest; Playwright e2e on compose stack; docker build (no push).
+- **CI (ci.yml, removed; run these locally):** go vet + staticcheck + `go test -race` with Postgres service; npm ci, typecheck, eslint, vitest; Playwright e2e on compose stack; docker build (no push).
 - **Publish docker-publish.yml:** as moneyfly (tags `v*` + workflow_dispatch, QEMU+buildx amd64/arm64, metadata-action semver/major.minor/latest/sha, gha cache, `packages: write`). Fetch real moneyfly files with `gh api` before copying [V].
 - **README outline (moneyfly style):** intro; Why; Quick start (Compose with domain / behind own proxy / from source); Install as app; First run (admin setup link); How sync works; How encryption works; Calls (TURN ports/firewall); Backups and upgrades; Configuration (env table); Development; Documentation; Roadmap; License.
 

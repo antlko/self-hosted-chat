@@ -7,6 +7,8 @@ const ROW = 100;
 const clientH = 500;
 const items = Array.from({ length: 200 }, (_, i) => ({ k: `r${i}`, hdr: i % 50 === 0 }));
 let restore: (() => void)[] = [];
+/** Extra content height (an image that finished loading below the fold of the first layout). */
+let extra = 0;
 
 beforeEach(() => {
   const def = (proto: object, name: string, get: (this: HTMLElement) => number) => {
@@ -18,10 +20,11 @@ beforeEach(() => {
   def(HTMLElement.prototype, 'offsetTop', function () { return el(this) ? idx(this) * ROW : 0; });
   def(HTMLElement.prototype, 'offsetHeight', function () { return el(this) ? ROW : 0; });
   def(Element.prototype, 'clientHeight', function () { return this.classList.contains('vl') ? clientH : 0; });
-  def(Element.prototype, 'scrollHeight', function () { return this.classList.contains('vl') ? items.length * ROW : 0; });
+  def(Element.prototype, 'scrollHeight', function () { return this.classList.contains('vl') ? items.length * ROW + extra : 0; });
   function el(e: HTMLElement) { return e.dataset.k !== undefined; }
 });
 afterEach(() => {
+  extra = 0;
   restore.forEach((f) => f());
   restore = [];
   vi.unstubAllGlobals();
@@ -49,7 +52,7 @@ async function mount(initial: 'bottom' | { key: string; offset: number } = 'bott
   let top = 0;
   let writes = 0;
   const old = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop');
-  Object.defineProperty(Element.prototype, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = Math.min(Math.max(0, v), items.length * ROW - clientH); writes++; } });
+  Object.defineProperty(Element.prototype, 'scrollTop', { configurable: true, get: () => top, set: (v: number) => { top = Math.min(Math.max(0, v), items.length * ROW + extra - clientH); writes++; } });
   restore.push(() => (old ? Object.defineProperty(Element.prototype, 'scrollTop', old) : undefined));
   const r = render(ui(items));
   const el = r.container.querySelector<HTMLElement>('.vl')!;
@@ -98,6 +101,35 @@ describe('VirtualList (plain list: every item in the DOM, scroll position only w
     await tick();
     expect(v.top()).toBe(3000);
     expect(v.writes()).toBe(w);
+  });
+
+  it('re-pins to the bottom when content grows later (image load) while stuck; never once the user scrolled away', async () => {
+    const cbs: (() => void)[] = [];
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { cbs.push(cb); } observe() {} disconnect() {} });
+    const v = await mount();
+    expect(v.top()).toBe(200 * ROW - clientH);
+    extra = 300; // an image grew the last rows
+    cbs.forEach((f) => f());
+    await tick();
+    expect(v.top()).toBe(200 * ROW + 300 - clientH);
+    extra = 500; // viewport / font change reported through a window resize
+    window.dispatchEvent(new Event('resize'));
+    await tick();
+    expect(v.top()).toBe(200 * ROW + 500 - clientH);
+    await v.scrollEvent(3000); // the user leaves the bottom
+    extra = 900;
+    cbs.forEach((f) => f());
+    window.dispatchEvent(new Event('resize'));
+    await tick();
+    expect(v.top()).toBe(3000);
+  });
+
+  it('a scroll event caused by layout (content height changed, no user input) does not un-stick the list', async () => {
+    const v = await mount();
+    extra = 400;
+    await v.scrollEvent(200 * ROW - clientH - 200); // e.g. scroll anchoring moved scrollTop after the content grew
+    expect(v.api.current!.isAtBottom()).toBe(true);
+    expect(v.top()).toBe(200 * ROW + 400 - clientH);
   });
 
   it('resize observer calls never re-render rows (nothing measured into state): a flipping layout cannot spin the list', async () => {

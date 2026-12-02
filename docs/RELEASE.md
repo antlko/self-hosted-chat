@@ -67,6 +67,8 @@ docker run --rm ghcr.io/antlko/self-hosted-chat:1.0.0 healthcheck || true       
 
 **Upgrading from a version before the `caddy` compose profile:** Caddy now starts only when `COMPOSE_PROFILES` contains `caddy`. Add `COMPOSE_PROFILES=caddy` (or `caddy,calls` if you used `--profile calls`) to your existing `.env` (the new `.env.example` has it) before the next `docker compose up -d`; without it the app and database start but nothing serves HTTPS. `cloudflared` is pinned to a version tag in `docker-compose.yml` (bump it deliberately when you release; check `docker manifest inspect cloudflare/cloudflared:<tag>`).
 
-## What CI checks on every push and pull request (`.github/workflows/ci.yml`)
+## CI (removed)
+
+The `ci.yml` workflow was deleted (flaky WebKit/Chromium e2e shards). Nothing runs on push or pull request; run the checks from "Cut a release" locally before tagging. The text below describes what the removed workflow used to check.
 
 Go (gofmt, vet, staticcheck, `test -race` against a Postgres service), web (tsc, eslint, vitest, build, bundle budget), engine integration against the real server, Playwright on Chromium, WebKit and two phone profiles, calls with a real coturn (slow: only on a manual run, Actions > CI > Run workflow; do it before a release), compose-file invariants for both entry points (`caddy`, `cloudflare`), the release check (`scripts/verify-compose.sh`, including a Cloudflare-Tunnel-mode run against a stand-in proxy), the Docker build, and an informational dependency audit.

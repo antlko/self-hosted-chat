@@ -300,11 +300,17 @@
   position: relative;
   flex: 1;
   min-block-size: 0;
+  min-inline-size: 0;
   display: grid;
+  /* minmax(0, 1fr): a definite track, so the image's percent max sizes really constrain it (an auto track grows to the natural size) */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   padding: 8px;
+  overflow: hidden;
 }
 .pv-img {
+  min-inline-size: 0;
+  min-block-size: 0;
   max-inline-size: 100%;
   max-block-size: 100%;
   object-fit: contain;
@@ -494,14 +500,21 @@
 }
 .vw-img {
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
+  box-sizing: border-box;
   inline-size: 100%;
   block-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 0;
+  padding: var(--safe-t, 0px) var(--safe-r, 0px) var(--safe-b, 0px) var(--safe-l, 0px);
   transform-origin: center;
   will-change: transform;
 }
 .vw-full,
 .vw-thumb {
+  min-inline-size: 0;
+  min-block-size: 0;
   max-inline-size: 100%;
   max-block-size: 100%;
   object-fit: contain;
@@ -586,10 +599,14 @@
 }
 .pb {
   display: block;
+  box-sizing: border-box;
+  max-inline-size: 100%;
   inline-size: min(72vw, 320px);
 }
 .pb-1 {
+  /* both dimensions clamped: width <= bubble width, height <= min(60dvh, 420px) (width = height * ratio) */
   inline-size: min(72vw, 320px, calc(min(60vh, 420px) * var(--r, 1)));
+  inline-size: min(72vw, 320px, calc(min(60vh, 60dvh, 420px) * var(--r, 1)));
 }
 .pb-grid {
   display: grid;
