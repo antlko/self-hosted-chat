@@ -28,6 +28,10 @@ export interface CallState {
   endReason: EndReason | null;
   /** Local presentation only: the call never connected and we were in STUN-only (direct) mode. Not sent anywhere. */
   directFailed: boolean;
+  /** Caller: the callee's device reported that its incoming screen is showing (`ringing` signal). */
+  ringing: boolean;
+  /** Connecting for longer than SLOW_HINT_MS: the screen adds a "slow network" hint. */
+  slow: boolean;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
 }
@@ -45,6 +49,8 @@ export const IDLE: CallState = {
   facing: 'user',
   endReason: null,
   directFailed: false,
+  ringing: false,
+  slow: false,
   localStream: null,
   remoteStream: null,
 };
@@ -64,3 +70,14 @@ export const CONNECT_TIMEOUT_MS = 30_000;
 export const RECONNECT_BUDGET_MS = 30_000;
 /** A call message older than the ring timeout is history, not a ringing phone (the caller has already given up). */
 export const FRESH_MS = RING_TIMEOUT_MS;
+
+/** No `answer` this long after an offer: resend the same offer (twice: at 3 s and 6 s). */
+export const ANSWER_RESEND_MS = 3000;
+/** Caller: ICE restarts while the first connection is still checking, measured from the moment both descriptions are set. */
+export const FIRST_CONNECT_RESTART_MS: readonly number[] = [6000, 14000];
+/** ICE connected but DTLS not done after this long: one ICE restart, flagged `dtls-stuck` in the diagnostics. */
+export const DTLS_STALL_MS = 8000;
+/** Connecting for this long shows the "slow network" hint. */
+export const SLOW_HINT_MS = 5000;
+/** A duplicate `accept` makes the caller resend its offer at most this often. */
+export const OFFER_RESEND_GAP_MS = 2000;

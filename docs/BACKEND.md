@@ -76,13 +76,14 @@ Client frames must be preceded by `hello` (otherwise `error not_ready`), except 
 
 | C -> S | Fields | Notes |
 |---|---|---|
-| `hello` | `cursors:[[chatId,lastSeq],...]` | registers the connection and runs catch-up (below). The first `hello` registers first, then re-validates the session (logout/disable between upgrade and hello): a revoked session is closed with 1008 and gets no state |
+| `hello` | `cursors:[[chatId,lastSeq],...]`, optional `caps:["cs"]` (unknown caps ignored; `cs` = this connection acks `call` frames with `call_seen`, see PUSH.md) | registers the connection and runs catch-up (below). The first `hello` registers first, then re-validates the session (logout/disable between upgrade and hello): a revoked session is closed with 1008 and gets no state |
 | `send` | `chatId, clientMsgId(uuid), envelope` | tx: seq = `last_seq+1`, insert, idempotent on `(sender_device_id, client_msg_id)` |
 | `ack` | `chatId, deliveredSeq` | delivered cursor |
 | `read` | `chatId, readSeq` | read cursor (also raises delivered) |
 | `dm_ack` | `ids:[int]` | deletes own `device_messages` |
 | `sync_more` | `chatId, afterSeq` | next page |
 | `send_dm` | `toDevice, chatId, payload` | stored until acked; both ends must be active members of `chatId`; max 1000 pending per recipient (`queue_full`); no success frame (errors only) |
+| `call_seen` | `callId(1-64 of [A-Za-z0-9_.:-])` | transport ack of a received `call` frame; cancels the 2 s wake-up-push timer for that call of this user; never answered, malformed input ignored silently |
 | `typing` | `chatId` | ephemeral "I am typing" relay to the peer of a DIRECT chat (ADR-004); never stored, never answered: not a member / a group / either side hides presence / bad id = dropped silently; at most 1 per second per socket (faster ones are dropped, no strike) |
 | `call` | `toUser, callId(<=64), blob` | ephemeral relay, never stored; sender and `toUser` must share an active chat (`forbidden`); offline peer = silently dropped (no presence leak) |
 | `ping` | | -> `pong` |

@@ -34,10 +34,10 @@ export class TurnProvider {
     return this.inflight;
   }
 
-  /** Milliseconds until the current credentials should be replaced (75 % of the ttl), min 5 s. */
+  /** Milliseconds until the current credentials should be replaced (50 % of the ttl), min 5 s. */
   nextRefreshIn(): number {
     const c = this.creds;
     if (!c) return 0;
-    return Math.max(5000, c.expiresAt - this.now() - c.c.ttl * 250);
+    return Math.max(5000, c.expiresAt - this.now() - c.c.ttl * 500);
   }
 }

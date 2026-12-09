@@ -11,7 +11,7 @@ import { createFlip } from './flip';
  *  - Away from the bottom: one anchor row (first visible) keeps its place. Chromium / Firefox do that natively; the code only fixes what the
  *    browser did not (nothing is anchored at scrollTop 0, Safari has no anchoring) and never while a wheel / momentum scroll is running
  *    (writing scrollTop then resets the compositor's scroll: the "jerk").
- *  - Date headers are `position: sticky` inside one wrapper per day, so each is pushed out by the next one.
+ *  - Date headers are ordinary in-flow rows (a divider between days), one wrapper per day; they are never sticky or floating.
  */
 export interface VListApi {
   scrollToBottom(smooth?: boolean): void;
@@ -32,7 +32,7 @@ export interface VListProps<T> {
   initial: 'bottom' | { key: string; offset: number };
   apiRef?: { current: VListApi | null };
   onViewport?: (v: VListViewport) => void;
-  /** Rows for which this returns true are date headers: they stick to the top of their own day. */
+  /** Rows for which this returns true are date headers: plain in-flow day dividers (not scroll anchors). */
   isHeader?: (item: T) => boolean;
   class?: string;
   label?: string;
@@ -357,7 +357,7 @@ export function VirtualList<T>(props: VListProps<T>) {
     };
   }, []);
 
-  // ---- render: one wrapper per day, so a sticky date header lives (and ends) with its own day ----
+  // ---- render: one wrapper per day, each starting with its date divider ----
   const isHeader = props.isHeader;
   const days: { key: string; rows: ComponentChildren[] }[] = [{ key: '_', rows: [] }];
   for (let i = 0; i < items.length; i++) {

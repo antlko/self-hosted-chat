@@ -405,9 +405,14 @@ func (s *Service) post(ctx context.Context, sub Subscription, kind Kind, now tim
 	req.Header.Set("Content-Type", "application/octet-stream")
 	req.Header.Set("TTL", strconv.Itoa(int(ttl.Seconds())))
 	req.Header.Set("Urgency", urgency)
-	// Push-service side collapse: a newer wake-up replaces an undelivered one. Per-user HMAC, identical for both kinds, so the
-	// operator of the push service cannot read the kind from it (it still sees Urgency/TTL, which differ for calls: docs/PUSH.md).
-	req.Header.Set("Topic", s.o.VAPID.Topic(sub.UserID))
+	// Push-service side collapse: a newer wake-up of the SAME topic replaces an undelivered one. Messages and calls use two
+	// different per-user opaque HMAC topics so a message push can never replace an undelivered call push. The push operator
+	// already sees Urgency/TTL, which differ for calls, so two topics add no kind information (docs/PUSH.md).
+	topic := s.o.VAPID.Topic(sub.UserID)
+	if kind == KindCall {
+		topic = s.o.VAPID.CallTopic(sub.UserID)
+	}
+	req.Header.Set("Topic", topic)
 	resp, err := s.client.Do(req)
 	if err != nil {
 		return sendResult{err: classify(err)}

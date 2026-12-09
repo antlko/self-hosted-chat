@@ -33,7 +33,7 @@ function Segmented<T extends string>({ value, options, label, onPick }: { value:
   );
 }
 
-function NameField() {
+export function NameField() {
   const [name, setName] = useState('');
   const [orig, setOrig] = useState('');
   const input = useRef<HTMLInputElement>(null);
@@ -50,18 +50,38 @@ function NameField() {
     }
   }, []);
   const dirty = name.trim() !== orig && name.trim().length > 0;
+  // closing the panel (Back, Escape, a click on the chat beside it) must not drop an edited name: save it on the way out
+  const latest = useRef({ name: '', dirty: false });
+  latest.current = { name: name.trim(), dirty };
+  const sent = useRef<string | null>(null); // the name last saved or in flight: Save then Back must not save it twice
+  useEffect(
+    () => () => {
+      const { name: n, dirty: d } = latest.current;
+      if (!d || n === sent.current) return;
+      engine.setProfile({ name: n }).then(
+        () => toast(t('settings.saved')),
+        () => undefined, // refused (invalid name, locked): stay silent, never claim success
+      );
+    },
+    [],
+  );
   return (
     <form
       class="row-form"
       onSubmit={(e) => {
         e.preventDefault();
         if (!dirty) return;
-        engine.setProfile({ name: name.trim() }).then(
+        const n = name.trim();
+        sent.current = n;
+        engine.setProfile({ name: n }).then(
           () => {
-            setOrig(name.trim());
+            setOrig(n);
             toast(t('settings.saved'));
           },
-          () => toast(t('on.err.generic')),
+          () => {
+            if (sent.current === n) sent.current = null;
+            toast(t('on.err.generic'));
+          },
         );
       }}
     >
@@ -201,13 +221,13 @@ function AccountSection() {
         <Hint>{t('acct.signout.hint')}</Hint>
       </h4>
       <div class="stack">
-        <button type="button" class="btn secondary" onClick={() => openOverlay({ id: 'move-device', label: t('move.toOther'), render: (close) => <MoveDialog close={close} /> })}>
+        <button type="button" class="btn secondary" onClick={() => openOverlay({ id: 'move-device', kind: 'dialog', label: t('move.toOther'), render: (close) => <MoveDialog close={close} /> })}>
           {t('move.toOther')}
         </button>
-        <button type="button" class="btn secondary" onClick={() => openOverlay({ id: 'erase-device', label: t('erase.title'), render: (close) => <EraseDialog close={close} /> })}>
+        <button type="button" class="btn secondary" onClick={() => openOverlay({ id: 'erase-device', kind: 'dialog', label: t('erase.title'), render: (close) => <EraseDialog close={close} /> })}>
           {t('acct.signout')}
         </button>
-        <button type="button" class="btn secondary danger-text" onClick={() => openOverlay({ id: 'delete-account', label: t('acct.delete'), render: (close) => <DeleteDialog close={close} /> })}>
+        <button type="button" class="btn secondary danger-text" onClick={() => openOverlay({ id: 'delete-account', kind: 'dialog', label: t('acct.delete'), render: (close) => <DeleteDialog close={close} /> })}>
           {t('acct.delete')}
         </button>
       </div>

@@ -16,6 +16,7 @@ import { startTone, stopTone, unlock } from './ringtone';
 import { screenOff } from './screenoff';
 import { closeRingNotifications, showRingNotification } from './notify';
 import { keepAwake } from './wakelock';
+import './diagnosticsSlot';
 
 /** A silent app update never reloads the page during a call (ringing, connecting, active, reconnecting). */
 registerBusy(() => {
@@ -86,14 +87,18 @@ function wire(): void {
   bannerAction.open = reopen;
   addEventListener('online', () => manager().networkChanged());
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'visible') manager().networkChanged();
+    if (document.visibilityState === 'visible') {
+      manager().networkChanged();
+      manager().onVisible();
+    }
   });
   effect(() => {
     const s = callState.value;
     const active = alive(s.phase);
     inCall.value = active || s.phase === 'ended';
     keepAwake(active);
-    if (s.phase === 'incoming' && lastPhase !== 'incoming' && document.visibilityState === 'hidden') void showRingNotification();
+    // hidden, or visible but another window has the focus (desktop): the tab's own ringtone is easy to miss
+    if (s.phase === 'incoming' && lastPhase !== 'incoming' && (document.visibilityState === 'hidden' || !document.hasFocus())) void showRingNotification();
     else if (s.phase !== 'incoming' && lastPhase === 'incoming') void closeRingNotifications(); // the ring is over: so is its notification
     lastPhase = s.phase;
     if (s.phase === 'incoming') startTone('incoming');

@@ -13,7 +13,12 @@ describe('call state machine', () => {
     expect(A.sentMessages).toHaveLength(1);
     net.deliverCallMessage(A, B);
     expect(B.mgr.state).toMatchObject({ phase: 'incoming', video: true, peerUserId: 'A', outgoing: false });
-    expect(B.peers).toHaveLength(0); // no media, no connection before accept
+    await tick();
+    expect(B.media).toHaveLength(0); // the microphone is never opened before accept
+    expect(B.peers).toHaveLength(1); // pre-warmed connection: no tracks, no description, nothing sent to the peer
+    expect(B.peers[0]!.senders).toHaveLength(0);
+    expect(B.peers[0]!.localDescription).toBeNull();
+    expect(A.peers).toHaveLength(1); // the caller's connection exists from the start of the call too
     await B.mgr.accept();
     await net.pump();
     expect(B.mgr.state.phase).toBe('connecting');
@@ -153,7 +158,8 @@ describe('call state machine', () => {
     winner.clock.advance(100);
     await net.pump();
     winner.peers[0]!.setIce('connected');
-    loser.peers[0]!.setIce('connected');
+    loser.peers.at(-1)!.setIce('connected'); // peers[0] is the abandoned outgoing call's connection (closed)
+    expect(loser.peers[0]!.closed).toBe(true);
     expect(winner.mgr.state.phase).toBe('active');
     expect(loser.mgr.state.phase).toBe('active');
   });
@@ -166,7 +172,7 @@ describe('call state machine', () => {
     expect(A.sentMessages).toHaveLength(0);
   });
 
-  it('callee: refused microphone declines the call', async () => {
+  it('callee: refused microphone after accept hangs up (not decline): the caller already saw the accept', async () => {
     const { net, A, B } = await pairOfSides();
     await A.mgr.startCall('chat', 'B', false);
     net.deliverCallMessage(A, B);
@@ -174,7 +180,9 @@ describe('call state machine', () => {
     await B.mgr.accept();
     await net.pump();
     expect(B.mgr.state.endReason).toBe('denied');
-    expect(A.mgr.state.endReason).toBe('declined');
+    expect(A.mgr.state.endReason).toBe('hangup');
+    expect(B.peers[0]!.senders).toHaveLength(0); // no tracks were ever added
+    expect(B.peers[0]!.closed).toBe(true);
   });
 
   it('buffers relay frames that arrive before the stored call message', async () => {
@@ -284,7 +292,7 @@ describe('call state machine', () => {
     await connect(net, A, B);
     const before = A.turnFetches;
     A.creds = { username: '9:new', password: 'np', ttl: 3600, urls: ['turn:t:3478'] };
-    A.clock.advance(3600 * 750 + 10);
+    A.clock.advance(3600 * 500 + 10);
     await net.pump();
     expect(A.turnFetches).toBe(before + 1);
     expect(A.peers[0]!.configs.at(-1)?.iceServers).toEqual([{ urls: ['turn:t:3478'], username: '9:new', credential: 'np' }]);
@@ -535,7 +543,8 @@ describe('caller liveness (D1)', () => {
     net.queue.length = 0;
     A.clock.advance(20_000);
     await tick();
-    expect(net.queue.filter((f) => f.from === A)).toHaveLength(0);
+    const types = await Promise.all(net.queue.filter((f) => f.from === A).map(async (f) => (await net.signalOf(f))?.t));
+    expect(types).not.toContain('ring'); // (ICE restarts of the first-connect watchdog are fine)
   });
 
   it('a ring frame never changes an established call (old callees ignore it too)', async () => {
@@ -581,7 +590,7 @@ describe('failed sends (D5, D6)', () => {
     net.deliverCallMessage(A, B);
     net.queue.length = 0;
     let dropped = 0;
-    net.tap = (f) => (f.from === B && dropped++ < 1 ? null : f.blob); // the first accept is lost in the network
+    net.tap = async (f) => ((await net.signalOf(f))?.t === 'accept' && dropped++ < 1 ? null : f.blob); // the first accept is lost in the network
     await B.mgr.accept();
     await net.pump();
     expect(A.mgr.state.phase).toBe('outgoing');

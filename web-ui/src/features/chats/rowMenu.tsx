@@ -82,6 +82,7 @@ export function useRowGestures(chat: ChatSummary) {
 export function openDeleteChatDialog(chat: ChatSummary, opener: HTMLElement | null): void {
   openOverlay({
     id: 'delete-chat',
+    kind: 'dialog',
     label: chat.state === 'active' ? ar('delTitleActive') : ar('delTitleClosed'),
     render: (close) => <DeleteChatDialog chatId={chat.chatId} active={chat.state === 'active'} close={close} />,
     onClose: () => {
@@ -176,7 +177,7 @@ export function RowMenuHost() {
   return (
     <div
       ref={ref}
-      class="msg-menu"
+      class="msg-menu row-menu"
       role="menu"
       aria-label={ar('actions')}
       style={{ left: `${left}px`, top: `${top}px` }}

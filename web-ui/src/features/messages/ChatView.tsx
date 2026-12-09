@@ -107,6 +107,7 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
       </header>
       )}
       <div class="chat-body">
+        <Lazy load={() => import('../wallpaper/Layer')} pick={(m) => m.WallpaperLayer} chatId={chatId} />
         {chat.state === 'active' || chat.lastMessage ? <MessageList key={chatId} chat={chat} apiRef={api} active={active} /> : <div class="vl" />}
         {chat.waitingForJoin && !closed && parse(path.value).name === 'chat' && (
           <div class="waiting-cta">

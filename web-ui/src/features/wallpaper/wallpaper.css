@@ -1,0 +1,124 @@
+/* Chat background layer. One static composited layer behind the list: no animation, no per-scroll work. */
+.wp {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  contain: strict;
+}
+.wp-art {
+  position: absolute;
+  background-image: var(--wp-i-l);
+  background-size: var(--wp-s-l);
+  background-position: center;
+}
+:root[data-theme='dark'] .wp-art {
+  background-image: var(--wp-i-d);
+  background-size: var(--wp-s-d);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .wp-art {
+    background-image: var(--wp-i-d);
+    background-size: var(--wp-s-d);
+  }
+}
+.wp-dim {
+  position: absolute;
+  inset: 0;
+  background: #000;
+}
+/* the user asked the system for less transparency / blur: drop the filter, keep the picture and the dim */
+@media (prefers-reduced-transparency: reduce) {
+  .wp-art {
+    filter: none !important;
+  }
+}
+
+/* ---- picker ---- */
+/* one block inside the screen's flex column: its children must not be squeezed to fit */
+.screen-scroll > .wp-page {
+  flex: none;
+  display: block;
+}
+.wp-prev {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  margin: 0;
+  border-radius: 14px;
+  background: var(--chat-bg);
+  block-size: 190px;
+  border: 1px solid var(--line);
+}
+.wp-msgs {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 10px;
+  gap: 2px;
+}
+.wp-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 10px;
+  padding: 4px 0 8px;
+}
+.wp-tile {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  aspect-ratio: 3 / 4;
+  border-radius: 12px;
+  border: 2px solid var(--line);
+  background: var(--chat-bg);
+  color: var(--text-2);
+  padding: 0;
+  cursor: pointer;
+  font-size: 22px;
+}
+.wp-tile.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+.wp-tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.wp-tile:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.wp-actions {
+  padding: 4px 0;
+}
+.wp-ctl {
+  display: grid;
+  gap: 12px;
+  padding: 12px 0;
+}
+.wp-ctl label {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  align-items: center;
+  gap: 12px;
+}
+.wp-ctl label.wp-check {
+  grid-template-columns: auto 1fr;
+  justify-content: start;
+}
+.wp-ctl input[type='range'] {
+  inline-size: 100%;
+  accent-color: var(--accent);
+}
+.wp-note,
+.wp-err {
+  margin: 0;
+  font-size: 13px;
+}
+.wp-err {
+  color: var(--danger);
+  min-block-size: 1.2em;
+}

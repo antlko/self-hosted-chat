@@ -61,7 +61,7 @@ async function mount(initial: 'bottom' | { key: string; offset: number } = 'bott
 }
 
 describe('VirtualList (plain list: every item in the DOM, scroll position only written, never measured into state)', () => {
-  it('renders every item, one wrapper per day with a sticky header row first', async () => {
+  it('renders every item, one wrapper per day with a date header row first', async () => {
     const v = await mount();
     expect(v.el.querySelectorAll('[data-k]').length).toBe(200);
     const days = v.el.querySelectorAll('.vl-day');

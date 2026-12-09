@@ -21,6 +21,7 @@ import { ms } from './strings';
 export function openForward(msgs: MessageView[], opener: HTMLElement | null, onDone?: () => void): void {
   openOverlay({
     id: 'forward-message',
+    kind: 'dialog',
     label: ms('fwdTitle'),
     render: (close) => <ForwardPicker msgs={msgs} close={close} onDone={onDone} />,
     onClose: () => {

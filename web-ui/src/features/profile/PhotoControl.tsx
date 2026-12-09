@@ -18,6 +18,7 @@ const IconCamera = () => (
 export function openPhotoEditor(file: Blob): void {
   openOverlay({
     id: 'avatar-editor',
+    kind: 'dialog',
     label: ph('title'),
     render: (close) => <Lazy load={() => import('./AvatarEditor')} pick={(m) => m.AvatarEditor} file={file} close={close} />,
   });

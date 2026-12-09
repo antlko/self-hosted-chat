@@ -284,7 +284,7 @@ curl -fsSL -o deploy/coturn-entrypoint.sh $RAW/deploy/coturn-entrypoint.sh
 cat > .env <<ENV
 TURN_SECRET=$(openssl rand -hex 32)
 DOMAIN=turn.example.com
-TURN_TLS=off
+TURN_TLS=on
 # TURN_EXTERNAL_IP=203.0.113.7    # behind NAT or a cloud 1:1 NAT: <public> or <public>/<private>
 ENV
 docker compose -f docker-compose.turn.yml up -d
@@ -293,15 +293,23 @@ docker compose -f docker-compose.turn.yml up -d
 1. **Same secret in the app.** In your `chat` service add the `TURN_SECRET` from `turn/.env` and the URLs:
    ```yaml
        TURN_SECRET: <the same value>
-       TURN_URLS: turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp
+       TURN_URLS: turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp,turn:turn.example.com:3478?transport=tcp
    ```
-   then `docker compose up -d` there. `TURN_TLS=off` means no `turns:` URL and no certificate to manage. For TURN over TLS set `TURN_TLS=on`, put
-   `fullchain.pem` and `privkey.pem` for the TURN host in `turn/turn-certs/` (or set `TURN_CERT_DIR`) and add `turns:turn.example.com:5349?transport=tcp` to `TURN_URLS`.
+   then `docker compose up -d` there. Keep TLS on (`TURN_TLS=on`): many guest, hotel and corporate networks block UDP and plain TCP 3478 and only pass TLS, so a `turns:` URL is what makes calls work there. coturn then needs a certificate for the TURN host: put
+   `fullchain.pem` and `privkey.pem` (from any ACME client or CA) in `turn/turn-certs/` (or set `TURN_CERT_DIR`); without them coturn refuses to start after about 60 s and says so in `docker logs chat-coturn`. Keep at most 3 URLs (Firefox warns above 2 and fails at 5 or more). Only if you cannot get a certificate: `TURN_TLS=off` and drop the `turns:` URL, accepting that calls fail on UDP/3478-blocking networks.
 2. **DNS.** An `A` record `turn.example.com` -> the server's public IP, **DNS only (grey cloud, not proxied)**. Cloudflare cannot carry TURN.
-3. **Firewall / port forward** to the server: `3478` tcp+udp and `49152-49551` udp (plus `5349` tcp with `TURN_TLS=on`). coturn runs in host network mode, so Docker publishes nothing.
+3. **Firewall / port forward** to the server: `3478` tcp+udp, `5349` tcp (TLS) and `49152-49551` udp. coturn runs in host network mode, so Docker publishes nothing.
 4. **Check it.** `docker logs chat-coturn` shows no errors (it refuses to start without `TURN_SECRET`; client IPs are not logged). From another network:
    `nc -vz turn.example.com 3478` (tcp), then a real call between two phones on different networks. The scripted relay checks are `sh deploy/test-coturn.sh`
    (needs a checkout) and are described in [docs/CALLS.md](docs/CALLS.md).
+
+#### Calls on networks that only allow 443
+
+Guest, hotel and corporate Wi-Fi often pass only 443/tcp, so `turns:` on 5349 is blocked there. Ways to serve TURN over TLS on 443 today, with no new component:
+
+- **Cloudflare Tunnel mode** (Caddy does not own host 443): set `TURN_TLS_PORT=443` and `TURN_URLS=turn:turn.example.com:3478?transport=udp,turns:turn.example.com:443?transport=tcp,turn:turn.example.com:3478?transport=tcp`. The `turn.example.com` record must be DNS only (grey cloud) and 443/tcp on the server must reach coturn.
+- **A second public IP** for the TURN host: Caddy bound to the first IP (`HTTPS_PORT=IP1:443`), coturn on the second (`TURN_LISTEN_IP=IP2`, `TURN_TLS_PORT=443`). See [docs/CALLS.md](docs/CALLS.md), "TURN over TLS on 443".
+- **Single IP with Caddy on 443 (the default mode) cannot share 443 with coturn** without an SNI router in front. Such an optional service is planned and awaits the operator's decision; it does not exist yet. Until then that setup keeps `turns:` on 5349.
 
 #### No ports at all: calls without TURN
 
@@ -722,7 +730,7 @@ Set in `.env` (see [.env.example](.env.example)); compose passes these to the co
 | `STUN_URLS` | empty | Calls without TURN: public STUN server(s), e.g. `stun:stun.cloudflare.com:3478` (max 4, `stun:`/`stuns:` only). Used only when `TURN_SECRET` is empty; direct phone-to-phone calls, see [docs/CALLS.md](docs/CALLS.md) |
 | `TURN_TLS_PORT`, `TURN_LISTEN_IP`, `TURN_EXTERNAL_IP` | `5349`, empty, empty | coturn TLS port and addresses (`TURN_EXTERNAL_IP` behind NAT) |
 | `TURN_MIN_PORT`, `TURN_MAX_PORT` | `49152`, `49551` | UDP relay port range |
-| `TURN_USER_QUOTA`, `TURN_TOTAL_QUOTA` | `12`, port range size | Allocations per user and in total (capped by the port range) |
+| `TURN_USER_QUOTA`, `TURN_TOTAL_QUOTA` | `24`, port range size | Allocations per user and in total (capped by the port range) |
 | `TURN_ALLOW_SELF_IP` | `false` | Allow relaying to this server's own address (cloud 1:1 NAT) |
 | `TURN_LOG` | `off` | `on` makes coturn log client IPs |
 

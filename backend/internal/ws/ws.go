@@ -285,6 +285,8 @@ func (c *conn) dispatch(f inFrame) {
 		c.doSendDM(ctx, f)
 	case "call":
 		c.doCall(ctx, f)
+	case "call_seen":
+		c.doCallSeen(f)
 	case "typing":
 		c.doTyping(ctx, f)
 	default:
@@ -301,6 +303,13 @@ func (c *conn) internal(err error, ref string) {
 
 func (c *conn) doHello(ctx context.Context, f inFrame) {
 	st := c.h.o.Store
+	if len(f.Caps) <= 8 { // optional capability list; unknown entries are ignored, an absurd list is treated as none
+		cs := false
+		for _, x := range f.Caps {
+			cs = cs || x == "cs"
+		}
+		c.cl.SetCallSeen(cs)
+	}
 	if !c.hello {
 		c.hello = true
 		c.h.o.Hub.Register(c.cl) // register first so nothing is missed; the client dedups by id/seq
@@ -539,6 +548,31 @@ func (c *conn) doCall(ctx context.Context, f inFrame) {
 		CallID   string    `json:"callId"`
 		Blob     store.B64 `json:"blob"`
 	}{"call", c.p.UserID, c.p.DeviceID, f.CallID, blob}), nil)
+}
+
+// doCallSeen handles the transport ack of a `call` frame: it cancels the wake-up push timer of that call for this user (never
+// anyone else's). Never answered; malformed input (size, characters) is ignored silently. The general per-connection frame
+// limiter applies before this point.
+func (c *conn) doCallSeen(f inFrame) {
+	if !validCallID(f.CallID) {
+		return
+	}
+	c.h.o.Hub.CallSeen(c.p.UserID, f.CallID)
+}
+
+// validCallID: 1..64 characters of the url-safe base64 alphabet (what the web client generates) plus '.' '_' '-' ':' for
+// other clients; no whitespace, quotes or control characters.
+func validCallID(id string) bool {
+	if len(id) == 0 || len(id) > hub.MaxCallIDLen {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		ch := id[i]
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '_' || ch == '.' || ch == ':') {
+			return false
+		}
+	}
+	return true
 }
 
 // typingGap is the minimum gap between typing frames handled per socket; faster ones are dropped silently (no strike).

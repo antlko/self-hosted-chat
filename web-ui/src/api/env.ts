@@ -9,6 +9,17 @@ export interface EnvSources {
   onVisibility(cb: (visible: boolean) => void): Unsubscribe;
   onPageShow(cb: () => void): Unsubscribe;
   isVisible(): boolean;
+  /**
+   * The service worker showed a call push and posted `{type:'call-push'}` to this window (src/sw/sw.ts). Optional: environments
+   * without a service worker simply never fire it.
+   */
+  onCallPush?(cb: () => void): Unsubscribe;
+}
+
+/** SW -> page message posted to every window client when a call push is shown (no payload, no names). */
+export const CALL_PUSH_MSG = 'call-push';
+export function isCallPushMessage(d: unknown): boolean {
+  return !!d && typeof d === 'object' && (d as { type?: unknown }).type === CALL_PUSH_MSG;
 }
 
 export function browserEnv(): EnvSources {
@@ -24,6 +35,13 @@ export function browserEnv(): EnvSources {
     onVisibility: (cb) => listen(d, 'visibilitychange', () => cb(d.visibilityState === 'visible')),
     onPageShow: (cb) => listen(w, 'pageshow', cb),
     isVisible: () => (d ? d.visibilityState === 'visible' : true),
+    onCallPush: (cb) => {
+      const sw = (globalThis as unknown as { navigator?: Navigator }).navigator?.serviceWorker;
+      if (!sw) return () => undefined;
+      const h = (e: MessageEvent) => isCallPushMessage(e.data) && cb();
+      sw.addEventListener('message', h);
+      return () => sw.removeEventListener('message', h);
+    },
   };
 }
 
@@ -33,6 +51,14 @@ export class ManualEnv implements EnvSources {
   private readonly online = new Set<() => void>();
   private readonly vis = new Set<(v: boolean) => void>();
   private readonly show = new Set<() => void>();
+  private readonly callPush = new Set<() => void>();
+  onCallPush(cb: () => void): Unsubscribe {
+    this.callPush.add(cb);
+    return () => this.callPush.delete(cb);
+  }
+  fireCallPush(): void {
+    for (const cb of [...this.callPush]) cb();
+  }
   onOnline(cb: () => void): Unsubscribe {
     this.online.add(cb);
     return () => this.online.delete(cb);

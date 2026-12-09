@@ -22,8 +22,8 @@ case "$TURN_MIN_PORT$TURN_MAX_PORT" in *[!0-9]*) die "TURN_MIN_PORT/TURN_MAX_POR
 [ "$TURN_MAX_PORT" -gt "$TURN_MIN_PORT" ] || die "TURN_MAX_PORT must be greater than TURN_MIN_PORT."
 RANGE=$((TURN_MAX_PORT - TURN_MIN_PORT + 1))
 # Measured (docs/CALLS.md): one call uses 2 relay ports per UDP url and, per TCP/TLS url, 2 x (number of network interfaces of the client); the default
-# 3-url set measured 12 ports/call on a 3-network laptop (about 6 extrapolated for a one-network phone). A user quota of 12 leaves room for one ICE restart.
-export TURN_USER_QUOTA="${TURN_USER_QUOTA:-12}" TURN_TOTAL_QUOTA="${TURN_TOTAL_QUOTA:-$RANGE}"
+# 3-url set measured 12 ports/call on a 3-network laptop (about 6 extrapolated for a one-network phone). A user quota of 24 leaves room for one ICE restart (12 would not).
+export TURN_USER_QUOTA="${TURN_USER_QUOTA:-24}" TURN_TOTAL_QUOTA="${TURN_TOTAL_QUOTA:-$RANGE}"
 [ "$TURN_TOTAL_QUOTA" -le "$RANGE" ] || TURN_TOTAL_QUOTA=$RANGE
 
 # --- certificate -------------------------------------------------------------------------------------------------

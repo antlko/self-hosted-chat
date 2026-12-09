@@ -3,9 +3,18 @@ import type { TurnCreds } from './types';
 /** The subset of RTCPeerConnection the call logic uses (a fake implements it in tests). */
 export interface PeerLike {
   iceConnectionState: string;
+  /** Aggregate of ICE and DTLS: 'connected' only when media can flow. */
+  connectionState: string;
+  iceGatheringState: string;
+  signalingState: string;
+  /** Includes the candidates gathered so far; the source of every offer/answer resend. */
+  localDescription: { type: string; sdp: string } | null;
   remoteDescription: { type: string; sdp: string } | null;
   onicecandidate: ((e: { candidate: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null } | null }) => void) | null;
   oniceconnectionstatechange: (() => void) | null;
+  onconnectionstatechange: (() => void) | null;
+  onicegatheringstatechange: (() => void) | null;
+  onicecandidateerror: ((e: { errorCode?: number }) => void) | null;
   ontrack: ((e: { track: MediaStreamTrack; streams: readonly MediaStream[] }) => void) | null;
   addTrack(track: MediaStreamTrack, stream: MediaStream): { track: MediaStreamTrack | null; replaceTrack(t: MediaStreamTrack | null): Promise<void> };
   createOffer(o?: { iceRestart?: boolean }): Promise<{ type: string; sdp?: string }>;
@@ -43,14 +52,14 @@ export function rtcConfig(creds: TurnCreds, mode: IceMode): RTCConfiguration {
   if (creds.direct) {
     // STUN only: no credentials, no relay is possible, so the saved relay-only setting cannot apply. Only stun:/stuns: entries are used.
     const urls = creds.urls.filter((u) => /^stuns?:/i.test(u));
-    return { iceServers: urls.length ? [{ urls }] : [], iceTransportPolicy: 'all', bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require', iceCandidatePoolSize: 0 };
+    return { iceServers: urls.length ? [{ urls }] : [], iceTransportPolicy: 'all', bundlePolicy: 'max-bundle', rtcpMuxPolicy: 'require', iceCandidatePoolSize: 1 };
   }
   return {
     iceServers: [{ urls: creds.urls, username: creds.username, credential: creds.password }],
     iceTransportPolicy: mode,
     bundlePolicy: 'max-bundle',
     rtcpMuxPolicy: 'require',
-    iceCandidatePoolSize: 0,
+    iceCandidatePoolSize: 1,
   };
 }
 

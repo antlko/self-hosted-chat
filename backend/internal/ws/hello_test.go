@@ -1,6 +1,8 @@
 package ws_test
 
 import (
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -101,5 +103,37 @@ func TestSilentSocketsAreReaped(t *testing.T) {
 		if _, err := c.recvWithin(3 * time.Second); websocket.CloseStatus(err) != websocket.StatusPolicyViolation {
 			t.Fatalf("socket %d not reaped: %v", i, err)
 		}
+	}
+}
+
+// call_seen: caps ["cs"] in hello marks the connection; the ack cancels the timer; malformed acks are ignored silently.
+func TestCallSeenCapsAndAckOverWS(t *testing.T) {
+	e := newEnv(t, ws.Options{})
+	_, us := chatOf(t, e, "direct", 2)
+	var offline []string
+	var mu sync.Mutex
+	e.hub.OnOffline = func(u string, _ []byte) { mu.Lock(); offline = append(offline, u); mu.Unlock() }
+	e.hub.CallSeenWait = 300 * time.Millisecond
+	a, b := e.dial(us[0]), e.dial(us[1])
+	a.hello()
+	b.write(map[string]any{"t": "hello", "cursors": [][]any{}, "caps": []string{"x-unknown", "cs"}})
+	a.expect("chat_state")
+	b.expect("chat_state")
+	blob := envelope(100)
+	// malformed acks first: no reply, no effect
+	b.write(map[string]any{"t": "call_seen", "callId": "bad id\"{}"})
+	b.write(map[string]any{"t": "call_seen", "callId": strings.Repeat("a", 65)})
+	b.write(map[string]any{"t": "call_seen"})
+	a.write(map[string]any{"t": "call", "toUser": us[1].UserID, "callId": "c-ack", "blob": blob})
+	b.expect("call")
+	b.write(map[string]any{"t": "call_seen", "callId": "c-ack"})
+	a.write(map[string]any{"t": "call", "toUser": us[1].UserID, "callId": "c-noack", "blob": blob})
+	b.expect("call")
+	storetest.Eventually(t, 3*time.Second, func() bool { mu.Lock(); defer mu.Unlock(); return len(offline) == 1 }, "push for the unacked call only")
+	time.Sleep(500 * time.Millisecond) // negative check: the acked call never fires
+	mu.Lock()
+	defer mu.Unlock()
+	if len(offline) != 1 {
+		t.Fatalf("offline=%v", offline)
 	}
 }

@@ -1,4 +1,7 @@
 import { CallChannel } from '../crypto/calls';
+import { fromBase64Url } from '../crypto/bytes';
+import { CallLog } from './calllog';
+import { decodeSignal, type Signal } from './signals';
 import { type Identity, generateIdentity, sign } from '../crypto/identity';
 import { CallManager, type CallMessage, type ManagerDeps } from './manager';
 import type { PeerLike } from './rtc';
@@ -21,11 +24,29 @@ export class FakeStream {
   removeTrack = (t: FakeTrack) => void (this.tracks = this.tracks.filter((x) => x !== t));
 }
 
+let ufragSeq = 0;
 export class FakePeer implements PeerLike {
   iceConnectionState = 'new';
+  /** Like the browser: 'connected' only when ICE and DTLS are both up (`setIce` moves it along unless told not to). */
+  connectionState = 'new';
+  iceGatheringState = 'new';
+  /** Like a browser: setRemoteDescription(answer) throws unless a local offer is pending. */
+  signalingState = 'stable';
   remoteDescription: { type: string; sdp: string } | null = null;
+  localDescription: { type: string; sdp: string } | null = null;
   onicecandidate: PeerLike['onicecandidate'] = null;
   oniceconnectionstatechange: (() => void) | null = null;
+  onconnectionstatechange: (() => void) | null = null;
+  onicegatheringstatechange: (() => void) | null = null;
+  onicecandidateerror: PeerLike['onicecandidateerror'] = null;
+  /** The ice-ufrag of the current local description (a new one per ICE generation, like a browser). */
+  ufrag = '';
+  private answeredFor: string | null = null;
+  /** What `getStats()` reports (tests set it). */
+  stats: Record<string, unknown>[] = [];
+  /** Every SRD in order (type + ufrag), to see duplicates reach the peer connection. */
+  srd: { type: string; ufrag: string | null }[] = [];
+  localCandidates: string[] = [];
   ontrack: PeerLike['ontrack'] = null;
   closed = false;
   offers: { iceRestart?: boolean }[] = [];
@@ -46,15 +67,35 @@ export class FakePeer implements PeerLike {
     this.senders.push(s);
     return s;
   }
+  private sdp(): string {
+    return `v=0\r\na=ice-ufrag:${this.ufrag}\r\na=fingerprint:sha-256 ${this.fingerprint}\r\n${this.localCandidates.map((c) => `a=${c}\r\n`).join('')}`;
+  }
   async createOffer(o?: { iceRestart?: boolean }) {
     this.offers.push(o ?? {});
-    return { type: 'offer', sdp: `v=0\r\na=fingerprint:sha-256 ${this.fingerprint}\r\n` };
+    if (o?.iceRestart || !this.ufrag) {
+      this.ufrag = `u${++ufragSeq}`;
+      this.localCandidates = [];
+    }
+    return { type: 'offer', sdp: this.sdp() };
   }
   async createAnswer() {
-    return { type: 'answer', sdp: `v=0\r\na=fingerprint:sha-256 ${this.fingerprint}\r\n` };
+    const remote = /a=ice-ufrag:(\S+)/.exec(this.remoteDescription?.sdp ?? '')?.[1] ?? null;
+    if (!this.ufrag || this.answeredFor !== remote) {
+      this.ufrag = `u${++ufragSeq}`;
+      this.localCandidates = [];
+      this.answeredFor = remote;
+    }
+    return { type: 'answer', sdp: this.sdp() };
   }
-  async setLocalDescription() {}
+  async setLocalDescription(d: { type: string; sdp?: string }) {
+    this.localDescription = { type: d.type, sdp: d.sdp ?? '' };
+    this.signalingState = d.type === 'offer' ? 'have-local-offer' : 'stable';
+  }
   async setRemoteDescription(d: { type: string; sdp: string }) {
+    if (d.type === 'answer' && this.signalingState !== 'have-local-offer') throw Object.assign(new Error('wrong state'), { name: 'InvalidStateError' });
+    this.srd.push({ type: d.type, ufrag: /a=ice-ufrag:(\S+)/.exec(d.sdp)?.[1] ?? null });
+    if (d.type === 'offer') this.signalingState = 'have-remote-offer';
+    else this.signalingState = 'stable';
     this.remoteDescription = d;
   }
   async addIceCandidate(c: unknown) {
@@ -67,18 +108,32 @@ export class FakePeer implements PeerLike {
     return this.senders;
   }
   async getStats() {
-    return { forEach: () => undefined };
+    return { forEach: (cb: (v: Record<string, unknown>) => void) => this.stats.forEach(cb) };
   }
   close() {
     this.closed = true;
   }
   // test controls
-  setIce(st: string) {
+  /** ICE state change. `dtls: false` leaves connectionState alone (ICE connected, DTLS not done). */
+  setIce(st: string, dtls = true) {
     this.iceConnectionState = st;
+    if (dtls) this.connectionState = st === 'completed' ? 'connected' : st;
     this.oniceconnectionstatechange?.();
+    if (dtls) this.onconnectionstatechange?.();
+  }
+  setConn(st: string) {
+    this.connectionState = st;
+    this.onconnectionstatechange?.();
   }
   emitCandidate(c = 'candidate:1 1 udp 1 1.2.3.4 5 typ relay') {
+    this.localCandidates.push(c);
     this.onicecandidate?.({ candidate: { candidate: c, sdpMid: '0', sdpMLineIndex: 0 } });
+  }
+  /** End of gathering (the null candidate). */
+  endGathering() {
+    this.iceGatheringState = 'complete';
+    this.onicegatheringstatechange?.();
+    this.onicecandidate?.({ candidate: null });
   }
 }
 
@@ -121,9 +176,14 @@ export interface Side {
   /** Call ids the history already has an outcome for. */
   knownIds: Set<string>;
   mediaError: unknown;
+  /** When set, getUserMedia waits for it (the permission prompt is still open). */
+  mediaGate: Promise<void> | null;
   turnFetches: number;
   fingerprint: string;
   creds: TurnCreds;
+  log: CallLog;
+  /** Times the manager handed a sealed frame to `sendRelay` (sealing is async: a condition tests can wait on). */
+  relayCalls: number;
 }
 
 export class Net {
@@ -132,7 +192,10 @@ export class Net {
   dropRelay = false;
   /** Offline: `sendRelay` returns false and nothing is delivered. */
   offline = false;
-  tap: ((f: { from: Side; to: Side; callId: string; blob: Uint8Array }) => Uint8Array | null) | null = null;
+  tap: ((f: { from: Side; to: Side; callId: string; blob: Uint8Array }) => Uint8Array | null | Promise<Uint8Array | null>) | null = null;
+  /** callKey (base64url) per call id, from the stored call message: lets tests read the type of a sealed frame. */
+  keys = new Map<string, string>();
+  private spies = new Map<string, CallChannel>();
   constructor(public clock = new Clock()) {}
 
   async side(id: string, peerIdentity: () => Identity): Promise<Side> {
@@ -146,11 +209,14 @@ export class Net {
       records: [],
       sentMessages: [],
       mediaError: null,
+      mediaGate: null,
       serverOffset: 0,
       knownIds: new Set(),
       turnFetches: 0,
       fingerprint: id === 'A' ? 'AA:11' : 'BB:22',
       creds: { username: '1:a', password: 'p', ttl: 3600, urls: ['turn:t:3478'] },
+      log: new CallLog(this.clock.now),
+      relayCalls: 0,
       mgr: null as unknown as CallManager,
     };
     const deps: ManagerDeps = {
@@ -161,9 +227,11 @@ export class Net {
       clearTimer: this.clock.clearTimer,
       sendCallMessage: async (chatId, body) => {
         side.sentMessages.push({ chatId, body });
+        this.keys.set(body.callId, body.callKey);
       },
       sendRelay: (toUser, callId, blob) => {
         const to = this.sides.find((s) => s.id === toUser)!;
+        side.relayCalls++;
         if (this.offline) return false;
         if (to && !this.dropRelay) this.queue.push({ from: side, to, callId, blob });
         return true;
@@ -171,6 +239,7 @@ export class Net {
       makeChannel: ({ callId, callKey, role }) =>
         new CallChannel({ callId, callKey, role, sign: (d) => sign(ident.privateKey, d), peerIdentityPub: peerIdentity().publicRaw, selfDeviceId: `dev-${id}`, peerDeviceId: `dev-${id === 'A' ? 'B' : 'A'}` }),
       getMedia: async (video) => {
+        if (side.mediaGate) await side.mediaGate;
         if (side.mediaError) throw side.mediaError;
         const m = new FakeStream([new FakeTrack('audio'), ...(video ? [new FakeTrack('video')] : [])]);
         side.media.push(m);
@@ -186,8 +255,9 @@ export class Net {
           side.turnFetches++;
           return side.creds;
         },
-        nextRefreshIn: () => side.creds.ttl * 750,
+        nextRefreshIn: () => side.creds.ttl * 500,
       },
+      log: side.log,
       iceMode: () => 'relay',
       record: (callId, o) => side.records.push({ callId, ...o }),
     };
@@ -207,9 +277,36 @@ export class Net {
         continue;
       }
       quiet = 0;
-      const blob = this.tap ? this.tap(f) : f.blob;
+      const blob = this.tap ? await this.tap(f) : f.blob;
       if (blob) f.to.mgr.onRelay({ fromUser: f.from.id, callId: f.callId, blob });
       await new Promise((r) => setTimeout(r, 2));
+    }
+  }
+
+  /** The decoded signal inside a sealed frame (read with a spy channel that has its own receive counter: the real peer is untouched). */
+  async signalOf(f: { from: Side; to: Side; callId: string; blob: Uint8Array }): Promise<Signal | null> {
+    const key = this.keys.get(f.callId);
+    if (!key) return null;
+    const callerSide = this.sides.find((s) => s.sentMessages.some((m) => m.body.callId === f.callId)) ?? f.from;
+    const toIsCaller = f.to === callerSide;
+    const id = `${f.callId}|${f.from.id}`;
+    let ch = this.spies.get(id);
+    if (!ch) {
+      ch = new CallChannel({
+        callId: f.callId,
+        callKey: fromBase64Url(key),
+        role: toIsCaller ? 'caller' : 'callee',
+        sign: async () => new Uint8Array(64),
+        peerIdentityPub: f.from.ident.publicRaw,
+        selfDeviceId: `dev-${f.to.id}`,
+        peerDeviceId: `dev-${f.from.id}`,
+      });
+      this.spies.set(id, ch);
+    }
+    try {
+      return decodeSignal(await ch.open(f.blob));
+    } catch {
+      return null;
     }
   }
 

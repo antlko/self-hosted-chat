@@ -13,6 +13,7 @@ import { Screen } from '../../ui/Screen';
 import { archiveChat, unarchiveChat } from './archive';
 import { ar } from './archiveStrings';
 import { openDeleteChatDialog } from './rowMenu';
+import { wp } from '../wallpaper/strings';
 
 function memberName(m: MemberView): string {
   return m.self ? t('common.you') : (m.name ?? t('common.unknown'));
@@ -65,6 +66,9 @@ export function GroupInfo({ chatId }: { chatId: string }) {
           {t('info.add')}
         </button>
       )}
+      <button type="button" class="btn secondary wide" onClick={() => navigate(`${chatPath(chatId)}/background`)}>
+        {wp('row')}
+      </button>
       <h4 class="section">{t('info.members')}</h4>
       <ul class="members">
         {active.map((m) => (

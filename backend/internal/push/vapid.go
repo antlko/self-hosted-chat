@@ -122,10 +122,16 @@ func audience(u *url.URL) string {
 	return scheme + "://" + host + ":" + port
 }
 
-// Topic is the RFC 8030 Topic header value for a user: base64url(HMAC-SHA256(key derived from the VAPID private key, userID)),
-// 22 characters. Stable per user, independent of the notification kind.
-func (v *VAPID) Topic(userID string) string {
-	k := sha256.Sum256(append([]byte("push-topic-v1|"), v.priv.D.Bytes()...))
+// Topic is the RFC 8030 Topic header value of MESSAGE pushes for a user: base64url(HMAC-SHA256(key derived from the VAPID
+// private key, userID)), 22 characters. Stable per user.
+func (v *VAPID) Topic(userID string) string { return v.topic("push-topic-v1|", userID) }
+
+// CallTopic is the Topic of CALL pushes: same construction with its own label, so it is per-user and opaque, but different from
+// Topic(user). A later message push therefore no longer replaces an undelivered call push at the push service (RFC 8030 5.4).
+func (v *VAPID) CallTopic(userID string) string { return v.topic("push-topic-call-v1|", userID) }
+
+func (v *VAPID) topic(label, userID string) string {
+	k := sha256.Sum256(append([]byte(label), v.priv.D.Bytes()...))
 	m := hmac.New(sha256.New, k[:])
 	m.Write([]byte(userID))
 	return b64u.EncodeToString(m.Sum(nil))[:22]

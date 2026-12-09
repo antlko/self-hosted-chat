@@ -559,7 +559,7 @@ func TestCoalescingPerKindAndCallHeaders(t *testing.T) {
 		t.Fatalf("call did not ring: %d", r.fake.count())
 	}
 	c := r.fake.get(1)
-	if c.Header.Get("Urgency") != "high" || c.Header.Get("TTL") != "45" || c.Header.Get("Topic") != r.vapid.Topic(b.UserID) || br.decrypt(t, c.Body) != `{"t":"c"}` {
+	if c.Header.Get("Urgency") != "high" || c.Header.Get("TTL") != "45" || c.Header.Get("Topic") != r.vapid.CallTopic(b.UserID) || br.decrypt(t, c.Body) != `{"t":"c"}` {
 		t.Fatalf("call push: %v", c.Header)
 	}
 	r.adv(61 * time.Second)
@@ -815,6 +815,8 @@ func TestVAPIDAudienceNormalised(t *testing.T) {
 	}
 }
 
+// Spec change (ADR-006 item 9, docs/PUSH.md): messages and calls use two DIFFERENT per-user opaque topics, so a later message push
+// cannot replace an undelivered call push. The push operator already sees Urgency/TTL (different for calls): no new information.
 func TestTopicDoesNotRevealKindAndIsPerUser(t *testing.T) {
 	r := newRig(t, func(o *push.Options) { o.Coalesce = time.Millisecond })
 	_, _, b := r.pair()
@@ -826,10 +828,18 @@ func TestTopicDoesNotRevealKindAndIsPerUser(t *testing.T) {
 	r.hub.SendUser(b.UserID, []byte(`{"t":"call","callId":"x"}`), nil)
 	eventually(t, func() bool { return r.fake.count() == 2 }, "two pushes")
 	m, c := r.fake.get(0).Header.Get("Topic"), r.fake.get(1).Header.Get("Topic")
-	if m != c || len(m) != 22 || m == "m" || m == "c" {
-		t.Fatalf("topics %q %q", m, c)
+	if m != r.vapid.Topic(b.UserID) || c != r.vapid.CallTopic(b.UserID) {
+		t.Fatalf("headers use the wrong topic: %q %q", m, c)
 	}
-	if r.vapid.Topic("other-user") == m {
+	if m == c {
+		t.Fatal("call and message topics must differ (a message must not replace a call push)")
+	}
+	for _, x := range []string{m, c} {
+		if len(x) != 22 || x == "m" || x == "c" || strings.Contains(x, b.UserID) {
+			t.Fatalf("topic not opaque: %q", x)
+		}
+	}
+	if r.vapid.Topic("other-user") == m || r.vapid.CallTopic("other-user") == c || r.vapid.CallTopic("other-user") == m || r.vapid.Topic("other-user") == c {
 		t.Fatal("topic not per user")
 	}
 	if len(r.fake.get(0).Body) != len(r.fake.get(1).Body) {

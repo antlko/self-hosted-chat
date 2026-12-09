@@ -17,8 +17,8 @@ const freePort = (): Promise<number> =>
   });
 
 /** Like e2e/stack.ts, plus TURN_SECRET/TURN_URLS for the coturn container started by calls.globalSetup.ts. */
-export async function startCallStack(transport: 'udp' | 'tcp' | 'tls' | 'all' | 'dead' | 'stun'): Promise<Stack> {
-  const deadPort = transport === 'dead' ? await freePort() : 0; // nothing listens there (Firefox refuses blocked ports such as 9)
+export async function startCallStack(transport: 'udp' | 'tcp' | 'tls' | 'all' | 'dead' | 'stun' | 'ladder', extraEnv: Record<string, string> = {}): Promise<Stack> {
+  const deadPort = transport === 'dead' || transport === 'ladder' ? await freePort() : 0; // nothing listens there (Firefox refuses blocked ports such as 9)
   const db = `e2e_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
   psql('postgres', `create database ${db}`);
   const port = await freePort();
@@ -36,12 +36,13 @@ export async function startCallStack(transport: 'udp' | 'tcp' | 'tls' | 'all' | 
       REGISTRATION_MODE: 'invite',
       LOG_LEVEL: 'warn',
       PUBLIC_URL: url,
+      ...extraEnv,
       // 'stun' = calls without TURN: NO TURN_SECRET, only STUN_URLS pointing at a port nothing answers on (no reflexive candidates
       // can ever appear, so the call must connect through host candidates)
       ...(transport === 'stun' ? { STUN_URLS: 'stun:127.0.0.1:9' } : { TURN_SECRET: process.env.E2E_TURN_SECRET! }),
       // 'tls' = TURNS on a non-443 port; the ONLY url is turns:, so a relay candidate can only have come through TLS
       // 'all' = the three URLs of the compose default (turns + turn udp + turn tcp), as one iceServers entry
-      ...(transport === 'stun' ? {} : { TURN_URLS: transport === 'dead' ? `turn:127.0.0.1:${deadPort}?transport=udp` /* nothing listens: coturn unreachable */ : transport === 'all' ? [`turns:127.0.0.1:${process.env.E2E_TURN_TLS_PORT}?transport=tcp`, `turn:127.0.0.1:${process.env.E2E_TURN_PORT}?transport=udp`, `turn:127.0.0.1:${process.env.E2E_TURN_PORT}?transport=tcp`].join(',') : transport === 'tls' ? `turns:127.0.0.1:${process.env.E2E_TURN_TLS_PORT}?transport=tcp` : `turn:127.0.0.1:${process.env.E2E_TURN_PORT}?transport=${transport}` }),
+      ...(transport === 'stun' ? {} : { TURN_URLS: transport === 'dead' ? `turn:127.0.0.1:${deadPort}?transport=udp` /* nothing listens: coturn unreachable */ : transport === 'ladder' ? `turn:127.0.0.1:${deadPort}?transport=udp,turns:127.0.0.1:${process.env.E2E_TURN_TLS_PORT}?transport=tcp` /* UDP is a dead port, only TLS works */ : transport === 'all' ? [`turns:127.0.0.1:${process.env.E2E_TURN_TLS_PORT}?transport=tcp`, `turn:127.0.0.1:${process.env.E2E_TURN_PORT}?transport=udp`, `turn:127.0.0.1:${process.env.E2E_TURN_PORT}?transport=tcp`].join(',') : transport === 'tls' ? `turns:127.0.0.1:${process.env.E2E_TURN_TLS_PORT}?transport=tcp` : `turn:127.0.0.1:${process.env.E2E_TURN_PORT}?transport=${transport}` }),
     },
     stdio: ['ignore', 'ignore', 'pipe'],
   });

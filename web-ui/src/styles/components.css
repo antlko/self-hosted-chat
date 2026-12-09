@@ -304,7 +304,7 @@ h4.section .hint {
 .vl-inner > * {
   flex: none;
 }
-/* one wrapper per day: its sticky date header ends with the day and is pushed out by the next one */
+/* one wrapper per day; its date header is an ordinary in-flow divider (never sticky or floating over a bubble) */
 .vl-day {
   display: block;
 }
@@ -316,16 +316,7 @@ h4.section .hint {
 }
 .vl-row.vl-hdr {
   content-visibility: visible;
-  position: sticky;
-  inset-block-start: 0;
-  z-index: 4;
-  pointer-events: none;
   overflow-anchor: none;
-}
-.date {
-  position: absolute;
-  inset-inline: 0;
-  inset-block-start: 0;
 }
 .date {
   display: flex;
@@ -439,7 +430,8 @@ h4.section .hint {
   flex-direction: column;
   gap: 6px;
 }
-.msg-menu-list {
+.msg-menu-list,
+.row-menu {
   padding: 6px;
   border-radius: 14px;
   background: var(--panel);
@@ -988,6 +980,32 @@ h4.section .hint {
   outline: none;
   padding-block: var(--safe-t) var(--safe-b);
   animation: overlay-in var(--dur) var(--ease) both;
+}
+/* kind: 'dialog': a floating card over a dimmed backdrop (not full screen) */
+.overlay.dialog {
+  display: grid;
+  place-items: center;
+  padding: max(16px, var(--safe-t)) max(16px, var(--safe-r)) max(16px, var(--safe-b)) max(16px, var(--safe-l));
+  background: rgba(0, 0, 0, 0.5);
+}
+.dlg-card {
+  inline-size: min(100%, 400px);
+  max-block-size: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 16px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.35), inset 0 0 0 1px var(--line);
+}
+.dlg-card .erase-dialog,
+.dlg-card .photo-editor {
+  block-size: auto;
+  padding: 20px;
+}
+.dlg-card .fw {
+  block-size: min(560px, 80dvh);
+  max-inline-size: none;
 }
 .overlay[aria-hidden='true'] {
   visibility: hidden;

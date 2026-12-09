@@ -1,9 +1,17 @@
 import type { MessageView } from '../../engine';
-import { peerAvatarSrc } from '../../app/profile';
+import { avatarSrc, ownAvatarSrc, peerAvatarSrc } from '../../app/profile';
+import { engine } from '../../app/state';
 import { Avatar } from '../../ui/Avatar';
 import { myEmoji, react } from './reactions';
 import { nameInChat } from './reply';
 import { ms } from './strings';
+
+/** Photo of a reacting person: mine from the own profile, others from the live contact photo, else the chat member's photo. */
+function reactorSrc(chatId: string, userId: string): string | undefined {
+  const m = engine.getChat(chatId)?.members.find((x) => x.userId === userId);
+  if (m?.self) return ownAvatarSrc(userId);
+  return peerAvatarSrc(userId) ?? (m ? avatarSrc(userId, m.avatar, m.avatarKey) : undefined);
+}
 
 /** The reactions under a bubble: one chip per emoji (engine order), the reacting people's small avatars, a count when several, mine highlighted. */
 export function Chips({ msg }: { msg: MessageView }) {
@@ -31,7 +39,7 @@ export function Chips({ msg }: { msg: MessageView }) {
             <span class="rx-emoji" aria-hidden="true">{r.emoji}</span>
             <span class="rx-who" aria-hidden="true">
               {r.userIds.slice(0, 3).map((u) => (
-                <Avatar key={u} id={u} name={nameInChat(msg.chatId, u)} size={18} src={peerAvatarSrc(u)} />
+                <Avatar key={u} id={u} name={nameInChat(msg.chatId, u)} size={18} src={reactorSrc(msg.chatId, u)} />
               ))}
             </span>
             {r.userIds.length > 1 && (

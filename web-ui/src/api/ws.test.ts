@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { ManualEnv } from './env';
+import { CALL_PUSH_MSG, ManualEnv, isCallPushMessage } from './env';
 import type { ClientFrame, ServerFrame } from './types';
 import { type ConnectionState, WsClient, type WebSocketLike } from './ws';
 
@@ -33,6 +33,14 @@ class FakeSocket implements WebSocketLike {
 }
 
 const welcome: ServerFrame = { t: 'welcome', serverTime: 1, userId: 'u', deviceId: 'd' };
+
+describe('SW -> page call-push message', () => {
+  it('has the documented shape and ignores everything else', () => {
+    expect(CALL_PUSH_MSG).toBe('call-push');
+    expect(isCallPushMessage({ type: 'call-push' })).toBe(true);
+    for (const x of [null, undefined, 'call-push', {}, { type: 'notification-click', t: 'c' }]) expect(isCallPushMessage(x)).toBe(false);
+  });
+});
 
 describe('WsClient', () => {
   let sockets: FakeSocket[];
@@ -94,7 +102,7 @@ describe('WsClient', () => {
     const s = sockets[0]!;
     expect(client.send({ t: 'ack', chatId: 'c', deliveredSeq: 1 })).toBe(false);
     s.open();
-    expect(s.sent).toEqual([{ t: 'hello', cursors: [['chat-1', 7]] }]);
+    expect(s.sent).toEqual([{ t: 'hello', cursors: [['chat-1', 7]], caps: ['cs'] }]);
     expect(client.send({ t: 'ack', chatId: 'c', deliveredSeq: 1 })).toBe(false); // not welcomed yet
     s.recv(welcome);
     expect(client.connectionState).toBe('connected');
@@ -190,6 +198,71 @@ describe('WsClient', () => {
     expect(s.sent.filter((f) => f.t === 'ping').length).toBe(1);
   });
 
+  it('acks every call frame with call_seen BEFORE it is handed to onFrame (no crypto/lock in between)', async () => {
+    const order: string[] = [];
+    frames.length = 0;
+    make({
+      onFrame: (f) => {
+        if (f.t === 'call') order.push(`frame:${sockets[0]!.sent.filter((x) => x.t === 'call_seen').length}`);
+      },
+    });
+    const s = await connectOk();
+    s.recv({ t: 'call', fromUser: 'u2', fromDevice: 'd2', callId: 'abc_-1', blob: 'x' });
+    expect(s.sent.at(-1)).toEqual({ t: 'call_seen', callId: 'abc_-1' });
+    expect(order).toEqual(['frame:1']); // the ack was already on the wire when the frame reached the consumer
+    s.recv({ t: 'pong' });
+    expect(s.sent.filter((x) => x.t === 'call_seen').length).toBe(1); // only call frames are acked
+  });
+
+  it('a call frame dropped by the test hook is not acked (it was never "received")', async () => {
+    make({ dropIncoming: (f) => f.t === 'call' });
+    const s = await connectOk();
+    s.recv({ t: 'call', fromUser: 'u2', fromDevice: 'd2', callId: 'c', blob: 'x' });
+    expect(s.sent.some((x) => x.t === 'call_seen')).toBe(false);
+  });
+
+  describe('fast resume', () => {
+    it('visible after >20 s hidden reconnects at once, without ping or pong wait', async () => {
+      const s = await connectOk();
+      env.setVisible(false);
+      await vi.advanceTimersByTimeAsync(21_000);
+      s.sent.length = 0;
+      env.setVisible(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(s.sent.some((f) => f.t === 'ping')).toBe(false);
+      expect(s.closed).toBe(true);
+      expect(sockets.length).toBe(2);
+      sockets[1]!.open();
+      sockets[1]!.recv(welcome);
+      expect(client.connectionState).toBe('connected');
+    });
+    it('a short hidden spell keeps the old behaviour (liveness ping, same socket)', async () => {
+      const s = await connectOk();
+      env.setVisible(false);
+      await vi.advanceTimersByTimeAsync(10_000);
+      env.setVisible(true);
+      expect(s.sent.filter((f) => f.t === 'ping').length).toBe(1);
+      expect(sockets.length).toBe(1);
+    });
+    it('a call push from the service worker reconnects a silent socket at once and calls onCallPush', async () => {
+      let n = 0;
+      make({ onCallPush: () => n++ });
+      await connectOk();
+      await vi.advanceTimersByTimeAsync(6_000); // nothing heard for a while
+      env.fireCallPush();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sockets.length).toBe(2);
+      expect(n).toBe(1);
+    });
+    it('a call push while the socket just spoke does not drop it', async () => {
+      const s = await connectOk();
+      env.fireCallPush();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sockets.length).toBe(1);
+      expect(s.closed).toBe(false);
+    });
+  });
+
   it('beforeConnect failures back off and retry; hook can fail then succeed', async () => {
     let n = 0;
     beforeConnect = async () => {
@@ -242,7 +315,7 @@ describe('WsClient', () => {
       client.start();
       await vi.advanceTimersByTimeAsync(0);
       sockets[0]!.open();
-      expect(sockets[0]!.sent).toEqual([{ t: 'hello', cursors: [['chat-1', 7]] }]);
+      expect(sockets[0]!.sent).toEqual([{ t: 'hello', cursors: [['chat-1', 7]], caps: ['cs'] }]);
       await vi.advanceTimersByTimeAsync(10_000);
       expect(sockets[0]!.closed).toBe(true);
       expect(client.diagnostic).toEqual({ failures: 1, lastFailure: 'welcome' });

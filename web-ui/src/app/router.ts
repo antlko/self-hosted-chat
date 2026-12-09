@@ -7,6 +7,7 @@ export type Route =
   | { name: 'chat'; chatId: string }
   | { name: 'info'; chatId: string }
   | { name: 'invite'; chatId: string }
+  | { name: 'background'; chatId: string }
   | { name: 'safety'; chatId: string; userId: string }
   | { name: 'new' }
   | { name: 'archive' }
@@ -18,6 +19,7 @@ export function parse(p: string): Route {
     const chatId = decodeURIComponent(s[1]);
     if (s[2] === 'info') return { name: 'info', chatId };
     if (s[2] === 'invite') return { name: 'invite', chatId };
+    if (s[2] === 'background') return { name: 'background', chatId };
     if (s[2] === 'safety' && s[3]) return { name: 'safety', chatId, userId: decodeURIComponent(s[3]) };
     return { name: 'chat', chatId };
   }

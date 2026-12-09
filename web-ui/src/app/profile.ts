@@ -48,6 +48,17 @@ export function peerAvatarSrc(userId: string | undefined): string | undefined {
   wire();
   return avatarSrc(userId, engine.contactAvatar?.(userId));
 }
+let ownAsked = -1;
+/** Own photo as a `data:` URL for places that show "me" next to others (reaction chips). The profile is read once per unlock; reactive via `ownProfile`. */
+export function ownAvatarSrc(userId: string): string | undefined {
+  const p = ownProfile.value;
+  if (!p && ownAsked !== lockGeneration()) {
+    ownAsked = lockGeneration();
+    wire();
+    void refreshOwnProfile();
+  }
+  return avatarSrc(userId, p?.avatar);
+}
 /** For tests and diagnostics: how many photo URLs are cached. */
 export const avatarCacheSize = (): number => urls.size;
 export function clearAvatarCache(): void {

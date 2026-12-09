@@ -1,5 +1,6 @@
 import { signal } from '@preact/signals';
 import { engine } from '../../app/state';
+import { callLog } from '../../calls/calllog';
 import { CallManager } from '../../calls/manager';
 import { createPeer, getMedia as rawGetMedia, iceMode, type GetMedia } from '../../calls/rtc';
 import { IDLE, type CallState } from '../../calls/types';
@@ -29,6 +30,7 @@ export function manager(): CallManager {
       createPeer,
       iceMode,
       record: recordOutcome,
+      log: callLog,
       ...engineDeps(),
     });
     mgr.subscribe((s) => {

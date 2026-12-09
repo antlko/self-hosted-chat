@@ -5,7 +5,7 @@ import { onLock } from '../app/lockCleanup';
 import { t } from '../i18n';
 
 /**
- * Host for full-screen layers (call screen, media viewer). Each layer: role=dialog aria-modal, focus trap, Escape closes,
+ * Host for layers: full-screen ones (call screen, media viewer) and `kind: 'dialog'` cards (confirmations, pickers). Each layer: role=dialog aria-modal, focus trap, Escape closes,
  * the browser/hardware back button closes the top layer (one history entry per layer), fade/scale animation that reduced motion turns off.
  */
 export interface Overlay {
@@ -13,6 +13,8 @@ export interface Overlay {
   label: string;
   render: (close: () => void) => ComponentChildren;
   onClose?: () => void;
+  /** 'dialog': a floating card over a dimmed backdrop; a click on the backdrop closes it exactly like Cancel. Default: a full-screen layer. */
+  kind?: 'dialog';
 }
 
 export const overlays = signal<Overlay[]>([]);
@@ -93,6 +95,7 @@ function onWindowKey(e: KeyboardEvent): void {
 function Layer({ o, top }: { o: Overlay; top: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = () => closeLayer(o);
+  const downOnBackdrop = useRef(false); // a text selection that is dragged out of the card and released on the backdrop must not close it
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
     ref.current?.focus({ preventScroll: true });
@@ -101,12 +104,21 @@ function Layer({ o, top }: { o: Overlay; top: boolean }) {
   return (
     <div
       ref={ref}
-      class="overlay"
+      class={o.kind === 'dialog' ? 'overlay dialog' : 'overlay'}
       role="dialog"
       aria-modal="true"
       aria-label={o.label}
       aria-hidden={top ? undefined : true}
       tabIndex={-1}
+      onPointerDown={o.kind === 'dialog' ? (e) => (downOnBackdrop.current = e.target === e.currentTarget) : undefined}
+      onClick={
+        o.kind === 'dialog'
+          ? (e) => {
+              if (top && downOnBackdrop.current && e.target === e.currentTarget) close();
+              downOnBackdrop.current = false;
+            }
+          : undefined
+      }
       onKeyDown={(e) => {
         if (!top) return;
         if (e.key === 'Escape') {
@@ -115,7 +127,7 @@ function Layer({ o, top }: { o: Overlay; top: boolean }) {
         } else if (ref.current) trapFocus(ref.current, e);
       }}
     >
-      {o.render(close)}
+      {o.kind === 'dialog' ? <div class="dlg-card">{o.render(close)}</div> : o.render(close)}
     </div>
   );
 }

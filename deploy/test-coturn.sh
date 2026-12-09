@@ -16,6 +16,7 @@ case "$IMG" in *:latest | *:) bad "coturn image not pinned: $IMG" ;; coturn/cotu
 out=$(TURN_SECRET=0123456789abcdef0123456789abcdef docker compose --profile calls config 2>&1) && ok "compose config renders with TURN_SECRET" || bad "compose config failed: $out"
 echo "$out" | grep -q 'TURN_SECRET: 0123456789abcdef0123456789abcdef' && ok "TURN_SECRET passed to the services" || bad "TURN_SECRET missing in rendered config"
 echo "$out" | grep -q 'turns:chat.example.test:5349?transport=tcp' && ok "default TURN_URLS include turns:5349" || bad "TURN_URLS default missing"
+echo "$out" | grep -q 'turn:chat.example.test:3478?transport=udp,turns:chat.example.test:5349?transport=tcp,turn:chat.example.test:3478?transport=tcp' && ok "default TURN_URLS ladder: udp, tls, tcp (3 urls)" || bad "TURN_URLS ladder order/size wrong"
 
 # 3. empty secret: the container refuses to start with a clear message (Compose interpolates inactive profiles too, so a
 #    config-time `:?` would break the default stack without calls; the guard is the entrypoint)

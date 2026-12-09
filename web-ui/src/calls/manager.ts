@@ -10,9 +10,24 @@
  */
 import { CallChannel, newCallIds } from '../crypto/calls';
 import { fromBase64Url, toBase64Url } from '../crypto/bytes';
-import { type Signal, decodeSignal, encodeSignal, sdpFingerprints } from './signals';
+import { type CallLog, type CallRec, summarizeStats } from './calllog';
+import { type IceCand, MAX_ICE, MAX_SDP, type Signal, decodeSignal, encodeSignal, sdpFingerprints, sdpUfrag } from './signals';
 import { type GetMedia, type IceMode, type PeerLike, capVideo, isPermissionError, rtcConfig, stopStream } from './rtc';
-import { CONNECT_TIMEOUT_MS, type CallState, type EndReason, FRESH_MS, IDLE, RECONNECT_BUDGET_MS, RING_TIMEOUT_MS, type TurnCreds } from './types';
+import {
+  ANSWER_RESEND_MS,
+  CONNECT_TIMEOUT_MS,
+  type CallState,
+  DTLS_STALL_MS,
+  type EndReason,
+  FIRST_CONNECT_RESTART_MS,
+  FRESH_MS,
+  IDLE,
+  OFFER_RESEND_GAP_MS,
+  RECONNECT_BUDGET_MS,
+  RING_TIMEOUT_MS,
+  SLOW_HINT_MS,
+  type TurnCreds,
+} from './types';
 
 export interface CallMessage {
   chatId: string;
@@ -49,6 +64,8 @@ export interface ManagerDeps {
   iceMode(): IceMode;
   /** History hook: the outcome of a call (shown in the chat bubble). */
   record(callId: string, o: { reason: EndReason; outgoing: boolean; durationMs: number }): void;
+  /** Local diagnostics recorder (in-memory, never sent). Optional: absent in tests that do not look at it. */
+  log?: CallLog;
 }
 
 interface Sess {
@@ -63,6 +80,30 @@ interface Sess {
   ringAt: number;
   /** Callee: the caller's `offer` arrived (stops the `accept` re-send). */
   gotOffer: boolean;
+  /** The peer connection is being (or has been) built; shared by the pre-warm and the accept path. */
+  peerP: Promise<void> | null;
+  /** Local tracks were added to the peer connection (callee: after the microphone opened). */
+  tracksAdded: boolean;
+  /** Callee: newest offer that arrived before the peer connection and tracks were ready. */
+  stash: string | null;
+  /** `a=ice-ufrag` of the remote description currently applied: a repeat of it is a duplicate, not a restart. */
+  remoteUfrag: string | null;
+  /** Caller: the first offer is set as the local description (its `localDescription` is what gets resent). */
+  offerSent: boolean;
+  lastOfferResend: number;
+  /** Local candidates of the current ICE generation (resent on `ice end`). */
+  localCands: IceCand[];
+  /** The one ICE restart for a DTLS stall was used. */
+  dtlsRestarted: boolean;
+  dtlsStuck: boolean;
+  /** Last TURN credentials applied to the peer connection (username), and when the refresh is due (wall clock). */
+  credUser: string | null;
+  refreshDueAt: number;
+  rec: CallRec | undefined;
+  mediaTries: number;
+  /** Diagnostics end reason hints. */
+  timedOut: boolean;
+  iceFailed: boolean;
   channel: CallChannel | null;
   pc: PeerLike | null;
   local: MediaStream | null;
@@ -72,7 +113,10 @@ interface Sess {
   remoteSet: boolean;
   pendingIce: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }[];
   iceBatch: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }[];
-  timers: Record<'ring' | 'connect' | 'iceFlush' | 'grace' | 'budget' | 'attempt' | 'refresh' | 'hb' | 'alive' | 'accept', unknown>;
+  timers: Record<
+    'ring' | 'connect' | 'iceFlush' | 'grace' | 'budget' | 'attempt' | 'refresh' | 'hb' | 'alive' | 'accept' | 'answerWd' | 'restart1' | 'restart2' | 'dtls' | 'slow' | 'stats',
+    unknown
+  >;
   negotiating: boolean;
   /** STUN-only mode (from the credentials the peer connection was built with). */
   direct: boolean;
@@ -95,9 +139,13 @@ const ACCEPT_RESEND_MS = 4000;
 const QUICK_CANCEL_MS = 10_000;
 /** End frames (hangup/cancel/decline) that could not be sent are still resent up to this long after the call ended. */
 const PENDING_END_MS = 45_000;
-const MAX_PENDING = 8;
+/** Frames kept per call while the relay is unreachable (ICE candidates included). */
+const MAX_PENDING = 24;
+/** Received candidates buffered until the remote description is set. */
+const MAX_REMOTE_ICE = 128;
+const MAX_LOCAL_CANDS = 64;
 const END_FRAMES: ReadonlySet<string> = new Set(['hangup', 'decline', 'busy']);
-const NOT_KEPT: ReadonlySet<string> = new Set(['ring', 'ice']);
+const NOT_KEPT: ReadonlySet<string> = new Set(['ring', 'ringing']);
 
 export class CallManager {
   state: CallState = IDLE;
@@ -150,6 +198,21 @@ export class CallManager {
       // the SAME timestamp that was pushed into `rings`, so `uncount` finds its entry with a real clock too (two now() calls can differ by a millisecond)
       ringAt: p.ringAt ?? this.d.now(),
       gotOffer: false,
+      peerP: null,
+      tracksAdded: false,
+      stash: null,
+      remoteUfrag: null,
+      offerSent: false,
+      lastOfferResend: -Infinity,
+      localCands: [],
+      dtlsRestarted: false,
+      dtlsStuck: false,
+      credUser: null,
+      refreshDueAt: Infinity,
+      rec: this.d.log?.begin({ outgoing: p.outgoing, video: p.video, mode: this.d.iceMode() }),
+      mediaTries: 0,
+      timedOut: false,
+      iceFailed: false,
       channel: null,
       pc: null,
       local: null,
@@ -159,7 +222,24 @@ export class CallManager {
       remoteSet: false,
       pendingIce: [],
       iceBatch: [],
-      timers: { ring: null, connect: null, iceFlush: null, grace: null, budget: null, attempt: null, refresh: null, hb: null, alive: null, accept: null },
+      timers: {
+        ring: null,
+        connect: null,
+        iceFlush: null,
+        grace: null,
+        budget: null,
+        attempt: null,
+        refresh: null,
+        hb: null,
+        alive: null,
+        accept: null,
+        answerWd: null,
+        restart1: null,
+        restart2: null,
+        dtls: null,
+        slow: null,
+        stats: null,
+      },
       negotiating: false,
       direct: false,
       directFailed: false,
@@ -190,7 +270,8 @@ export class CallManager {
     if (!ch) return this.finish(s, 'unavailable');
     s.channel = ch;
     try {
-      await this.d.turn.get();
+      // pre-warm: the peer connection (and its TURN allocation pool) exists before the callee answers; nothing is sent to the peer by it
+      await this.ensurePeer(s);
     } catch {
       return this.finish(s, 'unavailable');
     }
@@ -278,6 +359,8 @@ export class CallManager {
     this.timer(s, 'ring', Math.max(1000, RING_TIMEOUT_MS - Math.max(0, age)), () => this.finish(s, 'missed'));
     if (s.hb) this.timer(s, 'alive', ALIVE_MS, () => this.finish(s, 'missed'));
     this.drainEarly(s);
+    void this.send(s, { t: 'ringing' }); // once: the caller shows "Ringing" instead of "Calling"
+    void this.ensurePeer(s).catch(() => undefined); // pre-warm (no tracks, nothing sent); a failure is retried by accept()
   }
 
   private takeOver(mine: Sess, m: CallMessage, key: Uint8Array): void {
@@ -286,6 +369,8 @@ export class CallManager {
     void this.send(mine, { t: 'hangup' });
     this.clearTimers(mine);
     mine.done = true;
+    this.closePc(mine);
+    mine.rec?.end('glare');
     this.markEnded(mine.callId);
     const stream = mine.local;
     const s = this.mk({ callId: m.callId, chatId: m.chatId, peer: m.fromUserId, video: mine.video || m.video, outgoing: false, hb: m.hb });
@@ -303,7 +388,7 @@ export class CallManager {
     }
   }
 
-  /** Tap on Accept. */
+  /** Tap on Accept. `accept` goes out FIRST; the microphone is opened in parallel and the early offer waits for it. */
   async accept(): Promise<void> {
     const s = this.sess;
     if (!s || s.done || s.outgoing || s.accepted) return;
@@ -312,12 +397,18 @@ export class CallManager {
     this.d.clearTimer(s.timers.alive);
     s.timers.alive = null;
     this.set({ phase: 'connecting' });
+    void this.send(s, { t: 'accept', v: 2 });
+    this.resendAccept(s);
+    this.timer(s, 'connect', CONNECT_TIMEOUT_MS, () => this.timeoutConnect(s));
+    this.timer(s, 'slow', SLOW_HINT_MS, () => this.set({ slow: true }));
+    this.drainEarly(s);
     if (!s.local) {
       try {
         s.local = await this.d.getMedia(s.video, 'user');
       } catch (e) {
         if (!s.done) {
-          void this.send(s, { t: 'decline' });
+          // the caller already knows we accepted: say hangup, not decline
+          void this.send(s, { t: 'hangup' });
           this.finish(s, isPermissionError(e) ? 'denied' : 'unavailable');
         }
         return;
@@ -326,15 +417,12 @@ export class CallManager {
       this.set({ localStream: s.local });
     }
     try {
-      await this.attachPeer(s);
+      await this.ensurePeer(s);
     } catch {
       return this.fail(s);
     }
     if (s.done) return;
-    void this.send(s, { t: 'accept' });
-    this.resendAccept(s);
-    this.timer(s, 'connect', CONNECT_TIMEOUT_MS, () => this.failConnect(s));
-    this.drainEarly(s);
+    this.queue = this.queue.then(() => this.applyStash(s)).catch(() => undefined);
   }
 
   /** A lost `accept` would leave the caller ringing while we say "Connecting": repeat it until the offer arrives (a duplicate is ignored by the caller). */
@@ -423,6 +511,7 @@ export class CallManager {
       return; // forged, replayed, reordered or foreign: dropped silently (never reveals anything to the sender)
     }
     if (!sig || s.done) return;
+    s.rec?.sig('rx', sig.t);
     this.touchAlive(s);
     try {
       await this.apply(s, sig);
@@ -434,13 +523,20 @@ export class CallManager {
   private async apply(s: Sess, sig: Signal): Promise<void> {
     switch (sig.t) {
       case 'accept':
-        if (!s.outgoing || s.accepted || !s.local) return;
+        if (!s.outgoing || !s.local) return;
+        if (s.accepted) {
+          // a repeated accept: our offer (or the answer to it) may have been lost
+          s.rec?.dup('accept');
+          if (s.offerSent && !s.remoteSet && this.d.now() - s.lastOfferResend >= OFFER_RESEND_GAP_MS) await this.resendOffer(s);
+          return;
+        }
         s.accepted = true;
         this.d.clearTimer(s.timers.ring);
         this.d.clearTimer(s.timers.hb);
         this.set({ phase: 'connecting' });
-        await this.attachPeer(s);
-        this.timer(s, 'connect', CONNECT_TIMEOUT_MS, () => this.failConnect(s));
+        this.timer(s, 'connect', CONNECT_TIMEOUT_MS, () => this.timeoutConnect(s));
+        this.timer(s, 'slow', SLOW_HINT_MS, () => this.set({ slow: true }));
+        await this.ensurePeer(s); // already built at call start; rebuilt when the warm-up failed
         await this.negotiate(s, false);
         return;
       case 'decline':
@@ -458,41 +554,134 @@ export class CallManager {
         return;
       case 'ring':
         return;
+      case 'ringing':
+        if (s.outgoing && !s.accepted && !this.state.ringing) this.set({ ringing: true });
+        return;
       case 'restart':
         if (s.outgoing && s.pc && s.accepted) await this.negotiate(s, true);
         return;
       case 'offer':
-        if (s.outgoing || !s.pc || !s.accepted) return;
+        if (s.outgoing || !s.accepted) return;
         s.gotOffer = true;
         this.d.clearTimer(s.timers.accept);
         s.timers.accept = null;
         if (!this.pin(s, sig.sdp)) return this.fail(s);
-        await s.pc.setRemoteDescription({ type: 'offer', sdp: sig.sdp });
-        s.remoteSet = true;
-        await this.flushIce(s);
-        {
-          const ans = await s.pc.createAnswer();
-          await s.pc.setLocalDescription(ans);
-          void this.send(s, { t: 'answer', sdp: ans.sdp ?? '' });
+        // Accept raced the microphone / the peer connection: keep only the newest offer, it is applied once both are ready
+        if (!s.pc || !s.tracksAdded) {
+          s.stash = sig.sdp;
+          return;
         }
+        await this.onOffer(s, sig.sdp);
         return;
-      case 'answer':
+      case 'answer': {
         if (!s.outgoing || !s.pc || !s.accepted) return;
         if (!this.pin(s, sig.sdp)) return this.fail(s);
+        const u = sdpUfrag(sig.sdp);
+        // a resend of an answer we applied, or a stale answer (no local offer pending: stable) after two restarts: nothing to apply
+        if ((u && u === s.remoteUfrag) || s.pc.signalingState === 'stable') {
+          s.rec?.dup('answer');
+          return;
+        }
         await s.pc.setRemoteDescription({ type: 'answer', sdp: sig.sdp });
+        const first = !s.remoteSet;
+        s.remoteUfrag = u;
         s.remoteSet = true;
+        this.d.clearTimer(s.timers.answerWd);
+        s.timers.answerWd = null;
         void capVideo(s.pc);
         await this.flushIce(s);
+        if (first) this.armFirstConnect(s);
         return;
+      }
       case 'ice':
-        if (!s.pc || !s.accepted) return;
-        s.pendingIce.push(...sig.c);
-        if (s.remoteSet) await this.flushIce(s);
+        if (!s.accepted) return;
+        if (s.pendingIce.length < MAX_REMOTE_ICE) s.pendingIce.push(...sig.c.slice(0, MAX_REMOTE_ICE - s.pendingIce.length));
+        if (s.remoteSet && s.pc) await this.flushIce(s);
         return;
     }
   }
 
-  /** The DTLS fingerprint of the peer is pinned by the first signed SDP; a later SDP (ICE restart) may not change it. */
+  /** Callee: apply an offer. The same `ice-ufrag` as the applied one is a duplicate (resend of a lost offer): answer again, no SRD. */
+  private async onOffer(s: Sess, sdp: string): Promise<void> {
+    const pc = s.pc;
+    if (!pc) return;
+    if (!this.pin(s, sdp)) return this.fail(s);
+    const u = sdpUfrag(sdp);
+    if (u && u === s.remoteUfrag) {
+      s.rec?.dup('offer');
+      await this.resendAnswer(s);
+      return;
+    }
+    const restart = s.remoteSet;
+    await pc.setRemoteDescription({ type: 'offer', sdp });
+    s.remoteUfrag = u;
+    s.remoteSet = true;
+    await this.flushIce(s);
+    const ans = await pc.createAnswer();
+    if (restart) s.localCands = []; // a new ICE generation
+    await pc.setLocalDescription(ans);
+    void this.send(s, { t: 'answer', sdp: ans.sdp ?? '', v: 2 });
+  }
+
+  /** The same answer again (new seal, new seq), taken from `localDescription` so it carries the candidates gathered since. */
+  /** A resend must fit the receiver's size limit: drop non-relay candidate lines first, then relay ones from the end. Null when it still does not fit. */
+  private fit(s: Sess, sdp: string | undefined): string | null {
+    if (!sdp) return null;
+    if (sdp.length <= MAX_SDP) return sdp;
+    s.rec?.dup('trimmed');
+    const lines = sdp.split('\r\n');
+    const cand = (l: string): boolean => l.startsWith('a=candidate:');
+    for (const keep of [(l: string) => l.includes(' typ relay'), () => false]) {
+      for (let i = lines.length - 1; i >= 0 && lines.join('\r\n').length > MAX_SDP; i--) if (cand(lines[i]!) && !keep(lines[i]!)) lines.splice(i, 1);
+    }
+    const out = lines.join('\r\n');
+    return out.length <= MAX_SDP ? out : null;
+  }
+
+  private async resendAnswer(s: Sess): Promise<void> {
+    const sdp = this.fit(s, s.pc?.localDescription?.sdp);
+    if (sdp) await this.send(s, { t: 'answer', sdp, v: 2 });
+  }
+
+  private async resendOffer(s: Sess): Promise<void> {
+    const sdp = this.fit(s, s.pc?.localDescription?.sdp);
+    if (!sdp || s.remoteSet) return;
+    s.lastOfferResend = this.d.now();
+    await this.send(s, { t: 'offer', sdp, v: 2 });
+  }
+
+  /** Caller: no answer 3 s and 6 s after the offer => the same offer again (only while no answer was applied). */
+  private armAnswerWatchdog(s: Sess, n: number): void {
+    this.timer(s, 'answerWd', ANSWER_RESEND_MS, () => {
+      if (s.remoteSet) return;
+      void this.resendOffer(s);
+      if (n === 0) this.armAnswerWatchdog(s, 1);
+    });
+  }
+
+  /** Caller, both descriptions set: still checking at 6 s and 14 s => ICE restart. */
+  private armFirstConnect(s: Sess): void {
+    FIRST_CONNECT_RESTART_MS.forEach((ms, i) =>
+      this.timer(s, i === 0 ? 'restart1' : 'restart2', ms, () => {
+        const st = s.pc?.iceConnectionState;
+        if (this.state.startedAt !== null || (st !== 'new' && st !== 'checking')) return;
+        void this.restart(s);
+      }),
+    );
+  }
+
+  private async applyStash(s: Sess): Promise<void> {
+    if (s.done || s.stash === null || !s.pc || !s.tracksAdded) return;
+    const sdp = s.stash;
+    s.stash = null;
+    try {
+      await this.onOffer(s, sdp);
+    } catch {
+      this.fail(s);
+    }
+  }
+
+  /** The DTLS fingerprint of the peer is pinned by the first signed SDP; a later SDP (ICE restart, resend) may not change it. */
   private pin(s: Sess, sdp: string): boolean {
     const fp = sdpFingerprints(sdp).join('|');
     if (!fp) return false;
@@ -513,21 +702,47 @@ export class CallManager {
 
   // ---- peer connection --------------------------------------------------------------------------------------------
 
-  private async attachPeer(s: Sess): Promise<void> {
-    const creds = await this.d.turn.get();
+  /** Builds the peer connection once (pre-warm: caller at call start, callee when the incoming screen shows) and adds the tracks when they exist. */
+  private async ensurePeer(s: Sess): Promise<void> {
+    s.peerP ??= this.buildPeer(s).catch((e: unknown) => {
+      s.peerP = null; // the next caller retries
+      throw e;
+    });
+    await s.peerP;
     if (s.done) return;
+    if (s.pc && s.local && !s.tracksAdded) {
+      for (const t of s.local.getTracks()) s.pc.addTrack(t, s.local);
+      s.tracksAdded = true;
+    }
+  }
+
+  private async buildPeer(s: Sess): Promise<void> {
+    const creds = await this.d.turn.get();
+    if (s.done || s.pc) return;
     const pc = this.d.createPeer(rtcConfig(creds, this.d.iceMode()));
     s.pc = pc;
     s.direct = !!creds.direct;
-    for (const t of s.local?.getTracks() ?? []) pc.addTrack(t, s.local!);
+    s.credUser = creds.username;
+    if (s.rec) {
+      if (creds.direct) s.rec.r.mode = 'stun';
+      s.rec.urls(creds.urls);
+    }
     pc.onicecandidate = (e) => {
       if (s.done) return;
       if (e.candidate) {
-        s.iceBatch.push({ candidate: e.candidate.candidate, sdpMid: e.candidate.sdpMid, sdpMLineIndex: e.candidate.sdpMLineIndex });
+        const c = { candidate: e.candidate.candidate, sdpMid: e.candidate.sdpMid, sdpMLineIndex: e.candidate.sdpMLineIndex };
+        s.rec?.candidate(c.candidate);
+        if (s.localCands.length < MAX_LOCAL_CANDS) s.localCands.push(c);
+        s.iceBatch.push(c);
         if (s.iceBatch.length >= 8) this.flushBatch(s);
         else this.timer(s, 'iceFlush', 40, () => this.flushBatch(s));
-      } else this.flushBatch(s);
+      } else {
+        this.flushBatch(s);
+        this.resendAllCandidates(s);
+      }
     };
+    pc.onicecandidateerror = (e) => s.rec?.iceError(e.errorCode);
+    pc.onicegatheringstatechange = () => s.rec?.state('gather', pc.iceGatheringState);
     pc.ontrack = (e) => {
       if (s.done) return;
       let r = s.remote;
@@ -538,6 +753,7 @@ export class CallManager {
       this.set({ remoteStream: r });
     };
     pc.oniceconnectionstatechange = () => this.onIce(s, pc.iceConnectionState);
+    pc.onconnectionstatechange = () => this.onConn(s, pc.connectionState);
     if (!s.direct) this.scheduleRefresh(s); // STUN-only credentials never expire: no needless ICE restart in a running call
   }
 
@@ -548,33 +764,110 @@ export class CallManager {
     void this.send(s, { t: 'ice', c: s.iceBatch.splice(0) });
   }
 
+  /** End of gathering: ALL candidates of this generation again, in chunks of at most MAX_ICE, the last one marked `end` (a lost ice frame is repaired). */
+  private resendAllCandidates(s: Sess): void {
+    const all = s.localCands;
+    if (!all.length) {
+      void this.send(s, { t: 'ice', c: [], end: true });
+      return;
+    }
+    for (let i = 0; i < all.length; i += MAX_ICE) {
+      const last = i + MAX_ICE >= all.length;
+      const c = all.slice(i, i + MAX_ICE);
+      void this.send(s, last ? { t: 'ice', c, end: true } : { t: 'ice', c });
+    }
+  }
+
   private async negotiate(s: Sess, restart: boolean): Promise<void> {
     if (!s.pc || s.negotiating) return;
     s.negotiating = true;
     try {
       const offer = await s.pc.createOffer(restart ? { iceRestart: true } : undefined);
+      if (restart) s.localCands = []; // a new ICE generation
       await s.pc.setLocalDescription(offer);
-      if (!(await this.send(s, { t: 'offer', sdp: offer.sdp ?? '' })) && !restart) this.fail(s);
+      s.offerSent = true;
+      if (!(await this.send(s, { t: 'offer', sdp: offer.sdp ?? '', v: 2 })) && !restart) this.fail(s);
+      else if (!restart && !s.remoteSet) this.armAnswerWatchdog(s, 0);
     } finally {
       s.negotiating = false;
     }
   }
 
+  private mediaUp(s: Sess): boolean {
+    // a browser without connectionState falls back to the ICE state alone
+    return !s.pc || typeof s.pc.connectionState !== 'string' || s.pc.connectionState === 'connected';
+  }
+
   private onIce(s: Sess, st: string): void {
     if (s.done) return;
+    s.rec?.state('ice', st);
     if (st === 'connected' || st === 'completed') {
-      this.d.clearTimer(s.timers.connect);
-      this.d.clearTimer(s.timers.grace);
-      this.d.clearTimer(s.timers.budget);
-      this.d.clearTimer(s.timers.attempt);
-      s.timers.connect = s.timers.grace = s.timers.budget = s.timers.attempt = null;
-      this.set({ phase: 'active', startedAt: this.state.startedAt ?? this.d.now() });
-    } else if (st === 'disconnected') {
-      if (this.state.startedAt !== null) this.timer(s, 'grace', 2500, () => this.startReconnect(s));
-    } else if (st === 'failed') {
-      if (this.state.startedAt !== null) this.startReconnect(s);
-      else this.failConnect(s);
+      if (this.mediaUp(s)) this.goActive(s);
+      else this.armDtls(s);
+    } else if (st === 'disconnected') this.onLost(s);
+    else if (st === 'failed') {
+      s.iceFailed = true;
+      this.onFailed(s);
     }
+  }
+
+  private onConn(s: Sess, st: string): void {
+    if (s.done) return;
+    s.rec?.state('conn', st);
+    if (st === 'connected') this.goActive(s);
+    else if (st === 'disconnected') this.onLost(s);
+    else if (st === 'failed') this.onFailed(s);
+  }
+
+  private onLost(s: Sess): void {
+    if (this.state.startedAt !== null) this.timer(s, 'grace', 2500, () => this.startReconnect(s));
+  }
+  private onFailed(s: Sess): void {
+    if (this.state.startedAt !== null) this.startReconnect(s);
+    else this.failConnect(s);
+  }
+
+  /** `active` means DTLS is up (connectionState connected), not just that ICE found a pair. */
+  private goActive(s: Sess): void {
+    if (this.state.phase === 'active') return;
+    for (const k of ['connect', 'grace', 'budget', 'attempt', 'dtls', 'slow', 'restart1', 'restart2', 'answerWd'] as const) {
+      this.d.clearTimer(s.timers[k]);
+      s.timers[k] = null;
+    }
+    this.set({ phase: 'active', startedAt: this.state.startedAt ?? this.d.now(), slow: false });
+    if (s.rec && s.mediaTries === 0) this.pollMedia(s);
+  }
+
+  /** ICE is connected but DTLS is not: after 8 s restart ICE once and remember the stall for the diagnostics (the 30 s limit still applies). */
+  private armDtls(s: Sess): void {
+    if (s.timers.dtls) return;
+    this.timer(s, 'dtls', DTLS_STALL_MS, () => {
+      if (this.mediaUp(s)) return;
+      s.dtlsStuck = true;
+      s.rec?.state('dtls', 'stuck');
+      // only the caller restarts (it alone creates offers); the callee just records the stall so both sides do not restart at once
+      if (s.outgoing && !s.dtlsRestarted) {
+        s.dtlsRestarted = true;
+        void this.restart(s);
+      }
+    });
+  }
+
+  /** Diagnostics only: samples getStats until the first inbound byte (selected pair, RTT, time to first media). */
+  private pollMedia(s: Sess): void {
+    this.timer(s, 'stats', 500, () => {
+      void (async () => {
+        const pc = s.pc;
+        if (!pc || !s.rec) return;
+        s.mediaTries++;
+        try {
+          s.rec.stats(summarizeStats(await pc.getStats()));
+        } catch {
+          /* stats are best effort */
+        }
+        if (!s.done && !s.rec.hasMedia && s.mediaTries < 20) this.pollMedia(s);
+      })();
+    });
   }
 
   /** Calm "Reconnecting": ICE restart now and every 8 s, give up after 30 s. */
@@ -606,24 +899,39 @@ export class CallManager {
     if (s.pc.iceConnectionState !== 'connected' && s.pc.iceConnectionState !== 'completed') this.startReconnect(s);
   }
 
-  /** TURN credentials expire (1 h): refresh at 75 % of the lifetime, push them to the connection and restart ICE. */
+  /** The page became visible: background timers are throttled, so a credential refresh that fell due meanwhile runs now. */
+  onVisible(): void {
+    const s = this.sess;
+    if (!s || s.done || !s.pc || s.direct) return;
+    if (this.d.now() >= s.refreshDueAt) {
+      this.d.clearTimer(s.timers.refresh);
+      s.timers.refresh = null;
+      void this.refreshCreds(s);
+    }
+  }
+
+  /** TURN credentials expire (1 h): refresh at 50 % of the lifetime, push them to the connection and restart ICE (once the call negotiates). */
   private scheduleRefresh(s: Sess): void {
     const wait = this.d.turn.nextRefreshIn();
     if (!wait) return;
-    this.timer(s, 'refresh', wait, () => {
-      void (async () => {
-        try {
-          const c = await this.d.turn.get(true);
-          if (s.done) return;
-          s.pc?.setConfiguration(rtcConfig(c, this.d.iceMode()));
-          await this.restart(s);
-        } catch {
-          this.timer(s, 'refresh', 30_000, () => this.scheduleRefresh(s));
-          return;
-        }
-        this.scheduleRefresh(s);
-      })();
-    });
+    s.refreshDueAt = this.d.now() + wait;
+    this.timer(s, 'refresh', wait, () => void this.refreshCreds(s));
+  }
+
+  private async refreshCreds(s: Sess): Promise<void> {
+    s.refreshDueAt = Infinity;
+    try {
+      const c = await this.d.turn.get(true);
+      if (s.done) return;
+      s.pc?.setConfiguration(rtcConfig(c, this.d.iceMode()));
+      s.credUser = c.username;
+      if (s.accepted && s.remoteSet) await this.restart(s);
+    } catch {
+      s.refreshDueAt = this.d.now() + 30_000;
+      this.timer(s, 'refresh', 30_000, () => this.scheduleRefresh(s));
+      return;
+    }
+    this.scheduleRefresh(s);
   }
 
   // ---- controls ---------------------------------------------------------------------------------------------------
@@ -669,6 +977,7 @@ export class CallManager {
 
   /** Seals and sends a frame; resolves with whether the relay took it (false: offline, sealing failed or no channel). */
   private send(s: Sess, sig: Signal): Promise<boolean> {
+    s.rec?.sig('tx', sig.t);
     return this.sealAndSend(s.channel, s.peer, s.callId, sig);
   }
 
@@ -703,7 +1012,10 @@ export class CallManager {
       this.pending.set(callId, p);
     }
     if (t === 'accept' && p.items.some((i) => i.t === 'accept')) return; // the re-send timer produces many
-    if (p.items.length >= MAX_PENDING) p.items.shift();
+    if (p.items.length >= MAX_PENDING) {
+      const i = p.items.findIndex((x) => x.t === 'ice'); // candidates are the cheapest to lose
+      p.items.splice(i >= 0 ? i : 0, 1);
+    }
     p.items.push({ t, blob });
   }
 
@@ -758,20 +1070,43 @@ export class CallManager {
     this.fail(s);
   }
 
+  /** ICE/DTLS never came up within 30 s. */
+  private timeoutConnect(s: Sess): void {
+    s.timedOut = true;
+    this.failConnect(s);
+  }
+
+  private closePc(s: Sess): void {
+    const pc = s.pc;
+    if (!pc) return;
+    pc.onicecandidate = pc.oniceconnectionstatechange = pc.ontrack = pc.onconnectionstatechange = pc.onicegatheringstatechange = pc.onicecandidateerror = null;
+    pc.close();
+  }
+
+  /** The short enumerated end reason of the diagnostics (not the UI reason). */
+  private diagReason(s: Sess, reason: EndReason): string {
+    if (reason !== 'failed' && reason !== 'hangup') return reason;
+    const rec = s.rec;
+    if (reason === 'hangup') return this.state.startedAt !== null && rec && !rec.hasMedia && s.mediaTries >= 3 ? 'no-media' : 'hangup';
+    if (s.dtlsStuck) return 'dtls-stuck';
+    const noRelay = !!rec && rec.r.mode === 'relay' && !rec.relayed;
+    if (s.timedOut) return noRelay ? 'no-relay' : 'timeout';
+    if (s.iceFailed) return noRelay ? 'no-relay' : 'ice-failed';
+    return 'failed';
+  }
+
   private finish(s: Sess, reason: EndReason): void {
     if (s.done) return;
     s.done = true;
     this.clearTimers(s);
-    if (s.pc) {
-      s.pc.onicecandidate = s.pc.oniceconnectionstatechange = s.pc.ontrack = null;
-      s.pc.close();
-    }
+    this.closePc(s);
+    s.rec?.end(this.diagReason(s, reason));
     stopStream(s.local);
     const startedAt = this.state.startedAt;
     const durationMs = startedAt ? this.d.now() - startedAt : 0;
     this.early.delete(s.callId);
     this.markEnded(s.callId);
-    if (this.sess === s) this.set({ phase: 'ended', endReason: reason, directFailed: reason === 'failed' && s.directFailed, localStream: null, remoteStream: null });
+    if (this.sess === s) this.set({ phase: 'ended', endReason: reason, ringing: false, slow: false, directFailed: reason === 'failed' && s.directFailed, localStream: null, remoteStream: null });
     this.d.record(s.callId, { reason, outgoing: s.outgoing, durationMs });
   }
 }

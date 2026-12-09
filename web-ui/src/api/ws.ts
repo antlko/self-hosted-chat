@@ -47,6 +47,8 @@ export interface WsClientOptions {
   pongTimeoutMs?: number;
   /** Connect watchdog: one attempt (pre-flight + handshake + `welcome`) must finish within this; grows by 5 s per failure in a row, capped at 3x (default 10000). */
   connectTimeoutMs?: number;
+  /** Called when the service worker showed a call push (after the page already reconnected). For the calls feature; optional. */
+  onCallPush?: () => void;
   /** Test hook: return true to silently drop an incoming frame (simulates network loss of one frame). */
   dropIncoming?: (f: ServerFrame) => boolean;
 }
@@ -55,6 +57,10 @@ const OPEN = 1;
 export const PING_MS = 25_000;
 const PONG_TIMEOUT_MS = 10_000;
 export const CONNECT_TIMEOUT_MS = 10_000;
+/** Hidden at least this long: the socket is presumed dead (frozen/throttled page), so becoming visible reconnects at once. */
+export const LONG_HIDDEN_MS = 20_000;
+/** A call push while the socket spoke within this window leaves it alone (it is alive; reconnecting would drop signalling). */
+const ALIVE_MS = 5_000;
 
 /** WebSocket connection manager: hello, reconnect with backoff, app-level ping, immediate retry triggers. */
 export class WsClient {
@@ -72,6 +78,8 @@ export class WsClient {
   private gen = 0; // bumps on every (re)start so stale async continuations die
   private unsubs: (() => void)[] = [];
   private retryAt = 0;
+  private hiddenAt = 0; // 0 = visible
+  private lastIn = 0;
 
   constructor(private readonly o: WsClientOptions) {
     this.timers = o.timers ?? realTimers;
@@ -87,8 +95,10 @@ export class WsClient {
     this.unsubs = [
       this.o.env.onOnline(() => this.retryNow()),
       this.o.env.onPageShow(() => this.retryNow()),
-      this.o.env.onVisibility((v) => v && this.retryNow()),
+      this.o.env.onVisibility((v) => this.onVisibility(v)),
     ];
+    const cp = this.o.env.onCallPush?.(() => this.onCallPush());
+    if (cp) this.unsubs.push(cp);
     this.gen++;
     void this.connect();
   }
@@ -122,6 +132,33 @@ export class WsClient {
     } catch {
       return false;
     }
+  }
+
+  private onVisibility(v: boolean): void {
+    if (!v) {
+      this.hiddenAt ||= Date.now();
+      return;
+    }
+    const long = this.hiddenAt > 0 && Date.now() - this.hiddenAt >= LONG_HIDDEN_MS;
+    this.hiddenAt = 0;
+    if (long && this.state === 'connected') this.reconnectNow();
+    else this.retryNow();
+  }
+
+  /** The SW showed a call push: the socket missed the ring, so do not wait for a ping/pong round trip. */
+  private onCallPush(): void {
+    if (this.state === 'connected' && Date.now() - this.lastIn > ALIVE_MS) this.reconnectNow();
+    else this.retryNow();
+    this.o.onCallPush?.();
+  }
+
+  /** Drop the socket and connect right now (no back-off, no pong wait). */
+  private reconnectNow(): void {
+    if (this.state === 'stopped') return;
+    this.gen++;
+    this.clearTimers();
+    this.detach(4000);
+    void this.connect();
   }
 
   /** online/visible/pageshow: skip the backoff wait, or probe liveness of a connection that may be half-dead. */
@@ -205,7 +242,7 @@ export class WsClient {
     ws.onopen = () => {
       if (gen !== this.gen || this.ws !== ws) return;
       this.phase = 'welcome';
-      this.send({ t: 'hello', cursors: this.o.cursors() });
+      this.send({ t: 'hello', cursors: this.o.cursors(), caps: ['cs'] });
     };
     ws.onmessage = (ev) => {
       if (gen !== this.gen || this.ws !== ws || typeof ev.data !== 'string') return;
@@ -217,7 +254,9 @@ export class WsClient {
       }
       if (!f || typeof f.t !== 'string') return;
       this.timers.clearTimeout(this.pongTimer);
+      this.lastIn = Date.now();
       if (this.o.dropIncoming?.(f)) return;
+      if (f.t === 'call') this.send({ t: 'call_seen', callId: f.callId }); // transport ack first: before any decrypt/lock
       if (f.t === 'welcome' && !welcomed) {
         welcomed = true;
         this.timers.clearTimeout(this.connTimer);

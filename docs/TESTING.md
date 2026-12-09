@@ -60,6 +60,15 @@ The offline behaviour is the part most likely to break and is covered at three l
 2. **Real Go server + Postgres (seconds).** `engine/integration/s1..s17`: two or more engines with in-memory stores against the actual binary: a recipient that was offline gets everything in order and the sender's ticks move 1 check -> 2 grey -> 2 accent; a sender that queued while offline sends exactly once; a server restart in the middle of sending loses and duplicates nothing; a restored/rolled-back local state rotates the sender key; a lost catch-up page is re-requested by the watchdog.
 3. **Real browsers (tens of seconds).** `scenario3` (5 messages queued offline, reload, reconnect: no duplicates, order kept), `scenario4` (300 messages while offline: catch-up and pagination to the first; 1200 messages are covered by integration `s5`), `pwa.spec.ts` 2 (offline reload from the service worker, a message queued offline survives a second reload and goes out on reconnect), `media.spec.ts` offline photo (retries exactly once).
 
+## Open flaky-test log (calls, 2026-12-09, NOT fixed, cause not found)
+
+| Test | Observation |
+|---|---|
+| `sh deploy/test-coturn.sh` check "own address still denied with TURN_ALLOW_SELF_IP" | failed once on a first run, passed on re-run; pre-existing, unrelated to ADR-006 |
+| `calls.spec.ts` "a tampered signalling blob never connects" | flaked 2 of about 12 runs under machine load (once no call dialog for the caller within 15 s, once a `toHaveText` timeout); passed 4/4 repeats and in later full runs |
+
+Also covered by `diagnostics.calls.spec.ts` (Settings > Call diagnostics after a real call: end reason, relay protocol, time to first media, Copy via the clipboard, no IPs/candidate/SDP text/ids/client ports, no horizontal overflow at 1280x800 and 390x844, dark and light, screenshots to `E2E_DIAG_SHOTS`). The panel intentionally shows the TURN server's port in the ICE-server row (`turn:udp:<port>`, host stripped); the spec allows exactly that form.
+
 ## Flaky tests found and fixed in S9
 
 Root causes, not retries (all conditions are now state-based):
@@ -154,6 +163,25 @@ Source: `docs/research/2026-11-30-calls-audit.md` (D1-D9, D11). Every test below
 
 Not verified (no device lab): Android background WebAudio and vibration, whether a push event can be kept alive for 45 s, DTLS close (D10) and the second-window hand-over (D12) were deliberately not changed.
 
+## Calls: reliability, latency, transport ladder, call_seen (ADR-006)
+
+Config `web-ui/playwright.calls.config.ts` (real Go server, throwaway postgres, real coturn container, Chromium fake media devices). The new specs are named `*.calls.spec.ts` so the main config's `/calls\.spec\.ts/` ignore rule also skips them. Helpers: `e2e/calls.helpers.ts`; `startCallStack(kind, extraEnv)` in `e2e/calls.stack.ts` (new kind `ladder` = `TURN_URLS` with a dead UDP port plus `turns:`).
+
+| Spec | What it proves | How |
+|---|---|---|
+| `latency.calls.spec.ts` | N=10 (`E2E_CALLS_N`): Call click -> callee incoming screen, Accept click -> first inbound audio byte (getStats `inbound-rtp.bytesReceived > 0`, both sides) and -> both timers running; prints p50/p95; asserts only ring <= 5 s and media <= 10 s | compose-default ladder (turns + udp + tcp). The callee limits rings to 3 per caller per minute (`MAX_RINGS_PER_MIN`, by design), so every 3 calls use a fresh stack and user pair |
+| `reliability.calls.spec.ts` | the first offer, the first answer, the callee's first accept, all ice frames of the caller / of the callee are lost: the call still connects within 12 s and hangs up cleanly | `dropIncoming` is an engine option the page cannot reach, so `filterWs()` swallows the chosen server -> page `call` frames on the real `/ws` socket (same effect; the app never sees them and never acks them). Blobs are sealed: frames are classified by order and size (SDP > 1500 B, ring/accept < 300 B) and the test checks the classification. The ice variants use the STUN-only stack (host candidates): with relay-only TURN a side that never learns the peer's candidates cannot get a TURN permission, so that case is physically unrecoverable and is not a product defect |
+| `transport.calls.spec.ts` | `TURN_URLS` = dead UDP port + `turns:` only, and `turn:...?transport=tcp` only: the call connects, the selected local candidate is `relay` with `relayProtocol` `tls` / `tcp` | Chromium only |
+| `callseen.calls.spec.ts` | live callee: acks `call_seen`, no push leaves within 4 s; suspended callee: the call push reaches a local sink about 2 s after the Call click (limit 3.5 s), with a `Topic` header and `Urgency: high`; the thawed page still gets the ring | server started with `PUSH_TEST_ALLOW_PRIVATE_TARGETS=1`, the callee's push subscription points at a node HTTP sink (mocked `PushManager`, real P-256 key). CDP `Page.setWebLifecycleState frozen` was tried and headless Chromium ignores it (`page.evaluate` still runs), so the suspension is simulated by the `/ws` filter dropping `call` frames to the callee while the socket stays open |
+
+Run: `cd web-ui && E2E_NO_PERF=1 npx playwright test -c playwright.calls.config.ts --project=chromium --output=<dir>`.
+
+`sh deploy/test-calls-netem.sh` (optional, Linux root only, `E2E_NETEM_OK=1`, disposable machine): drops UDP on `lo` except DNS and adds 150 ms / 3 % loss with tc netem, then runs the TLS-only spec. It shapes the host loopback because the e2e stack lives there; it skips with a message elsewhere. NOT RUN on macOS (skip verified), never executed on Linux so far.
+
+Measured numbers (2026-12-09, Apple M1 Pro / macOS 27.0.1, Chromium from Playwright, coturn in Docker on the same machine, loopback network, so these are the floor of app + signalling + ICE time, not real-network figures): Call click -> callee incoming screen p50 103 ms / p95 173 ms; Accept click -> first inbound audio byte p50 446 ms / p95 506 ms (callee) and p50 442 / p95 507 ms (caller); Accept -> both timers running p50 452 / p95 518 ms (N=10, UDP/TLS/TCP ladder, relay-only). Lost-signalling recoveries (one run): lost offer connects 3.6 s after Accept, lost answer 3.6 s, lost accept 4.6 s, all ice of one side 0.35 s (peer-reflexive host candidates); frozen-callee push reaches the sink 2.08 s after the Call click. Dead UDP + `turns:` connects in about 0.45 s over `tls`, TCP-only over `tcp`.
+
+Not automatable (manual checklist, ADR-006 section Tests): Android PWA with the screen off for 30 min (tap Call, note the notification time); iOS Home Screen app, locked phone; the problem Wi-Fi plus Settings > Calls > Copy diagnostics; the same network on mobile data and through a VPN; Wi-Fi -> cellular switch during "Connecting"; Firefox (146-157 have a DTLS stall bug, fixed in 158); `turnutils_uclient -t -S -p 443` from the problem network. Also not covered: real phone push timing (FCM/APNs), captive-portal Wi-Fi, real packet loss on a radio link.
+
 ## PIN app lock (phase 1)
 
 * Unit (`session/applock.test.ts`, node): the trivial-PIN table, `lockKind` round trip and switching both ways, an old blob without `lockKind` unlocks as a passphrase, PIN blob 1,000,000 vs passphrase 600,000 iterations (defaults, real PBKDF2), the downgrade guard, `changeAppLock` writes the device record once, the delay table 5th..9th applied by the Session, refused attempts run no KDF and do not count, the counter is persisted BEFORE the KDF (a KDF that throws or never resolves still counts), a reload keeps the delay, the higher of IndexedDB / localStorage wins (each copy removed in turn, a corrupt mirror), a clock set backwards does not shorten the wait, Change / Turn off go through the throttle, erase flag exactly at the 10th consecutive failure and a success resets.
@@ -217,7 +245,7 @@ All need `TEST_DATABASE_URL`; each check below was broken once and the named tes
 
 - Real push delivery through FCM/APNs/Mozilla, real iOS Home Screen install and permission prompts.
 - Real-device keyboards, real microphones/cameras and Android/iOS WebViews older than the supported floor. WebKit and Firefox run calls and voice with a **synthetic** stream (oscillator + canvas), which proves the app code path, not device capture, echo cancellation or camera selection. The iPhone-sized layout (`mobile-webkit`) is not run for calls: `calls.spec.ts` uses desktop selectors.
-- Calls under load, and over networks that throttle UDP.
+- Calls under load, and over networks that throttle UDP (the optional `deploy/test-calls-netem.sh` exists but has never been run; see the calls reliability section).
 - TURN over TLS on **443** with a second public IP (documented in CALLS.md, no end-to-end test). TURNS on non-443 ports IS tested (Chromium only: WebKit/Firefox cannot be told to trust the throwaway test CA; the chain is verified with openssl, and `test-coturn.sh` does real TLS allocations), but a certificate from a public CA validated by a real browser is not.
 - Relay-port numbers (CALLS.md) were measured on one laptop with three network interfaces, not on phones; the one-network figure is extrapolated.
 - **Cloudflare Tunnel with the real cloudflared/Cloudflare**: the release check uses a stand-in Caddy proxy that sends `Host`, `X-Forwarded-For` (spoofed prefix, client, an extra edge hop) and `CF-Connecting-IP`; the real service needs an account. Whether the real cloudflared appends anything to `X-Forwarded-For` is not verified (hence `TRUST_CF_CONNECTING_IP`). TLS/Secure-cookie behaviour in a browser behind real HTTPS, WebSocket idle behaviour at Cloudflare's edge, Cloudflare Access/WAF/Bot Fight interaction and Cloudflare's 100 MB body limit (our segments are 1 MiB) are by design analysis, not tests.

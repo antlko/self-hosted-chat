@@ -90,7 +90,7 @@ export function ActiveInvites() {
               <button
                 type="button"
                 class="btn secondary danger-text"
-                onClick={() => openOverlay({ id: 'delete-invite', label: t('invites.delete.title'), render: (close) => <ConfirmDelete close={close} onYes={remove(inv)} /> })}
+                onClick={() => openOverlay({ id: 'delete-invite', kind: 'dialog', label: t('invites.delete.title'), render: (close) => <ConfirmDelete close={close} onYes={remove(inv)} /> })}
               >
                 {t('invites.delete')}
               </button>

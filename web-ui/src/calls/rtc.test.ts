@@ -9,7 +9,7 @@ describe('rtcConfig', () => {
       iceTransportPolicy: 'relay',
       bundlePolicy: 'max-bundle',
       rtcpMuxPolicy: 'require',
-      iceCandidatePoolSize: 0,
+      iceCandidatePoolSize: 1,
     });
     expect(rtcConfig({ ...turn, direct: false }, 'all').iceTransportPolicy).toBe('all');
   });

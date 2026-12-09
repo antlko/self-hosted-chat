@@ -40,6 +40,7 @@ type inFrame struct {
 	ToUser       string              `json:"toUser"`
 	CallID       string              `json:"callId"`
 	Blob         string              `json:"blob"`
+	Caps         []string            `json:"caps"`
 }
 
 // ErrorFrame builds error{code,ref}.

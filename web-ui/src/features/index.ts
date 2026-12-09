@@ -3,3 +3,4 @@ import './calls';
 import './search';
 import './media';
 import './notifications';
+import './wallpaper';

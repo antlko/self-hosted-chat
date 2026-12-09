@@ -9,6 +9,7 @@ import { IconCamOff, IconFlip, IconHangup, IconLoud, IconMic, IconMicOff, IconMo
 import { ScreenOffLayer, coarsePointer, screenOff, useAutoScreenOff } from './screenoff';
 import { fmtDuration } from './log';
 import { type CallStr, ct } from './strings';
+import { ctl } from './strings.lazy';
 import './calls.css';
 
 export const END_TEXT: Partial<Record<EndReason, CallStr>> = {
@@ -71,7 +72,7 @@ export function CallScreen() {
 
   const ending = s.phase === 'ended';
   let status = '';
-  if (s.phase === 'outgoing') status = ct('calling');
+  if (s.phase === 'outgoing') status = s.ringing ? ctl('ringing') : ct('calling');
   else if (s.phase === 'incoming') status = ct(s.video ? 'incomingVideo' : 'incoming');
   else if (s.phase === 'connecting') status = ct('connecting');
   else if (s.phase === 'reconnecting') status = ct('reconnecting');
@@ -98,6 +99,7 @@ export function CallScreen() {
         <div class="call-status" role="status" aria-live="polite" data-reconnecting={s.phase === 'reconnecting' ? '' : undefined}>
           {status}
         </div>
+        {s.slow && s.phase === 'connecting' && <div class="call-hint">{ctl('slow')}</div>}
       </div>
       {blocked && <div class="call-tap">{ct('tapSound')}</div>}
       {s.video && s.localStream && !ending && <LocalPreview video={local} mirrored={s.facing === 'user'} off={s.cameraOff} />}

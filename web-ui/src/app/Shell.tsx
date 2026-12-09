@@ -30,6 +30,8 @@ function renderScreen(r: ScreenRoute) {
       return <Lazy load={() => import('../features/chats/GroupInfo')} pick={(m) => m.GroupInfo} chatId={r.chatId} />;
     case 'invite':
       return <Lazy load={() => import('../features/chats/InviteScreen')} pick={(m) => m.InviteScreen} chatId={r.chatId} />;
+    case 'background':
+      return <Lazy load={() => import('../features/wallpaper/Picker')} pick={(m) => m.WallpaperPicker} chatId={r.chatId} />;
     case 'safety':
       return <Lazy load={() => import('../features/messages/SafetyScreen')} pick={(m) => m.SafetyScreen} chatId={r.chatId} userId={r.userId} />;
   }

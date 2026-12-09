@@ -183,7 +183,8 @@ describe('ring notification (hidden page, D3/D4)', () => {
     await waitFor(() => expect(shown[0]!.closed).toBe(true));
   });
 
-  it('a visible page shows no notification, but still closes a stale one when the ring ends', async () => {
+  it('a visible, focused page shows no notification, but still closes a stale one when the ring ends', async () => {
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     await start();
     shown.push({ title: 'Incoming call', o: { tag: 'chat-c', data: { t: 'c', at: Date.now() } }, closed: false }); // left over from a push
     set({ phase: 'incoming', callId: 'n2', chatId: 'ch', peerUserId: 'p' });
@@ -191,5 +192,15 @@ describe('ring notification (hidden page, D3/D4)', () => {
     expect(shown).toHaveLength(1);
     set({ phase: 'ended', callId: 'n2', endReason: 'declined' });
     await waitFor(() => expect(shown[0]!.closed).toBe(true));
+    focus.mockRestore();
+  });
+
+  it('a visible page that has lost the focus (another window, desktop) shows the notification too', async () => {
+    const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
+    await start();
+    set({ phase: 'incoming', callId: 'n3', chatId: 'ch', peerUserId: 'p' });
+    await waitFor(() => expect(shown).toHaveLength(1));
+    expect(shown[0]!.o).toMatchObject({ tag: 'chat-c' });
+    focus.mockRestore();
   });
 });

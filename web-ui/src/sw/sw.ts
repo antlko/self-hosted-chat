@@ -61,10 +61,22 @@ sw.addEventListener('fetch', (e: FetchEventLike) => {
   else e.respondWith(shellFile(cs, BUILD, f, r, (p) => e.waitUntil(p)));
 });
 
+const CALL_PUSH_MSG = 'call-push'; // keep equal to api/env.ts (the worker bundle imports nothing from the page)
+
+async function notifyWindows(type: string): Promise<void> {
+  try {
+    for (const w of await sw.clients.matchAll({ type: 'window', includeUncontrolled: true })) w.postMessage({ type });
+  } catch {
+    /* no windows or the worker is going away */
+  }
+}
+
 async function onPush(e: PushEventLike): Promise<void> {
   const kind = parseKind(e.data ? e.data.text() : null);
   const lang = pickLang(await kvGet('lang'), (self as unknown as { navigator: Navigator }).navigator.language);
   const p = plan(kind, lang);
+  // A call push means the page's socket missed the ring: tell open windows so they reconnect at once (api/env.ts CALL_PUSH_MSG).
+  if (kind === 'c') void notifyWindows(CALL_PUSH_MSG);
   // Browsers (Safari especially) require every push to show something: always notify; the tag collapses repeats.
   await showPlanned(sw.registration, p, Date.now, (ms) => new Promise((r) => setTimeout(r, ms)));
   if (kind === 'm') {

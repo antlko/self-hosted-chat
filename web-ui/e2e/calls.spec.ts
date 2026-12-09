@@ -246,7 +246,7 @@ test.describe('calls through a real coturn (fake media devices on Chromium, synt
     await b.page.goBack();
     await expect(dialog(b)).toHaveCount(0);
     await expect(banner(b)).toHaveText('Incoming call');
-    await expect(status(a)).toHaveText('Calling…');
+    await expect(status(a)).toHaveText('Ringing…'); // the callee's `ringing` ack (ADR-006) turns "Calling…" into "Ringing…"
     await banner(b).click();
     await expect(dialog(b)).toBeVisible();
     await answer(a, b);

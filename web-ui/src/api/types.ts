@@ -166,7 +166,7 @@ export type ServerFrame =
 
 /** Client -> server frames. `ref` is echoed in `error` frames so failures can be attributed. */
 export type ClientFrame = { ref?: string } & (
-  | { t: 'hello'; cursors: [string, number][] }
+  | { t: 'hello'; cursors: [string, number][]; caps?: string[] }
   | { t: 'send'; chatId: string; clientMsgId: string; envelope: string }
   | { t: 'ack'; chatId: string; deliveredSeq: number }
   | { t: 'read'; chatId: string; readSeq: number }
@@ -175,5 +175,6 @@ export type ClientFrame = { ref?: string } & (
   | { t: 'send_dm'; toDevice: string; chatId: string; payload: string }
   | { t: 'call'; toUser: string; callId: string; blob: string }
   | { t: 'typing'; chatId: string }
+  | { t: 'call_seen'; callId: string }
   | { t: 'ping' }
 );

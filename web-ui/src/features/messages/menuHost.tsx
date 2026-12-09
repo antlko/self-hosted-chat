@@ -53,6 +53,7 @@ export function openDeleteDialog(msgs: MessageView | MessageView[], opener: HTML
   const title = list.length > 1 ? ms('delTitleN', { n: list.length }) : t('msg.del.title');
   openOverlay({
     id: 'delete-message',
+    kind: 'dialog',
     label: title,
     render: (close) => <DeleteDialog msgs={list} everyone={everyone} close={close} onDone={onDone} />,
     onClose: () => {
