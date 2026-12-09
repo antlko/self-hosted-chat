@@ -1,4 +1,5 @@
 import { signal } from '@preact/signals';
+import { APP_BUILD, APP_VERSION } from '../pwa/version';
 import { Engine, openIdbStore, type ChatSummary, type ConnectionState } from '../engine';
 import { t } from '../i18n';
 import { loadEraseNote } from './eraseNote';
@@ -266,7 +267,7 @@ export async function bootstrap(): Promise<void> {
   // the secret fragment must not linger in the address bar / history
   if (location.hash) history.replaceState({ depth: 0 }, '', location.pathname);
   const store = await openIdbStore('chat');
-  engine = await Engine.create({ store });
+  engine = await Engine.create({ store, appVersion: { tag: APP_VERSION, build: APP_BUILD } });
   wire(engine);
   tabState.value = engine.tabState;
   appLock.value = { enabled: engine.appLockEnabled };

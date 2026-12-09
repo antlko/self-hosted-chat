@@ -1,3 +1,4 @@
+import { announceBuild } from './serverBuild';
 import { type Timers, realTimers } from '../engine/util';
 import { Backoff } from './backoff';
 import type { EnvSources } from './env';
@@ -264,6 +265,7 @@ export class WsClient {
         this.lastFailure = null;
         this.backoff.reset();
         this.setState('connected');
+        announceBuild(f.build);
         this.timers.clearInterval(this.pingTimer);
         this.pingTimer = this.timers.setInterval(() => this.sendPing(), this.o.pingMs ?? PING_MS);
       }

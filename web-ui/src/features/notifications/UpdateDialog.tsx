@@ -1,6 +1,7 @@
+import { drawerOpen } from '../../app/drawer';
 import { lang } from '../../i18n';
 import { isBusy } from '../../pwa/busy';
-import { applyUpdate, updateReady } from '../../pwa/register';
+import { applyUpdate, updateReady, updateStale } from '../../pwa/register';
 import { openOverlay } from '../../ui/overlays';
 
 const S = {
@@ -25,13 +26,13 @@ let quietUntil = 0;
 
 /**
  * While a new version waits and the page is visible and at a calm moment (no call, recording, upload, open layer or first-run flow:
- * `isBusy`), asks with the card; "Later" silences it for REMIND_MS. Idempotent.
+ * `isBusy`; not while the side menu is open: it has its own "Check for updates" item), asks with the card; "Later" silences it for REMIND_MS. Idempotent.
  */
 export function promptLoop(): void {
   if (timer !== undefined) return;
   for (const ev of ['keydown', 'pointerdown', 'touchstart'] as const) document.addEventListener(ev, onInput, { passive: true, capture: true });
   const poll = (): void => {
-    if (!updateReady.peek() || document.visibilityState !== 'visible' || isBusy() || typing() || Date.now() - lastInput < QUIET_MS || Date.now() < quietUntil) return;
+    if (!(updateReady.peek() || updateStale.peek()) || document.visibilityState !== 'visible' || isBusy() || drawerOpen.peek() || typing() || Date.now() - lastInput < QUIET_MS || Date.now() < quietUntil) return;
     quietUntil = Infinity; // the card is open
     openUpdateDialog(() => (quietUntil = Date.now() + REMIND_MS));
   };
@@ -68,7 +69,11 @@ export function openUpdateDialog(onLater: () => void): void {
               class="btn primary"
               onClick={() => {
                 applied = true;
-                applyUpdate();
+                void applyUpdate().then((r) => {
+                  if (r === 'started') return; // reloading
+                  applied = false;
+                  close();
+                });
               }}
             >
               {go}

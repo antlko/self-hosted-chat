@@ -3,6 +3,7 @@ package webui
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -14,6 +15,7 @@ func testFS() fstest.MapFS {
 		"assets/app-abc123.js":    {Data: []byte("console.log(1)")},
 		"assets/app-abc123.js.gz": {Data: []byte("GZ")},
 		"sw.js":                   {Data: []byte("//sw")},
+		"version.json":            {Data: []byte(`{"build":"abc"}`)},
 	}
 }
 
@@ -41,7 +43,9 @@ func TestServing(t *testing.T) {
 		{"asset", "/assets/app-abc123.js", 200, cacheImmutable, "console.log"},
 		{"missing asset", "/assets/nope.js", 404, "", ""},
 		{"missing file with ext", "/nope.png", 404, "", ""},
-		{"sw no-cache", "/sw.js", 200, "no-cache", "//sw"},
+		{"sw no-store", "/sw.js", 200, "no-store", "//sw"},
+		{"version probe no-store", "/version.json", 200, "no-store", `"build"`},
+		{"version probe with nonce", "/version.json?n=x1", 200, "no-store", `"build"`},
 		{"api not spa", "/api/x", 404, "", ""},
 		{"ws not spa", "/ws", 404, "", ""},
 		{"traversal", "/../../etc/passwd", 200, "no-cache", "shell"},
@@ -98,7 +102,51 @@ func TestManifestAndServiceWorkerHeaders(t *testing.T) {
 		t.Fatalf("manifest: %d %v", m.Code, m.Header())
 	}
 	sw := get(h, "GET", "/sw.js", nil)
-	if sw.Code != 200 || sw.Header().Get("Cache-Control") != "no-cache" || !strings.Contains(sw.Header().Get("Content-Type"), "javascript") {
+	if sw.Code != 200 || sw.Header().Get("Cache-Control") != "no-store" || !strings.Contains(sw.Header().Get("Content-Type"), "javascript") {
 		t.Fatalf("sw.js: %d %v", sw.Code, sw.Header())
+	}
+}
+
+func TestBuildID(t *testing.T) {
+	if got := BuildID(testFS()); got != "abc" {
+		t.Fatalf("BuildID = %q", got)
+	}
+	if got := BuildID(fstest.MapFS{}); got != "" {
+		t.Fatalf("missing file: %q", got)
+	}
+	if got := BuildID(fstest.MapFS{"version.json": {Data: []byte("<html>")}}); got != "" {
+		t.Fatalf("malformed: %q", got)
+	}
+}
+
+func TestForceUpdateMarkerInServiceWorker(t *testing.T) {
+	fsys := testFS()
+	fsys["sw.js.gz"] = &fstest.MapFile{Data: []byte("GZ")}
+	off := get(NewHandler(fsys, Options{}), "GET", "/sw.js", map[string]string{"Accept-Encoding": "gzip"})
+	on := get(NewHandler(fsys, Options{ForceUpdate: true}), "GET", "/sw.js", map[string]string{"Accept-Encoding": "gzip"})
+	if off.Body.String() != "GZ" && off.Body.String() != "//sw" {
+		t.Fatalf("off: %q", off.Body.String())
+	}
+	if strings.Contains(off.Body.String(), "__FORCE_UPDATE__") {
+		t.Fatal("marker with the flag off")
+	}
+	if on.Body.String() != ForceMarker+"//sw" || on.Header().Get("Content-Encoding") != "" {
+		t.Fatalf("on: %q enc=%q", on.Body.String(), on.Header().Get("Content-Encoding"))
+	}
+	if on.Body.String() == off.Body.String() {
+		t.Fatal("flag on and off must give different bytes")
+	}
+	// caching and the other files are unchanged by the flag
+	if on.Header().Get("Cache-Control") != "no-store" || on.Header().Get("Content-Length") != strconv.Itoa(len(ForceMarker+"//sw")) {
+		t.Fatalf("headers: %v", on.Header())
+	}
+	h := NewHandler(fsys, Options{ForceUpdate: true})
+	for _, p := range []string{"/", "/version.json", "/assets/app-abc123.js"} {
+		if strings.Contains(get(h, "GET", p, nil).Body.String(), "__FORCE_UPDATE__") {
+			t.Fatalf("marker leaked into %s", p)
+		}
+	}
+	if head := get(h, "HEAD", "/sw.js", nil); head.Code != 200 || head.Body.Len() != 0 {
+		t.Fatalf("HEAD: %d %d", head.Code, head.Body.Len())
 	}
 }

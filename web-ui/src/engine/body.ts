@@ -73,6 +73,15 @@ export interface ProfileBody {
   name: string;
   /** Profile photo: raw base64 of a JPEG (no `data:` prefix), at most AVATAR_MAX_B64 chars. Absent = unchanged; '' = removed. See isValidAvatar. */
   avatar?: string;
+  /** Sender's app version tag (e.g. "v1.7.1") and short build id (`b`). Both optional, see decodeApp. Old clients ignore them. */
+  app?: string;
+  b?: string;
+}
+
+/** App version strings on the wire: at most 32 characters of [A-Za-z0-9._+-]. Anything else is dropped (the name still applies). */
+const APP_RE = /^[A-Za-z0-9._+-]{1,32}$/;
+export function isValidAppString(v: unknown): v is string {
+  return typeof v === 'string' && APP_RE.test(v);
 }
 
 /** Hard cap of the avatar string (base64 characters). A 128x128 JPEG is typically 3-12 KB (4-16 K characters). */
@@ -100,6 +109,11 @@ export function isValidAvatar(v: unknown): v is string {
 function decodeAvatar(v: unknown): string | undefined {
   if (v === '') return '';
   return isValidAvatar(v) ? v : undefined;
+}
+/** `app` (+ optional `b`) of a profile body: both valid or the whole field dropped; `b` alone is meaningless. */
+function decodeApp(o: Record<string, unknown>): { app?: string; b?: string } {
+  if (!isValidAppString(o.app)) return {};
+  return isValidAppString(o.b) ? { app: o.app, b: o.b } : { app: o.app };
 }
 /** Inviter's signed (by the envelope signature) vouch for a new group member. `fp` is hex SHA-256 fingerprint of the joiner's IK. */
 export interface MemberAddBody {
@@ -355,7 +369,7 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
     case 'meta':
       return o.op === 'name' && isStr(o.name) && o.name.length <= 200 ? { v: 1, t: 'meta', op: 'name', name: o.name } : null;
     case 'profile':
-      return isStr(o.name) && o.name.length <= 200 ? { v: 1, t: 'profile', name: o.name, avatar: decodeAvatar(o.avatar) } : null;
+      return isStr(o.name) && o.name.length <= 200 ? { v: 1, t: 'profile', name: o.name, avatar: decodeAvatar(o.avatar), ...decodeApp(o) } : null;
     case 'member_add':
     {
       const fpOk = (x: unknown): x is { userId: string; deviceId: string; fp: string } =>

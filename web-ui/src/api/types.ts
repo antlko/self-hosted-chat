@@ -149,7 +149,7 @@ export interface WireMsgItem {
 
 /** Server -> client frames. */
 export type ServerFrame =
-  | { t: 'welcome'; serverTime: number; userId: string; deviceId: string }
+  | { t: 'welcome'; serverTime: number; userId: string; deviceId: string; build?: string }
   | { t: 'sent'; clientMsgId: string; chatId: string; seq: number; ts: number }
   | { t: 'msgs'; chatId: string; items: WireMsgItem[]; hasMore: boolean }
   | ({ t: 'msg'; chatId: string } & WireMsgItem)

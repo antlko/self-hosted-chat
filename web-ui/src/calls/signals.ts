@@ -15,6 +15,11 @@ export type Signal =
   | { t: 'ring' }
   /** Callee -> caller, once, when the incoming screen is shown. Old clients drop it (unknown type). */
   | { t: 'ringing' }
+  /** ADR-008, caller -> callee only: "may we try a direct connection?" Old clients drop it (unknown type). */
+  | { t: 'direct' }
+  /** Callee -> caller: yes (its IP may be exposed to the caller) / no. Only meaningful as the answer to our own `direct`. */
+  | { t: 'directok' }
+  | { t: 'directno' }
   | { t: 'offer'; sdp: string; v?: 2 }
   | { t: 'answer'; sdp: string; v?: 2 }
   /** `end:true` marks the end of gathering: the sender has just resent all its candidates of the current generation. */
@@ -49,6 +54,9 @@ export function decodeSignal(b: Uint8Array): Signal | null {
     case 'restart':
     case 'ring':
     case 'ringing':
+    case 'direct':
+    case 'directok':
+    case 'directno':
       return { t: r.t };
     case 'offer':
     case 'answer':

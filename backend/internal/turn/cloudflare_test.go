@@ -365,3 +365,48 @@ func fmtAny(v any) string {
 	return b.String() + sprint(v)
 }
 func sprint(v any) string { return fmt.Sprintf("%v %+v %#v", v, v, v) }
+
+func TestCloudflareStunMappingAndPinning(t *testing.T) {
+	c := func(in ...string) string { return strings.Join(cloudflareStun(in), "|") }
+	// prefers udp-default 3478, at most 2, rebuilt lower-case
+	if got := c("stun:stun.cloudflare.com:443", "stun:STUN.cloudflare.com:3478", "stun:other.cloudflare.com:3478"); got != "stun:stun.cloudflare.com:3478|stun:other.cloudflare.com:3478" {
+		t.Fatalf("%s", got)
+	}
+	// rejects: foreign host, suffix without label boundary, IP literal, userinfo, query, bad port, turn: scheme
+	const def = "stun:stun.cloudflare.com:3478"
+	for _, bad := range []string{
+		"stun:evil.example:3478", "stun:evilcloudflare.com:3478", "stun:stun.cloudflare.com.evil.example:3478",
+		"stun:1.2.3.4:3478", "stun:[::1]:3478", "stun:user@stun.cloudflare.com:3478", "stun:stun.cloudflare.com:3478?transport=udp",
+		"stun:stun.cloudflare.com:0", "stun:stun.cloudflare.com:70000", "stun:stun.cloudflare.com:34a8", "stun:stun.cloudflare.com", "turn:turn.cloudflare.com:3478",
+	} {
+		if got := c(bad); got != def { // nothing valid: the documented constant
+			t.Errorf("%q accepted: %s", bad, got)
+		}
+	}
+	if got := c("stun:evil.example:1", "stun:stun.cloudflare.com:443"); got != "stun:stun.cloudflare.com:443" {
+		t.Fatalf("valid entry must survive an invalid one: %s", got)
+	}
+	if got := c(); got != def {
+		t.Fatalf("empty: %s", got)
+	}
+}
+
+func TestCloudflareCredsCarryStun(t *testing.T) {
+	cr, err := newFake(t, 201, okBody).client(3600).Credentials(context.Background(), "u1")
+	if err != nil || strings.Join(cr.STUN, "|") != "stun:stun.cloudflare.com:3478|stun:stun.cloudflare.com:443" {
+		t.Fatalf("%v %v", cr.STUN, err)
+	}
+	// response without a STUN entry: constant fallback, cached with the credential
+	body := `{"iceServers":[{"urls":["turn:turn.cloudflare.com:3478?transport=udp"],"username":"u","credential":"p"}]}`
+	f := newFake(t, 201, body)
+	c := f.client(3600)
+	for i := 0; i < 2; i++ {
+		cr, err = c.Credentials(context.Background(), "u1")
+		if err != nil || strings.Join(cr.STUN, "|") != "stun:stun.cloudflare.com:3478" {
+			t.Fatalf("%v %v", cr.STUN, err)
+		}
+	}
+	if f.hits.Load() != 1 {
+		t.Fatalf("hits %d", f.hits.Load())
+	}
+}

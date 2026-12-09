@@ -19,11 +19,32 @@ export function CallBubble({ msg }: { msg: MessageView }) {
     else if (o.r === 'busy') text = ct('busy');
     else if ((o.r === 'hangup' || o.r === 'failed') && o.d > 0) text = `${text} · ${fmtDuration(o.d)}`;
   }
+  const open = (): void => {
+    if (id) void import('./CallInfo').then((m) => m.openCallInfo({ chatId: msg.chatId, callId: id, video, outgoing: msg.outgoing })).catch(() => undefined);
+  };
   const Icon = video ? IconVideo : IconPhone;
   return (
-    <span class="call-bubble" data-outcome={o?.r ?? ''} style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', color: bad ? 'var(--danger)' : undefined }}>
+    <span
+      class="call-bubble"
+      role="button"
+      tabIndex={0}
+      aria-label={`${text}. ${ct('details')}`}
+      title={ct('details')}
+      data-outcome={o?.r ?? ''}
+      style={{ display: 'inline-flex', alignItems: 'center', gap: '8px', cursor: 'pointer', color: bad ? 'var(--danger)' : undefined }}
+      onClick={open}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          open();
+        }
+      }}
+    >
       <Icon width={20} height={20} />
       <span>{text}</span>
+      <span aria-hidden="true" style={{ opacity: 0.45 }}>
+        ›
+      </span>
     </span>
   );
 }

@@ -838,7 +838,7 @@ export class MessageService {
       if (!b || r.outgoing) continue;
       if (b.t === 'member_add') effects.push(() => this.c.chatsvc.handleVouch(r.chatId, r.senderUserId, b));
       else if (b.t === 'meta') effects.push(() => this.c.chatsvc.applyMeta(r.chatId, r.senderUserId, b.name));
-      else if (b.t === 'profile') effects.push(() => this.c.chatsvc.applyProfile(r.senderUserId, b.name, b.avatar, r.ts));
+      else if (b.t === 'profile') effects.push(() => this.c.chatsvc.applyProfile(r.senderUserId, b.name, b.avatar, r.ts, b.app, b.b));
     }
   }
 

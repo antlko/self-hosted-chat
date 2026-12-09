@@ -24,6 +24,11 @@ type Pinger interface {
 // New builds the root handler. ui is the SPA filesystem (embedded dist in production).
 // mounts register additional routes (API, WebSocket) on the mux before the SPA catch-all.
 func New(db Pinger, ui fs.FS, mounts ...func(*http.ServeMux)) http.Handler {
+	return NewWith(db, ui, webui.Options{}, mounts...)
+}
+
+// NewWith is New with web UI options (FORCE_UPDATE).
+func NewWith(db Pinger, ui fs.FS, o webui.Options, mounts ...func(*http.ServeMux)) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
@@ -41,7 +46,7 @@ func New(db Pinger, ui fs.FS, mounts ...func(*http.ServeMux)) http.Handler {
 	for _, m := range mounts {
 		m(mux)
 	}
-	mux.Handle("/", webui.Handler(ui))
+	mux.Handle("/", webui.NewHandler(ui, o))
 	return SecurityHeaders(mux)
 }
 

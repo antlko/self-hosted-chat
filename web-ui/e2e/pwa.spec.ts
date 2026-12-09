@@ -48,7 +48,7 @@ test('1. SW registers on the real server, controls the page, caches only the she
   expect((await cacheUrls(a.page)).flatMap((c) => c.urls).filter((u) => /^\/(api|ws)(\/|$)/.test(u))).toEqual([]);
 
   const sw = await a.page.request.get('/sw.js');
-  expect(sw.headers()['cache-control']).toBe('no-cache');
+  expect(sw.headers()['cache-control']).toBe('no-store');
   expect(sw.headers()['content-type']).toMatch(/javascript/);
   expect(sw.headers()['content-security-policy']).toContain("worker-src 'self'");
   const mf = await a.page.request.get('/manifest.webmanifest');

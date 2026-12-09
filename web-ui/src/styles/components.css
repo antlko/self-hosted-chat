@@ -1652,3 +1652,36 @@ html[dir='rtl'] .drawer-panel {
   inline-size: 34px;
   block-size: 38px;
 }
+
+/* ---- menu: check for updates, version ---- */
+.drawer-sub {
+  display: block;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.drawer-sub:empty {
+  display: none;
+}
+.drawer-version {
+  margin: auto 0 0;
+  padding: 12px 20px;
+  color: var(--text-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.drawer-item > .icon.spin {
+  animation: drawer-spin 1s linear infinite;
+}
+@keyframes drawer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer-item > .icon.spin {
+    animation: none;
+  }
+}

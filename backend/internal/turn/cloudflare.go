@@ -47,6 +47,7 @@ type Creds struct {
 	Password string
 	TTL      int // seconds the credential is still valid (what is left of the minted lifetime)
 	URLs     []string
+	STUN     []string // 0..2 STUN addresses for the client's direct fallback (never empty in Cloudflare mode, see cloudflareStun)
 }
 
 // Minter hands out TURN credentials for a user.
@@ -249,7 +250,7 @@ func (c *Cloudflare) mint(ctx context.Context) (Creds, string) {
 		if len(urls) == 0 {
 			return Creds{}, "invalid"
 		}
-		return Creds{Username: s.Username, Password: s.Credential, TTL: int(c.ttl / time.Second), URLs: urls}, ""
+		return Creds{Username: s.Username, Password: s.Credential, TTL: int(c.ttl / time.Second), URLs: urls, STUN: cloudflareStun(allURLs(r))}, ""
 	}
 	return Creds{}, "invalid"
 }
@@ -372,3 +373,66 @@ func (c *Cloudflare) String() string { return fmt.Sprintf("cloudflare-turn(ttl=%
 
 // GoString keeps %#v from dumping the struct (it holds the key).
 func (c *Cloudflare) GoString() string { return c.String() }
+
+func allURLs(r cfResponse) []string {
+	var out []string
+	for _, s := range r.ICEServers {
+		out = append(out, s.URLs...)
+	}
+	return out
+}
+
+// cloudflareStunDefault is the documented public Cloudflare STUN address, used when the response has no valid STUN entry.
+const cloudflareStunDefault = "stun:stun.cloudflare.com:3478"
+
+// maxStun bounds the `stun` field of GET /api/turn.
+const maxStun = 2
+
+// parseStunURL accepts only stun:host:port / stuns:host:port on a Cloudflare host (same pinning as TURN) and REBUILDS the string
+// (query parameters are rejected, not passed on).
+func parseStunURL(s string) (string, int, bool) {
+	i := strings.IndexByte(s, ':')
+	if i < 0 || (s[:i] != "stun" && s[:i] != "stuns") || strings.ContainsAny(s, " \t\r\n/@[]?#%") {
+		return "", 0, false
+	}
+	host, port, err := net.SplitHostPort(s[i+1:])
+	if err != nil || !cfHostOK(host) || port == "" || len(port) > 5 {
+		return "", 0, false
+	}
+	for _, r := range port {
+		if r < '0' || r > '9' {
+			return "", 0, false
+		}
+	}
+	p, _ := strconv.Atoi(port)
+	if p < 1 || p > 65535 {
+		return "", 0, false
+	}
+	return s[:i] + ":" + strings.ToLower(host) + ":" + strconv.Itoa(p), p, true
+}
+
+// cloudflareStun picks at most 2 valid STUN addresses (udp-default port 3478 first); with none it returns the documented constant.
+func cloudflareStun(in []string) []string {
+	var pref, rest []string
+	seen := map[string]bool{}
+	for _, s := range in {
+		u, p, ok := parseStunURL(s)
+		if !ok || seen[u] {
+			continue
+		}
+		seen[u] = true
+		if p == 3478 && strings.HasPrefix(u, "stun:") {
+			pref = append(pref, u)
+		} else {
+			rest = append(rest, u)
+		}
+	}
+	out := append(pref, rest...)
+	if len(out) == 0 {
+		return []string{cloudflareStunDefault}
+	}
+	if len(out) > maxStun {
+		out = out[:maxStun]
+	}
+	return out
+}

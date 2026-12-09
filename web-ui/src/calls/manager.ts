@@ -11,14 +11,21 @@
 import { CallChannel, newCallIds } from '../crypto/calls';
 import { fromBase64Url, toBase64Url } from '../crypto/bytes';
 import { type CallLog, type CallRec, summarizeStats } from './calllog';
+import { type CallSummary, StatsAgg, buildSummary } from './callinfo';
 import { type IceCand, MAX_ICE, MAX_SDP, type Signal, decodeSignal, encodeSignal, sdpFingerprints, sdpUfrag } from './signals';
-import { type GetMedia, type IceMode, type PeerLike, capVideo, isPermissionError, rtcConfig, stopStream } from './rtc';
+import { type GetMedia, type IceMode, type PeerLike, capVideo, isPermissionError, rtcConfig, rtcFallbackConfig, stopStream } from './rtc';
+import { cleanStun } from './turn';
 import {
   ANSWER_RESEND_MS,
   CONNECT_TIMEOUT_MS,
   type CallState,
   DTLS_STALL_MS,
   type EndReason,
+  FALLBACK_CALLEE_MIN_MS,
+  FALLBACK_DIRECT_MS,
+  FALLBACK_MAX_REPLIES,
+  FALLBACK_RESEND_MS,
+  FALLBACK_WAIT_MS,
   FIRST_CONNECT_RESTART_MS,
   FRESH_MS,
   IDLE,
@@ -62,10 +69,14 @@ export interface ManagerDeps {
   createPeer(cfg: RTCConfiguration): PeerLike;
   turn: { get(force?: boolean): Promise<TurnCreds>; nextRefreshIn(): number };
   iceMode(): IceMode;
+  /** The Settings switch "Direct connection fallback" (default on). Absent = off. Read when the fallback is decided, not before. */
+  fallback?(): boolean;
   /** History hook: the outcome of a call (shown in the chat bubble). */
   record(callId: string, o: { reason: EndReason; outgoing: boolean; durationMs: number }): void;
   /** Local diagnostics recorder (in-memory, never sent). Optional: absent in tests that do not look at it. */
   log?: CallLog;
+  /** Call details (ADR-009): receives the final summary of a call that connected (or failed after being accepted). Local only. */
+  saveInfo?(chatId: string, callId: string, summary: CallSummary): void;
 }
 
 interface Sess {
@@ -96,11 +107,31 @@ interface Sess {
   /** The one ICE restart for a DTLS stall was used. */
   dtlsRestarted: boolean;
   dtlsStuck: boolean;
+  /** Direct-connection fallback (ADR-008): null = not used yet; one use per call. */
+  fb: null | 'asked' | 'agreed' | 'done';
+  /** Callee: our answer to the (first) `direct` and how many `direct` frames were answered. */
+  fbReply: 'directok' | 'directno' | null;
+  fbReplies: number;
+  /** Callee: when the first offer was applied (the fallback is refused earlier than FALLBACK_CALLEE_MIN_MS after it). */
+  remoteAt: number;
+  /** The agreed fallback restart was requested while another negotiation was running: run it right after. */
+  fbPending: boolean;
+  /** The configuration was widened to `all` + STUN by the fallback (credential refreshes must keep it). */
+  widened: boolean;
+  /** The first configuration was relay-only (not STUN-only, not the saved Direct setting): only then can the fallback widen it. */
+  relayOnly: boolean;
+  /** Validated `stun` entries of the credentials; used ONLY after both sides agreed. */
+  stun: string[];
+  creds: TurnCreds | null;
   /** Last TURN credentials applied to the peer connection (username), and when the refresh is due (wall clock). */
   credUser: string | null;
   refreshDueAt: number;
   rec: CallRec | undefined;
   mediaTries: number;
+  /** Call details: running statistics, ICE restarts, local start time. */
+  agg: StatsAgg;
+  restarts: number;
+  t0: number;
   /** Diagnostics end reason hints. */
   timedOut: boolean;
   iceFailed: boolean;
@@ -114,7 +145,7 @@ interface Sess {
   pendingIce: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }[];
   iceBatch: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }[];
   timers: Record<
-    'ring' | 'connect' | 'iceFlush' | 'grace' | 'budget' | 'attempt' | 'refresh' | 'hb' | 'alive' | 'accept' | 'answerWd' | 'restart1' | 'restart2' | 'dtls' | 'slow' | 'stats',
+    'ring' | 'connect' | 'iceFlush' | 'grace' | 'budget' | 'attempt' | 'refresh' | 'hb' | 'alive' | 'accept' | 'answerWd' | 'restart1' | 'restart2' | 'dtls' | 'slow' | 'stats' | 'agg' | 'fb' | 'fbRs' | 'fbWait',
     unknown
   >;
   negotiating: boolean;
@@ -145,7 +176,7 @@ const MAX_PENDING = 24;
 const MAX_REMOTE_ICE = 128;
 const MAX_LOCAL_CANDS = 64;
 const END_FRAMES: ReadonlySet<string> = new Set(['hangup', 'decline', 'busy']);
-const NOT_KEPT: ReadonlySet<string> = new Set(['ring', 'ringing']);
+const NOT_KEPT: ReadonlySet<string> = new Set(['ring', 'ringing', 'direct']);
 
 export class CallManager {
   state: CallState = IDLE;
@@ -207,10 +238,22 @@ export class CallManager {
       localCands: [],
       dtlsRestarted: false,
       dtlsStuck: false,
+      fb: null,
+      fbReply: null,
+      fbReplies: 0,
+      remoteAt: Infinity,
+      fbPending: false,
+      widened: false,
+      relayOnly: false,
+      stun: [],
+      creds: null,
       credUser: null,
       refreshDueAt: Infinity,
       rec: this.d.log?.begin({ outgoing: p.outgoing, video: p.video, mode: this.d.iceMode() }),
       mediaTries: 0,
+      agg: new StatsAgg(),
+      restarts: 0,
+      t0: this.d.now(),
       timedOut: false,
       iceFailed: false,
       channel: null,
@@ -239,6 +282,10 @@ export class CallManager {
         dtls: null,
         slow: null,
         stats: null,
+        agg: null,
+        fb: null,
+        fbRs: null,
+        fbWait: null,
       },
       negotiating: false,
       direct: false,
@@ -560,6 +607,16 @@ export class CallManager {
       case 'restart':
         if (s.outgoing && s.pc && s.accepted) await this.negotiate(s, true);
         return;
+      case 'direct':
+        // only the caller asks; a request before our answer to the offer exists, or from a stranger's replay, changes nothing
+        if (!s.outgoing && s.accepted && s.pc && s.remoteSet) this.onDirect(s);
+        return;
+      case 'directok':
+        if (s.outgoing && s.fb === 'asked' && this.state.startedAt === null) this.onDirectReply(s, true); // a reply that comes after we connected changes nothing
+        return;
+      case 'directno':
+        if (s.outgoing && s.fb === 'asked') this.onDirectReply(s, false);
+        return;
       case 'offer':
         if (s.outgoing || !s.accepted) return;
         s.gotOffer = true;
@@ -613,8 +670,10 @@ export class CallManager {
       return;
     }
     const restart = s.remoteSet;
+    if (restart) s.restarts++;
     await pc.setRemoteDescription({ type: 'offer', sdp });
     s.remoteUfrag = u;
+    if (!s.remoteSet) s.remoteAt = this.d.now();
     s.remoteSet = true;
     await this.flushIce(s);
     const ans = await pc.createAnswer();
@@ -668,6 +727,86 @@ export class CallManager {
         void this.restart(s);
       }),
     );
+    this.timer(s, 'fb', FALLBACK_DIRECT_MS, () => this.askDirect(s));
+  }
+
+  // ---- direct-connection fallback (ADR-008) ---------------------------------------------------------------------------
+
+  /** Caller, first connect only: still not connected 12 s after both descriptions were set => ask the callee (once per call). */
+  private askDirect(s: Sess): void {
+    if (s.fb !== null || !s.outgoing || !s.relayOnly || !s.stun.length || !s.remoteSet || this.state.startedAt !== null) return;
+    if (!this.d.fallback?.()) return; // the switch is read now: turned off in the meantime means nothing is sent
+    s.fb = 'asked'; // no hint yet: it shows once the callee agreed (a refusal or silence must not flash a promise)
+    void this.send(s, { t: 'direct' });
+    this.timer(s, 'fbRs', FALLBACK_RESEND_MS, () => {
+      if (s.fb === 'asked') void this.send(s, { t: 'direct' });
+    });
+    this.timer(s, 'fbWait', FALLBACK_WAIT_MS, () => {
+      if (s.fb !== 'asked') return;
+      s.fb = 'done';
+      s.rec?.fallback('noreply'); // an old callee drops the unknown frame: the call simply stays relay-only
+    });
+  }
+
+  /** Callee: the caller asks. Our answer is decided once (setting on and not connected yet) and repeated for duplicates, at most 3 times. */
+  private onDirect(s: Sess): void {
+    if (s.fbReplies >= FALLBACK_MAX_REPLIES) return;
+    s.fbReplies++;
+    if (s.fbReply === null) {
+      // honest callers ask 12 s after their answer; a request earlier than FALLBACK_CALLEE_MIN_MS after our own offer is refused, as is any request on a connected call
+      // media up (DTLS done) refuses; ICE connected with DTLS stuck is exactly the case the fallback exists for
+      const up = this.state.startedAt !== null || s.pc?.connectionState === 'connected';
+      const yes = !up && this.d.now() - s.remoteAt >= FALLBACK_CALLEE_MIN_MS && !!this.d.fallback?.() && this.agree(s);
+      s.fbReply = yes ? 'directok' : 'directno';
+      if (yes) {
+        s.fb = 'agreed';
+        if (s.relayOnly) this.set({ tryingDirect: true });
+      }
+      s.rec?.fallback(yes ? 'agreed' : 'refused');
+    }
+    void this.send(s, { t: s.fbReply });
+  }
+
+  /** Caller: the answer to our request (only while we are waiting for it). */
+  private onDirectReply(s: Sess, yes: boolean): void {
+    for (const k of ['fbRs', 'fbWait'] as const) {
+      this.d.clearTimer(s.timers[k]);
+      s.timers[k] = null;
+    }
+    if (!yes) {
+      s.fb = 'done';
+      s.rec?.fallback('refused');
+      this.set({ tryingDirect: false });
+      return;
+    }
+    if (!this.agree(s)) {
+      s.fb = 'done';
+      s.rec?.fallback('failed');
+      this.set({ tryingDirect: false });
+      return;
+    }
+    s.fb = 'agreed';
+    s.rec?.fallback('agreed');
+    this.set({ tryingDirect: true });
+    // this restart is the last one: the 14 s watchdog restart would throw the new checks away
+    for (const k of ['restart1', 'restart2'] as const) {
+      this.d.clearTimer(s.timers[k]);
+      s.timers[k] = null;
+    }
+    void this.restart(s);
+  }
+
+  /** Both sides agreed: from now on host/srflx candidates may be gathered (the next ICE restart) and the STUN servers are used. */
+  private agree(s: Sess): boolean {
+    if (!s.relayOnly) return true; // already direct (STUN-only or the saved Direct setting): nothing to widen
+    if (!s.pc || !s.creds) return false;
+    try {
+      s.pc.setConfiguration(rtcFallbackConfig(s.creds, s.stun));
+    } catch {
+      return false;
+    }
+    s.widened = true;
+    return true;
   }
 
   private async applyStash(s: Sess): Promise<void> {
@@ -722,6 +861,9 @@ export class CallManager {
     const pc = this.d.createPeer(rtcConfig(creds, this.d.iceMode()));
     s.pc = pc;
     s.direct = !!creds.direct;
+    s.relayOnly = !creds.direct && this.d.iceMode() === 'relay';
+    s.creds = creds;
+    s.stun = cleanStun(creds.stun);
     s.credUser = creds.username;
     if (s.rec) {
       if (creds.direct) s.rec.r.mode = 'stun';
@@ -779,8 +921,13 @@ export class CallManager {
   }
 
   private async negotiate(s: Sess, restart: boolean): Promise<void> {
-    if (!s.pc || s.negotiating) return;
+    if (!s.pc) return;
+    if (s.negotiating) {
+      if (restart && s.fb === 'agreed') s.fbPending = true; // the agreed direct restart must happen with the new configuration, exactly once
+      return;
+    }
     s.negotiating = true;
+    if (restart) s.restarts++;
     try {
       const offer = await s.pc.createOffer(restart ? { iceRestart: true } : undefined);
       if (restart) s.localCands = []; // a new ICE generation
@@ -790,6 +937,10 @@ export class CallManager {
       else if (!restart && !s.remoteSet) this.armAnswerWatchdog(s, 0);
     } finally {
       s.negotiating = false;
+      if (s.fbPending && !s.done) {
+        s.fbPending = false;
+        void this.negotiate(s, true);
+      }
     }
   }
 
@@ -830,12 +981,46 @@ export class CallManager {
   /** `active` means DTLS is up (connectionState connected), not just that ICE found a pair. */
   private goActive(s: Sess): void {
     if (this.state.phase === 'active') return;
-    for (const k of ['connect', 'grace', 'budget', 'attempt', 'dtls', 'slow', 'restart1', 'restart2', 'answerWd'] as const) {
+    for (const k of ['connect', 'grace', 'budget', 'attempt', 'dtls', 'slow', 'restart1', 'restart2', 'answerWd', 'fb', 'fbRs', 'fbWait'] as const) {
       this.d.clearTimer(s.timers[k]);
       s.timers[k] = null;
     }
-    this.set({ phase: 'active', startedAt: this.state.startedAt ?? this.d.now(), slow: false });
+    if (s.fb === 'asked') s.fb = 'done'; // connected while waiting: a late reply must not widen a working call
+    if (s.fb === 'agreed') s.rec?.fallback('connected');
+    this.set({ phase: 'active', startedAt: this.state.startedAt ?? this.d.now(), slow: false, tryingDirect: false });
     if (s.rec && s.mediaTries === 0) this.pollMedia(s);
+    if (!s.timers.agg) this.armAgg(s);
+  }
+
+  /** Call details: one cheap `getStats()` every 2 s while the call is up (aggregates only, nothing is kept per sample). */
+  private armAgg(s: Sess): void {
+    this.timer(s, 'agg', 2000, () => {
+      void this.sampleSess(s).finally(() => !s.done && this.armAgg(s));
+    });
+  }
+  private async sampleSess(s: Sess, pc: PeerLike | null = s.pc): Promise<void> {
+    if (!pc) return;
+    try {
+      s.agg.add(await pc.getStats(), this.d.now());
+    } catch {
+      /* stats are best effort */
+    }
+  }
+
+  /** Call details card (live): takes a sample now. Resolves when the aggregates are updated. */
+  sample(): Promise<void> {
+    const s = this.sess;
+    return s && !s.done ? this.sampleSess(s) : Promise.resolve();
+  }
+
+  /** Call details card (live): the summary of the current call so far, null when there is none. */
+  liveSummary(): CallSummary | null {
+    const s = this.sess;
+    return s ? this.summaryOf(s, null, this.sess === s ? this.state.startedAt : null, this.d.now()) : null;
+  }
+
+  private summaryOf(s: Sess, end: string | null, startedAt: number | null, now: number): CallSummary {
+    return buildSummary(s.agg, { now, video: s.video, outgoing: s.outgoing, startedAt, end, pinned: s.pinned !== null, restarts: s.restarts, connMs: startedAt === null ? null : startedAt - s.t0, rec: s.rec });
   }
 
   /** ICE is connected but DTLS is not: after 8 s restart ICE once and remember the stall for the diagnostics (the 30 s limit still applies). */
@@ -923,7 +1108,8 @@ export class CallManager {
     try {
       const c = await this.d.turn.get(true);
       if (s.done) return;
-      s.pc?.setConfiguration(rtcConfig(c, this.d.iceMode()));
+      s.pc?.setConfiguration(s.widened ? rtcFallbackConfig(c, s.stun) : rtcConfig(c, this.d.iceMode()));
+      s.creds = c;
       s.credUser = c.username;
       if (s.accepted && s.remoteSet) await this.restart(s);
     } catch {
@@ -1099,15 +1285,32 @@ export class CallManager {
     if (s.done) return;
     s.done = true;
     this.clearTimers(s);
+    // call details: one last sample from the still-open connection (the promise starts before close), the summary is saved when it settles
+    const own = this.sess === s ? this.state.startedAt : null; // the state belongs to the CURRENT call: after a glare takeover it is not this session's
+    const keep = this.d.saveInfo && (own !== null || (s.accepted && reason === 'failed'));
+    const lastSample = keep && s.pc ? this.sampleSess(s) : Promise.resolve();
     this.closePc(s);
+    if (s.fb === 'agreed' && this.state.startedAt === null) s.rec?.fallback('failed');
     s.rec?.end(this.diagReason(s, reason));
     stopStream(s.local);
     const startedAt = this.state.startedAt;
+    const infoStartedAt = own;
     const durationMs = startedAt ? this.d.now() - startedAt : 0;
     this.early.delete(s.callId);
     this.markEnded(s.callId);
-    if (this.sess === s) this.set({ phase: 'ended', endReason: reason, ringing: false, slow: false, directFailed: reason === 'failed' && s.directFailed, localStream: null, remoteStream: null });
+    if (this.sess === s) this.set({ phase: 'ended', endReason: reason, ringing: false, slow: false, tryingDirect: false, directFailed: reason === 'failed' && s.directFailed, localStream: null, remoteStream: null });
     this.d.record(s.callId, { reason, outgoing: s.outgoing, durationMs });
+    if (keep) {
+      const end = this.diagReason(s, reason);
+      const at = this.d.now();
+      void lastSample.then(() => {
+        try {
+          this.d.saveInfo?.(s.chatId, s.callId, this.summaryOf(s, end, infoStartedAt, at));
+        } catch {
+          /* details are best effort */
+        }
+      });
+    }
   }
 }
 

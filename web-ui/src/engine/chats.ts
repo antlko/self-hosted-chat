@@ -162,8 +162,9 @@ export class ChatService {
     const self = c.session.userId;
     const views: MemberView[] = members.map((m) => {
       const ct = c.contacts.get(m.userId);
+      const appInfo = m.userId !== self && ct?.app !== undefined ? { app: { tag: ct.app, ...(ct.appBuild !== undefined ? { build: ct.appBuild } : {}) } } : {};
       const photo = m.userId === self ? undefined : ct?.avatar;
-      return { userId: m.userId, deviceId: m.deviceId, name: m.userId === self ? undefined : ct?.name, avatar: photo, ...(photo ? { avatarKey: ct!.avatarKey ?? avatarKeyOf(photo) } : {}), role: m.role, left: m.left, self: m.userId === self, trust: m.userId === self ? 'self' : (ct?.trust ?? 'unverified'), keyChanged: !!ct?.pendingChange, newMemberPending: m.userId !== self && !m.left && (ct?.trust === 'awaiting' || !this.isChatTrusted(chatId, m.userId)) };
+      return { userId: m.userId, deviceId: m.deviceId, name: m.userId === self ? undefined : ct?.name, avatar: photo, ...(photo ? { avatarKey: ct!.avatarKey ?? avatarKeyOf(photo) } : {}), ...appInfo, role: m.role, left: m.left, self: m.userId === self, trust: m.userId === self ? 'self' : (ct?.trust ?? 'unverified'), keyChanged: !!ct?.pendingChange, newMemberPending: m.userId !== self && !m.left && (ct?.trust === 'awaiting' || !this.isChatTrusted(chatId, m.userId)) };
     });
     const others = views.filter((v) => !v.self && !v.left);
     let title: string | null;
@@ -878,7 +879,7 @@ export class ChatService {
    * `userId` is the AUTHENTICATED sender (resolved from the verified envelope's device), never a field of the body.
    * `avatar`: undefined = not announced / dropped as invalid (keep the stored one), '' = removed, else a validated base64 JPEG.
    */
-  async applyProfile(userId: string, name: string, avatar?: string, rawTs?: number): Promise<void> {
+  async applyProfile(userId: string, name: string, avatar?: string, rawTs?: number, app?: string, appBuild?: string): Promise<void> {
     const ct = this.c.contacts.get(userId);
     if (!ct) return;
     // The server time of a message is not trusted without a bound: one profile stamped far in the future would otherwise pin `profileTs` and make
@@ -888,8 +889,16 @@ export class ChatService {
     if (ts !== undefined && ct.profileTs !== undefined && ts < ct.profileTs) return;
     const nextAvatar = avatar === undefined ? ct.avatar : avatar === '' ? undefined : avatar;
     const newTs = ts !== undefined && ts !== ct.profileTs ? ts : undefined;
-    if (ct.name === name && ct.avatar === nextAvatar && newTs === undefined) return;
+    // The app version (already validated by decodeBody): a profile without it (older client) leaves what we know untouched.
+    const appChanged = app !== undefined && (ct.app !== app || ct.appBuild !== appBuild);
+    if (ct.name === name && ct.avatar === nextAvatar && newTs === undefined && !appChanged) return;
     const next = { ...ct, name };
+    if (appChanged) {
+      next.app = app;
+      if (appBuild !== undefined) next.appBuild = appBuild;
+      else delete next.appBuild;
+      next.appAt = ts ?? this.c.now();
+    }
     if (newTs !== undefined) next.profileTs = newTs;
     if (nextAvatar === undefined) {
       delete next.avatar;
@@ -923,7 +932,7 @@ export class ChatService {
     const chatIds = this.chatsWithUser(userId);
     const linkTs = Math.max(ct.linkTs ?? 0, o.linkTs ?? 0);
     const now = c.now();
-    const next: ContactRecord = { userId, deviceId, identityPub, trust: o.keepTrust ? ct.trust : 'unverified', name: ct.name, avatar: ct.avatar, avatarKey: ct.avatarKey, profileTs: ct.profileTs, firstSeenAt: ct.firstSeenAt };
+    const next: ContactRecord = { userId, deviceId, identityPub, trust: o.keepTrust ? ct.trust : 'unverified', name: ct.name, avatar: ct.avatar, avatarKey: ct.avatarKey, profileTs: ct.profileTs, firstSeenAt: ct.firstSeenAt, ...(ct.app !== undefined ? { app: ct.app, ...(ct.appBuild !== undefined ? { appBuild: ct.appBuild } : {}), ...(ct.appAt !== undefined ? { appAt: ct.appAt } : {}) } : {}) };
     if (linkTs > 0) next.linkTs = linkTs;
     if (o.keepTrust && o.via) {
       next.prior = { deviceId: ct.deviceId, identityPub: ct.identityPub, until: now + PRIOR_KEY_MS };

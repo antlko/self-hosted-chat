@@ -1,11 +1,11 @@
 /// <reference types="node" />
 /**
  * Vite plugin: after the main build, compiles src/sw/sw.ts as a classic IIFE to dist/sw.js (stable name, never hashed; the server
- * serves it with no-cache) and injects the precache list (entry JS/CSS + static imports + manifest/icons) and a build id.
+ * serves it with no-store) and injects the precache list (entry JS/CSS + static imports + manifest/icons) and a build id.
  */
 import { createHash } from 'node:crypto';
-import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { join, relative, resolve } from 'node:path';
 import { build, type Plugin, type ResolvedConfig } from 'vite';
 
 /** Large optional payloads stay lazy (cached on first use): the WASM opus fallback decoder. */
@@ -37,13 +37,44 @@ export function buildId(list: readonly string[], html: string): string {
   return createHash('sha256').update(list.join('\n')).update(html).digest('hex').slice(0, 12);
 }
 
+/**
+ * Identity of the app code of this build: a hash of every non-test source file, index.html and public/. It is compiled into the app
+ * (`__APP_BUILD__`) and into the worker, and published as /version.json; the page compares its own value with the server's to learn
+ * that a newer build exists even when a cache in front of the server still hands out an old sw.js. Same sources, same id.
+ */
+/** OS / editor leftovers that differ between machines and must not change the id. */
+const JUNK = /^(\.DS_Store|Thumbs\.db|desktop\.ini|\._.*|.*~|.*\.sw[po])$/;
+
+export function appBuildId(root: string): string {
+  const h = createHash('sha256');
+  const walk = (dir: string): void => {
+    for (const e of readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : 1))) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (!JUNK.test(e.name) && !/\.test\.[tj]sx?$|\.test-util\.[tj]sx?$|\.mock\.[tj]sx?$/.test(e.name)) h.update(relative(root, p)).update(readFileSync(p));
+    }
+  };
+  for (const d of ['src', 'public']) if (existsSync(join(root, d))) walk(join(root, d));
+  // dependency-only and build-config-only deploys change the output too
+  for (const f of ['index.html', 'package.json', 'package-lock.json', ...readdirSync(root).filter((n) => /^vite\.config\./.test(n)).sort()]) {
+    if (existsSync(join(root, f))) h.update(f).update(readFileSync(join(root, f)));
+  }
+  return h.digest('hex').slice(0, 16); // 16 (not 12) hex: never mistaken for the worker's own 12-hex cache id
+}
+
 export function swPlugin(): Plugin {
   let cfg: ResolvedConfig;
   let list: string[] = [];
   let id = '';
+  let app = '';
+  const version = (process.env.APP_VERSION || 'dev').trim() || 'dev';
   return {
     name: 'chat-sw',
     apply: 'build',
+    config(c) {
+      app = appBuildId(resolve(c.root ?? process.cwd()));
+      return { define: { __APP_BUILD__: JSON.stringify(app), __APP_VERSION__: JSON.stringify(version) } };
+    },
     configResolved(c) {
       cfg = c;
     },
@@ -59,6 +90,7 @@ export function swPlugin(): Plugin {
       const lazy = Object.keys(bundle).filter((k) => k.startsWith('assets/') && /\.(js|css)$/.test(k));
       list = collectPrecache(src, chunks, extra, lazy);
       id = buildId(list, src);
+      this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: app, version }) });
       },
     },
     async closeBundle() {
@@ -67,7 +99,7 @@ export function swPlugin(): Plugin {
         configFile: false,
         logLevel: 'warn',
         publicDir: false,
-        define: { __PRECACHE__: JSON.stringify(list), __BUILD_ID__: JSON.stringify(id) },
+        define: { __PRECACHE__: JSON.stringify(list), __BUILD_ID__: JSON.stringify(id), __APP_BUILD__: JSON.stringify(app) },
         build: {
           outDir: resolve(cfg.root, cfg.build.outDir),
           emptyOutDir: false,

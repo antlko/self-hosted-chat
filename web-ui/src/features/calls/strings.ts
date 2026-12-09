@@ -38,6 +38,7 @@ const S = {
     directOnly: 'Calls connect directly: the other person can see your IP address.',
     directFailed: 'Could not connect directly. One of the phones is on a network that does not allow it (often mobile data). Try Wi-Fi.',
     callsTitle: 'Calls',
+    details: 'Call details',
   },
   ru: {
     audio: 'Голосовой звонок',
@@ -75,6 +76,7 @@ const S = {
     directOnly: 'Звонки соединяются напрямую: собеседник видит ваш IP-адрес.',
     directFailed: 'Не удалось соединиться напрямую. Один из телефонов в сети, которая это не позволяет (часто мобильный интернет). Попробуйте Wi-Fi.',
     callsTitle: 'Звонки',
+    details: 'Сведения о звонке',
   },
   uk: {
     audio: 'Голосовий дзвінок',
@@ -112,6 +114,7 @@ const S = {
     directOnly: 'Дзвінки з’єднуються напряму: співрозмовник бачить вашу IP-адресу.',
     directFailed: 'Не вдалося з’єднатися напряму. Один із телефонів у мережі, яка цього не дозволяє (часто мобільний інтернет). Спробуйте Wi-Fi.',
     callsTitle: 'Дзвінки',
+    details: 'Відомості про дзвінок',
   },
 } as const;
 

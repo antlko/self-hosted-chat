@@ -2,6 +2,9 @@
 
 # --- Stage 1: build the Preact single-page app ---
 FROM node:24-alpine AS web
+# shown in the app menu ("Version v1.7.0 (build id)"); same build argument as the Go stage
+ARG VERSION=dev
+ENV APP_VERSION=$VERSION
 WORKDIR /web
 COPY web-ui/package.json web-ui/package-lock.json ./
 RUN npm ci

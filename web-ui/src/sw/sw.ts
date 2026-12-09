@@ -6,6 +6,7 @@
  */
 import { asset, cleanup, navigate, precache, shellFile, type CachesLike } from './core';
 import { showPlanned } from './callnotif';
+import { FORCE_UPDATE_MSG, shouldAnnounce } from './force';
 import { kvGet, kvSet } from './kv';
 import { route } from './routes';
 import { parseKind, pickClient, pickLang, plan } from './text';
@@ -13,6 +14,9 @@ import type { FetchEventLike, NotificationEventLike, PushEventLike, ExtendableEv
 
 declare const __PRECACHE__: string[];
 declare const __BUILD_ID__: string;
+declare const __APP_BUILD__: string;
+/** Written in front of this file by the server when FORCE_UPDATE=on (backend/internal/webui); absent otherwise. */
+declare const __FORCE_UPDATE__: boolean | undefined;
 
 const STALLED = Symbol('kv stalled');
 const KV_MS = 2000;
@@ -34,8 +38,10 @@ sw.addEventListener('activate', (e: ExtendableEventLike) => {
       // keep the previous build's caches for now: pages still open on it load their lazy chunks from there until they reload.
       // IndexedDB can stall (blocked upgrade, aborted transaction): bounded, and a stall only skips the cleanup (never deletes more).
       const within = <T>(p: Promise<T>): Promise<T | typeof STALLED> => Promise.race([p, new Promise<typeof STALLED>((r) => setTimeout(() => r(STALLED), KV_MS))]);
+      const seen = { prev: STALLED as unknown }; // the build this worker replaced (STALLED: unknown)
       try {
         const prev = await within(kvGet('build'));
+        seen.prev = prev;
         if (prev !== STALLED) {
           await cleanup(cs, BUILD, prev && prev !== BUILD ? [prev] : []);
           await within(kvSet('build', BUILD));
@@ -43,13 +49,16 @@ sw.addEventListener('activate', (e: ExtendableEventLike) => {
       } finally {
         await sw.clients.claim();
       }
+      if (seen.prev !== STALLED && shouldAnnounce(typeof __FORCE_UPDATE__ === 'undefined' ? undefined : __FORCE_UPDATE__, seen.prev, BUILD)) await notifyWindows(FORCE_UPDATE_MSG, { build: __APP_BUILD__ });
     })(),
   );
 });
 
 // Pages of older builds (manual update flow) still ask a waiting worker to activate.
-sw.addEventListener('message', (e: { data?: { type?: string } }) => {
+sw.addEventListener('message', (e: { data?: { type?: string }; ports?: { postMessage(m: unknown): void }[] }) => {
   if (e.data?.type === 'SKIP_WAITING') void sw.skipWaiting();
+  // the page asks which app build this worker belongs to (pwa/checker.ts): tells "the worker already moved, reload" from "stale cache in front"
+  if (e.data?.type === 'GET_BUILD') e.ports?.[0]?.postMessage({ build: __APP_BUILD__ });
 });
 
 sw.addEventListener('fetch', (e: FetchEventLike) => {
@@ -63,9 +72,9 @@ sw.addEventListener('fetch', (e: FetchEventLike) => {
 
 const CALL_PUSH_MSG = 'call-push'; // keep equal to api/env.ts (the worker bundle imports nothing from the page)
 
-async function notifyWindows(type: string): Promise<void> {
+async function notifyWindows(type: string, extra: Record<string, string> = {}): Promise<void> {
   try {
-    for (const w of await sw.clients.matchAll({ type: 'window', includeUncontrolled: true })) w.postMessage({ type });
+    for (const w of await sw.clients.matchAll({ type: 'window', includeUncontrolled: true })) w.postMessage({ type, ...extra });
   } catch {
     /* no windows or the worker is going away */
   }

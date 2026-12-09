@@ -796,6 +796,7 @@ export class Engine {
           return;
         case 'pong':
           c.msgs.onPong();
+          void this.announceBuild();
           await this.afterHello();
           void this.session.clearRestorePending();
           return;
@@ -1096,6 +1097,19 @@ export class Engine {
     await write;
     return this.flushProfile();
   }
+  private buildAnnounced = false;
+  /** Once per engine run (after the first hello): a build the contacts have not been told about is announced with the next profile items. */
+  private async announceBuild(): Promise<void> {
+    if (this.buildAnnounced || !this.ctx.o.appVersion) return;
+    this.buildAnnounced = true;
+    try {
+      const write = this.profileWrites.then(() => this.ctx.profsync.noteBuild());
+      this.profileWrites = write.then(() => undefined, () => undefined);
+      if (await write) await this.flushProfile();
+    } catch {
+      this.buildAnnounced = false; // locked / store fault: the next pong tries again
+    }
+  }
   private profileWrites: Promise<void> = Promise.resolve();
   private profileFlight: Promise<void> | null = null;
   private profileDirty = false;
@@ -1190,7 +1204,7 @@ export class Engine {
   }
 
   /** Short-lived TURN credentials (404 -> ApiError when the server has no TURN). */
-  turnCredentials(): Promise<{ username: string; password: string; ttl: number; urls: string[]; direct?: boolean }> {
+  turnCredentials(): Promise<{ username: string; password: string; ttl: number; urls: string[]; direct?: boolean; stun?: string[] }> {
     return this.ctx.api.turn();
   }
 

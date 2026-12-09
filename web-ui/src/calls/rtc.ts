@@ -43,9 +43,34 @@ export function setDirectConnection(on: boolean): void {
   try {
     if (on) localStorage.setItem(DIRECT_KEY, '1');
     else localStorage.removeItem(DIRECT_KEY);
+    window.dispatchEvent(new Event('calls-direct-changed'));
   } catch {
     /* storage blocked: stays relay-only */
   }
+}
+
+export const FALLBACK_KEY = 'calls.fallback';
+/** 'Direct connection fallback' (settings): default ON; only the stored value '0' turns it off. Storage errors keep the default. */
+export function fallbackEnabled(): boolean {
+  try {
+    return localStorage.getItem(FALLBACK_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+export function setFallback(on: boolean): void {
+  try {
+    if (on) localStorage.removeItem(FALLBACK_KEY);
+    else localStorage.setItem(FALLBACK_KEY, '0');
+  } catch {
+    /* storage blocked: keeps the default */
+  }
+}
+
+/** The configuration after BOTH sides agreed to a direct attempt: the relay server stays, STUN is added, host/srflx candidates are allowed. */
+export function rtcFallbackConfig(creds: TurnCreds, stun: readonly string[]): RTCConfiguration {
+  const c = rtcConfig(creds, 'all');
+  return stun.length && !creds.direct ? { ...c, iceServers: [...(c.iceServers ?? []), { urls: [...stun] }] } : c;
 }
 
 export function rtcConfig(creds: TurnCreds, mode: IceMode): RTCConfiguration {

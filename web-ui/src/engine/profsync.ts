@@ -13,7 +13,7 @@
  *    batch in it, or its direct peer comes online. A chat whose other members already hold the photo through another chat is just marked.
  *  - Trickle: at most one heavy item in flight, the next 10 s after the previous one was sent, paused 5 min after `rate_limited`.
  */
-import type { ProfileBody } from './body';
+import { isValidAppString, type ProfileBody } from './body';
 import type { Ctx } from './ctx';
 import type { ChatRecord } from '../store/types';
 import { put } from '../store/types';
@@ -23,6 +23,8 @@ export interface ProfileSetting {
   avatar?: string;
   rev?: number;
   avatarRev?: number;
+  /** The app build whose version was last announced (`tag|build`): a different one bumps `rev` once (ADR-011). */
+  appKey?: string;
 }
 export interface ProfSent {
   rev: number;
@@ -94,9 +96,41 @@ export class ProfileSync {
     const rev = (cur?.rev ?? 1) + 1;
     const avatarRev = (cur?.avatarRev ?? 1) + (photoChanged ? 1 : 0);
     const value: ProfileSetting = avatar === undefined ? { name: p.name, rev, avatarRev } : { name: p.name, avatar, rev, avatarRev };
+    const key = this.appKey();
+    if (key !== undefined) value.appKey = key; // the items sent for this save already announce this build
     await c.apply([{ op: 'put', table: 'settings', value: { key: 'profile', value } }]);
     this.cur = value;
     if (photoChanged) c.events.emit('profile', { userIds: [c.session.userId] });
+  }
+
+  /** The version tag and short build id announced in every profile body (undefined = this engine announces none). */
+  private appInfo(): { app: string; b?: string } | undefined {
+    const v = this.c.o.appVersion;
+    if (!v) return undefined;
+    const app = isValidAppString(v.tag) ? v.tag : 'dev';
+    const b = v.build.slice(0, 8);
+    return isValidAppString(b) ? { app, b } : { app };
+  }
+
+  private appKey(): string | undefined {
+    const info = this.appInfo();
+    return info ? `${info.app}|${info.b ?? ''}` : undefined;
+  }
+
+  /**
+   * A new build announces its version without a name or photo change: the first call per build bumps `rev` (light item into every chat that is behind,
+   * i.e. once per build per chat; `profSent` dedupes). Returns true when `rev` moved (the caller fans out). The caller serialises it with `save`.
+   */
+  async noteBuild(): Promise<boolean> {
+    const key = this.appKey();
+    const c = this.c;
+    if (key === undefined) return false;
+    const cur = await c.store.getSetting<ProfileSetting>('profile');
+    if (!cur?.name || cur.appKey === key) return false;
+    const value: ProfileSetting = { ...cur, rev: (cur.rev ?? 1) + 1, appKey: key };
+    await c.apply([{ op: 'put', table: 'settings', value: { key: 'profile', value } }]);
+    this.cur = value;
+    return true;
   }
 
   // ---- eager fan-out (setProfile) --------------------------------------------------------------
@@ -179,7 +213,7 @@ export class ProfileSync {
       return null;
     }
     const withPhoto = !!p.avatar && o.heavy !== false && (photoBehind || !!o.force);
-    const body: ProfileBody = { v: 1, t: 'profile', name: p.name };
+    const body: ProfileBody = { v: 1, t: 'profile', name: p.name, ...this.appInfo() };
     if (withPhoto) body.avatar = p.avatar;
     else if (!p.avatar && (removalBehind || avatarRev > 1)) body.avatar = ''; // announce "no photo" (also to a peer that holds an old one)
     const marker: ProfSent = { rev, avatarRev: withPhoto || !p.avatar ? avatarRev : sent.avatarRev };

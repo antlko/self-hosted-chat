@@ -11,7 +11,7 @@ dev:
 # Build the SPA, embed it, build the binary into bin/server.
 # Stale hashed files from earlier builds may linger in $(DIST); they are git-ignored and harmless.
 build:
-	cd web-ui && npm ci && npm run build
+	cd web-ui && npm ci && APP_VERSION=$(VERSION) npm run build
 	mkdir -p $(DIST)
 	cp -R web-ui/dist/. $(DIST)/
 	cd backend && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o ../bin/server ./cmd/server

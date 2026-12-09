@@ -155,7 +155,7 @@ export class ApiClient {
   removeMember(chatId: string, userId: string): Promise<void> {
     return this.authed('DELETE', `/api/chats/${chatId}/members/${userId}`);
   }
-  turn(): Promise<{ username: string; password: string; ttl: number; urls: string[]; direct?: boolean }> {
+  turn(): Promise<{ username: string; password: string; ttl: number; urls: string[]; direct?: boolean; stun?: string[] }> {
     return this.authed('GET', '/api/turn');
   }
 }

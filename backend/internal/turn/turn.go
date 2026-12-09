@@ -7,7 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
+	"net"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -36,4 +39,55 @@ func Expiry(username string) int64 {
 		}
 	}
 	return 0
+}
+
+// MaxStunField bounds the `stun` field of GET /api/turn.
+const MaxStunField = 2
+
+// CoturnStun returns the STUN addresses (0..2) to send next to coturn credentials: the first entries of STUN_URLS when set,
+// else stun:<host>:<port> derived from the first UDP turn: URL (coturn answers STUN binding requests on its TURN port), else none.
+func CoturnStun(stunURLs, turnURLs []string) []string {
+	if len(stunURLs) > 0 {
+		n := len(stunURLs)
+		if n > MaxStunField {
+			n = MaxStunField
+		}
+		out := make([]string, 0, n)
+		for _, u := range stunURLs[:n] {
+			if i := strings.IndexByte(u, ':'); i > 0 && !strings.Contains(u[i+1:], ":") { // stun:host without a port: add the default
+				if u[:i] == "stuns" {
+					u += ":5349"
+				} else {
+					u += ":3478"
+				}
+			}
+			out = append(out, u)
+		}
+		return out
+	}
+	for _, u := range turnURLs {
+		if !strings.HasPrefix(u, "turn:") {
+			continue
+		}
+		rest := u[len("turn:"):]
+		if j := strings.IndexByte(rest, '?'); j >= 0 {
+			if q, err := url.ParseQuery(rest[j+1:]); err != nil || (q.Get("transport") != "" && q.Get("transport") != "udp") {
+				continue
+			}
+			rest = rest[:j]
+		}
+		if rest == "" || strings.ContainsAny(rest, " \t\r\n/@#%") {
+			continue
+		}
+		host, port, err := net.SplitHostPort(rest)
+		if err != nil { // no port: the TURN default
+			host, port = rest, "3478"
+		}
+		n, perr := strconv.Atoi(port)
+		if perr != nil || n < 1 || n > 65535 || host == "" || strings.ContainsAny(host, "[]:") {
+			continue // IPv6 literals and anything odd are not derived
+		}
+		return []string{"stun:" + strings.ToLower(host) + ":" + strconv.Itoa(n)}
+	}
+	return nil
 }

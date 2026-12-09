@@ -22,6 +22,8 @@ export type { ConnectPhase, ConnectionDiagnostic, ConnectionState, OutgoingStatu
 
 export interface EngineOptions {
   store: LocalStore;
+  /** This app's version tag and build id, announced to contacts inside the sealed profile (ADR-011). Omitted (tests): nothing is announced. */
+  appVersion?: { tag: string; build: string };
   /** '' = same origin (browser). Tests: 'http://127.0.0.1:PORT'. No trailing slash. */
   baseUrl?: string;
   /** Exact Origin the server sees (signed into login). Default: `location.origin`. Required outside a browser. */
@@ -131,6 +133,8 @@ export interface MemberView {
   avatar?: string;
   /** Short hash of `avatar` (defined exactly when `avatar` is): changes whenever the photo changes. Use it as a cache / change-detection key instead of the 24 KB string. */
   avatarKey?: string;
+  /** App version this contact announced (validated; render as TEXT only). undefined = never announced (an older app). */
+  app?: { tag: string; build?: string };
   role: 'admin' | 'member';
   left: boolean;
   self: boolean;

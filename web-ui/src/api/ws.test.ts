@@ -96,6 +96,18 @@ describe('WsClient', () => {
     return s;
   };
 
+  it('announces the server build from welcome (optional field)', async () => {
+    const { serverBuild } = await import('./serverBuild');
+    serverBuild.value = null;
+    make();
+    client.start();
+    await vi.advanceTimersByTimeAsync(0);
+    const s = sockets.at(-1)!;
+    s.open();
+    s.recv({ ...welcome, build: 'abc123' });
+    expect(serverBuild.value).toBe('abc123');
+  });
+
   it('sends hello with cursors on open and is connected after welcome; frames are gated until then', async () => {
     client.start();
     await vi.advanceTimersByTimeAsync(0);

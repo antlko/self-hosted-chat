@@ -811,3 +811,26 @@ func TestDisabledAccountRejectedAtUpgrade(t *testing.T) {
 		t.Fatalf("revoked session reused: %v", err)
 	}
 }
+
+// The welcome frame announces the server's web build id (optional field): an installed app compares it with its own.
+func TestWelcomeAnnouncesBuild(t *testing.T) {
+	for _, build := range []string{"abc123def4567890", ""} {
+		e := newEnv(t, ws.Options{Build: build})
+		u := storetest.Register(t, e.st)
+		c, _, err := e.dialErr(u, e.srv.URL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, b, err := c.Read(bg)
+		c.CloseNow()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		_ = json.Unmarshal(b, &m)
+		got, has := m["build"]
+		if m["t"] != "welcome" || (build == "" && has) || (build != "" && got != build) {
+			t.Fatalf("welcome with Build %q: %s", build, b)
+		}
+	}
+}

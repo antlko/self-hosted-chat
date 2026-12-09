@@ -38,3 +38,25 @@ func TestCredentials(t *testing.T) {
 		t.Fatal("Expiry")
 	}
 }
+
+func TestCoturnStun(t *testing.T) {
+	j := func(l []string) string { return strings.Join(l, "|") }
+	cases := []struct {
+		name        string
+		stun, turns []string
+		want        string
+	}{
+		{"stun urls win, capped to 2", []string{"stun:a.example:3478", "stuns:b.example:5349", "stun:c.example:1"}, []string{"turn:t.example:3478"}, "stun:a.example:3478|stuns:b.example:5349"},
+		{"stun url without port gets the default", []string{"stun:a.example"}, nil, "stun:a.example:3478"},
+		{"derived from first udp turn url", nil, []string{"turns:t.example:443?transport=tcp", "turn:T.Example:3479?transport=udp", "turn:o.example:3478"}, "stun:t.example:3479"},
+		{"plain turn url is udp", nil, []string{"turn:t.example:3478"}, "stun:t.example:3478"},
+		{"tcp only", nil, []string{"turn:t.example:3478?transport=tcp", "turns:t.example:443"}, ""},
+		{"ipv4 literal ok", nil, []string{"turn:203.0.113.7:3478"}, "stun:203.0.113.7:3478"},
+		{"none", nil, nil, ""},
+	}
+	for _, c := range cases {
+		if got := j(CoturnStun(c.stun, c.turns)); got != c.want {
+			t.Errorf("%s: got %q want %q", c.name, got, c.want)
+		}
+	}
+}

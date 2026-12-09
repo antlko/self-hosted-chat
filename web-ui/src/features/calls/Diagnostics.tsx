@@ -66,6 +66,7 @@ function CallCard({ r }: { r: CallRecord }) {
     [ctl('fRecv'), counts(r.rx)],
     [ctl('fResent'), resent(r)],
   ];
+  if (r.fallback) rows.splice(1, 0, [ctl('fFallback'), r.fallback]);
   return (
     <article class="diag-call">
       <h3>

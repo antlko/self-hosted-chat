@@ -7,6 +7,8 @@ import { callState, manager } from './core';
 import { audioBlocked, canPickSink, loud, prepareAudio, retryAudio, setLoud, setSink } from './audio';
 import { IconCamOff, IconFlip, IconHangup, IconLoud, IconMic, IconMicOff, IconMoon, IconPhone, IconSpeaker, IconVideo } from './icons';
 import { ScreenOffLayer, coarsePointer, screenOff, useAutoScreenOff } from './screenoff';
+import { openCallInfo } from './CallInfo';
+import { IconInfo } from './infoIcons';
 import { fmtDuration } from './log';
 import { type CallStr, ct } from './strings';
 import { ctl } from './strings.lazy';
@@ -99,8 +101,18 @@ export function CallScreen() {
         <div class="call-status" role="status" aria-live="polite" data-reconnecting={s.phase === 'reconnecting' ? '' : undefined}>
           {status}
         </div>
-        {s.slow && s.phase === 'connecting' && <div class="call-hint">{ctl('slow')}</div>}
+        {s.tryingDirect && s.phase === 'connecting' ? <div class="call-hint">{ctl('tryingDirect')}</div> : s.slow && s.phase === 'connecting' && <div class="call-hint">{ctl('slow')}</div>}
       </div>
+      {s.callId && (s.phase === 'connecting' || s.phase === 'active' || s.phase === 'reconnecting') && (
+        <button
+          type="button"
+          class="call-info-btn"
+          aria-label={ct('details')}
+          onClick={(e) => (e.stopPropagation(), s.chatId && s.callId && openCallInfo({ chatId: s.chatId, callId: s.callId, video: s.video, outgoing: s.outgoing }))}
+        >
+          <IconInfo />
+        </button>
+      )}
       {blocked && <div class="call-tap">{ct('tapSound')}</div>}
       {s.video && s.localStream && !ending && <LocalPreview video={local} mirrored={s.facing === 'user'} off={s.cameraOff} />}
       {s.phase === 'incoming' ? (

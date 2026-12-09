@@ -32,6 +32,8 @@ export interface CallState {
   ringing: boolean;
   /** Connecting for longer than SLOW_HINT_MS: the screen adds a "slow network" hint. */
   slow: boolean;
+  /** A direct-connection fallback is running (agreed by both sides): the screen says so calmly. */
+  tryingDirect: boolean;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
 }
@@ -51,6 +53,7 @@ export const IDLE: CallState = {
   directFailed: false,
   ringing: false,
   slow: false,
+  tryingDirect: false,
   localStream: null,
   remoteStream: null,
 };
@@ -63,6 +66,8 @@ export interface TurnCreds {
   urls: string[];
   /** STUN-only mode (the server has no TURN): no credentials, peer-to-peer only, the peer sees our IP address. */
   direct?: boolean;
+  /** Optional (new servers): up to 2 `stun:host:port` entries, used ONLY by the direct-connection fallback, never in the first configuration. */
+  stun?: string[];
 }
 
 export const RING_TIMEOUT_MS = 45_000;
@@ -79,5 +84,15 @@ export const FIRST_CONNECT_RESTART_MS: readonly number[] = [6000, 14000];
 export const DTLS_STALL_MS = 8000;
 /** Connecting for this long shows the "slow network" hint. */
 export const SLOW_HINT_MS = 5000;
+/** Caller: still not connected this long after both descriptions are set => ask the peer for a direct-connection fallback (ADR-008). */
+export const FALLBACK_DIRECT_MS = 12_000;
+/** Caller: no `directok`/`directno` this long after the request => stay relay-only for the rest of the call. */
+export const FALLBACK_WAIT_MS = 3000;
+/** The `direct` request is resent once, this long after the first (at most 2 resends are allowed; one fits the wait window). */
+export const FALLBACK_RESEND_MS = 2000;
+/** Callee: `direct` earlier than this after its own offer was applied is refused (a bit under the caller's 12 s: skew and latency). */
+export const FALLBACK_CALLEE_MIN_MS = 10_000;
+/** The callee answers at most this many `direct` frames per call (the request plus its resends). */
+export const FALLBACK_MAX_REPLIES = 3;
 /** A duplicate `accept` makes the caller resend its offer at most this often. */
 export const OFFER_RESEND_GAP_MS = 2000;

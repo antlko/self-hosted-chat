@@ -108,3 +108,8 @@ export const IconMoon = (p: P) => (
     <path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z" />
   </svg>
 );
+export const IconRefresh = (p: P) => (
+  <svg {...base} {...p} class={ic(p, 'icon')}>
+    <path d="M20 12a8 8 0 11-2.3-5.7M20 4v5h-5" />
+  </svg>
+);

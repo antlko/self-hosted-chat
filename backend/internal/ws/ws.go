@@ -41,6 +41,9 @@ type Options struct {
 	// Over budget the frame is answered with error `rate_limited` (ref = clientMsgId / the frame ref) and not stored.
 	SendBytesPerHour int
 	SendBytesBurst   int
+	// Build (optional) is the id of the web app build this server embeds (webui.BuildID); announced in `welcome` so an installed app can
+	// tell it is outdated even when its service worker never updates.
+	Build string
 	// Presence (optional) records last-activity times (docs/decisions/ADR-003-presence.md).
 	Presence ActivityRecorder
 }
@@ -154,7 +157,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		ServerTime int64  `json:"serverTime"`
 		UserID     string `json:"userId"`
 		DeviceID   string `json:"deviceId"`
-	}{"welcome", time.Now().UnixMilli(), p.UserID, p.DeviceID}))
+		Build      string `json:"build,omitempty"`
+	}{"welcome", time.Now().UnixMilli(), p.UserID, p.DeviceID, h.o.Build}))
 	c.readLoop()
 }
 

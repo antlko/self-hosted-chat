@@ -233,3 +233,167 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+
+/* Call details card (ADR-009). Theme variables only (light/dark); the card is the shared dialog card, 400 px at most. */
+.call-info-btn {
+  position: absolute;
+  inset-block-start: calc(var(--safe-t) + 16px);
+  inset-inline-start: 16px;
+  inline-size: 44px;
+  block-size: 44px;
+  border-radius: 50%;
+  border: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+  cursor: pointer;
+}
+.call-info-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+.call-info-btn:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.ci {
+  padding: 16px 18px 18px;
+  display: grid;
+  gap: 14px;
+}
+.ci-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ci-head h2 {
+  margin: 0;
+  font-size: 1.1rem;
+  flex: 1;
+}
+.ci-enc {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+  padding: 12px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--ok, #2e9d57) 14%, transparent);
+  color: var(--text);
+}
+.ci-enc .icon {
+  flex: none;
+  color: var(--ok, #2e9d57);
+}
+.ci-enc strong {
+  display: block;
+  color: var(--ok, #2e9d57);
+}
+.ci-enc[data-enc='unconfirmed'],
+.ci-enc[data-enc='none'] {
+  background: color-mix(in srgb, var(--danger, #d64545) 12%, transparent);
+}
+.ci-enc[data-enc='unconfirmed'] .icon,
+.ci-enc[data-enc='unconfirmed'] strong,
+.ci-enc[data-enc='none'] .icon,
+.ci-enc[data-enc='none'] strong {
+  color: var(--danger, #d64545);
+}
+.ci-enc[data-enc='none'] {
+  background: var(--panel-2, color-mix(in srgb, var(--text) 8%, transparent));
+}
+.ci-enc[data-enc='none'] .icon,
+.ci-enc[data-enc='none'] strong {
+  color: var(--text);
+}
+.ci-enc span {
+  color: var(--text-2);
+  font-size: 0.92rem;
+}
+.ci-facts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.ci-facts li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.ci-facts .ci-q {
+  font-weight: 600;
+}
+.ci-facts [data-q='excellent'],
+.ci-facts [data-q='good'] {
+  color: var(--ok, #2e9d57);
+}
+.ci-facts [data-q='poor'] {
+  color: var(--danger, #d64545);
+}
+.ci-tech {
+  border-block-start: 1px solid var(--line);
+  padding-block-start: 10px;
+}
+.ci-tech > summary {
+  cursor: pointer;
+  min-block-size: 36px;
+  display: flex;
+  align-items: center;
+  font-weight: 600;
+}
+.ci-tech dl {
+  margin: 6px 0 0;
+  display: grid;
+  gap: 6px;
+}
+.ci-tech dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  gap: 8px;
+}
+.ci-tech dt {
+  color: var(--text-2);
+}
+.ci-tech dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ci-note {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 0.9rem;
+}
+.ci-tech > summary {
+  list-style: none;
+  gap: 8px;
+}
+.ci-tech > summary::-webkit-details-marker {
+  display: none;
+}
+.ci-tech > summary::before {
+  content: '';
+  inline-size: 7px;
+  block-size: 7px;
+  border-inline-end: 2px solid var(--text-2);
+  border-block-end: 2px solid var(--text-2);
+  transform: rotate(-45deg);
+  transition: transform 0.15s;
+  flex: none;
+}
+[dir='rtl'] .ci-tech > summary::before {
+  transform: rotate(45deg);
+}
+.ci-tech[open] > summary::before {
+  transform: rotate(45deg);
+}
+.ci-tech > summary:focus-visible {
+  outline: 2px solid var(--accent, currentColor);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ci-tech > summary::before {
+    transition: none;
+  }
+}

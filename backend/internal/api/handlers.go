@@ -625,7 +625,11 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, p store.Principal)
 			writeErr(w, http.StatusServiceUnavailable, "turn_unavailable")
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]any{"username": cr.Username, "password": cr.Password, "ttl": cr.TTL, "urls": cr.URLs})
+		out := map[string]any{"username": cr.Username, "password": cr.Password, "ttl": cr.TTL, "urls": cr.URLs}
+		if len(cr.STUN) > 0 {
+			out["stun"] = cr.STUN // STUN addresses for the client's direct fallback (only used after both peers agree)
+		}
+		writeJSON(w, http.StatusOK, out)
 		return
 	}
 	if s.c.TurnSecret == "" {
@@ -638,5 +642,9 @@ func (s *Server) turn(w http.ResponseWriter, r *http.Request, p store.Principal)
 		return
 	}
 	u, pw := turn.Credentials(s.c.TurnSecret, p.UserID, time.Now())
-	writeJSON(w, http.StatusOK, map[string]any{"username": u, "password": pw, "ttl": int(ttl / time.Second), "urls": s.c.TurnURLs})
+	out := map[string]any{"username": u, "password": pw, "ttl": int(ttl / time.Second), "urls": s.c.TurnURLs}
+	if st := turn.CoturnStun(s.c.StunURLs, s.c.TurnURLs); len(st) > 0 {
+		out["stun"] = st // optional: STUN addresses for the client's direct fallback
+	}
+	writeJSON(w, http.StatusOK, out)
 }

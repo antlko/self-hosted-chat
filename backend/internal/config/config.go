@@ -13,11 +13,13 @@ import (
 
 // Config holds all runtime settings. Later stages add fields; keep parsing here.
 type Config struct {
-	Addr                 string
-	DatabaseURL          string
-	DataDir              string
-	LogLevel             string
-	LogIPs               bool
+	Addr        string
+	DatabaseURL string
+	DataDir     string
+	LogLevel    string
+	LogIPs      bool
+	// ForceUpdate (FORCE_UPDATE=on|off, default on): see docs/decisions/ADR-010-force-update.md.
+	ForceUpdate          bool
 	RegistrationMode     string // invite | open | closed
 	MessageRetentionDays int
 	MaxUploadMB          int
@@ -76,6 +78,13 @@ func FromLookup(lookup func(string) (string, bool)) (Config, error) {
 	var err error
 	if c.LogIPs, err = strconv.ParseBool(get("LOG_IPS", "false")); err != nil {
 		errs = append(errs, fmt.Errorf("LOG_IPS: %w", err))
+	}
+	switch v := strings.ToLower(strings.TrimSpace(get("FORCE_UPDATE", "on"))); v {
+	case "on", "true", "1", "yes":
+		c.ForceUpdate = true
+	case "off", "false", "0", "no":
+	default:
+		errs = append(errs, fmt.Errorf("FORCE_UPDATE must be on or off, got %q", v))
 	}
 	if c.MessageRetentionDays, err = strconv.Atoi(get("MESSAGE_RETENTION_DAYS", "30")); err != nil || c.MessageRetentionDays < 1 {
 		errs = append(errs, errors.New("MESSAGE_RETENTION_DAYS must be an integer >= 1"))

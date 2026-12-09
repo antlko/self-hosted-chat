@@ -38,6 +38,8 @@ export interface CallRecord {
   firstByteMs: number | null;
   endMs: number | null;
   end: string | null;
+  /** Direct-connection fallback outcome (agreed | refused | noreply | connected | failed); the selected pair types are in `pair`. Never addresses. */
+  fallback: string | null;
 }
 
 /** Starts with a letter, no dots or colons: an address-like string (1.2.3.4, ::1) can never pass. */
@@ -47,6 +49,7 @@ function tok(v: unknown): string {
   return typeof v === 'string' && TOKEN.test(v) ? v : '?';
 }
 const CAND_TYPES = new Set(['host', 'srflx', 'prflx', 'relay']);
+const FALLBACK_OUTCOMES = new Set(['agreed', 'refused', 'noreply', 'connected', 'failed']);
 const RELAY_PROTOS = new Set(['udp', 'tcp', 'tls']);
 
 /** `turns:turn.example.org:443?transport=tcp` -> `turns:tcp:443`. Anything unparseable becomes `?`. */
@@ -158,6 +161,12 @@ export class CallRec {
     if (s.rttMs !== null) this.r.rttMs = s.rttMs;
     if (s.bytes > 0 && this.r.firstByteMs === null) this.r.firstByteMs = this.at();
   }
+  /** Outcome of the direct-connection fallback: one of a fixed set of words, anything else is dropped. */
+  fallback(outcome: string): void {
+    if (!FALLBACK_OUTCOMES.has(outcome)) return;
+    this.r.fallback = outcome;
+    this.ev('fallback', outcome);
+  }
   /** `reason` is a short enumerated token (no-relay, ice-failed, dtls-stuck, no-media, timeout, declined, ...). */
   end(reason: string): void {
     if (this.r.end !== null) return;
@@ -202,6 +211,7 @@ export class CallLog {
       firstByteMs: null,
       endMs: null,
       end: null,
+      fallback: null,
     };
     this.calls.push(r);
     if (this.calls.length > MAX_CALLS) this.calls.shift();
@@ -229,6 +239,7 @@ export class CallLog {
       out.push(`  candidates: ${Object.entries(r.cands).map(([k, n]) => `${k}x${n}`).join(' ') || 'none'}; relay gathered at ${r.relayAtMs === null ? 'never' : `${r.relayAtMs} ms`}`);
       if (r.errors.length) out.push(`  ice errors (codes): ${r.errors.join(' ')}`);
       out.push(`  selected pair: ${r.pair ? `local ${r.pair.local}${r.pair.relayProtocol ? ` (relay over ${r.pair.relayProtocol})` : ''}, remote ${r.pair.remote}` : 'none'}; rtt ${r.rttMs === null ? 'n/a' : `${r.rttMs} ms`}`);
+      if (r.fallback) out.push(`  direct fallback: ${r.fallback}`);
       out.push(`  first inbound media: ${r.firstByteMs === null ? 'never' : `${r.firstByteMs} ms`}`);
       const counts = (m: Record<string, number>): string => Object.entries(m).map(([k, n]) => `${k}x${n}`).join(' ') || '-';
       out.push(`  signals sent: ${counts(r.tx)}`, `  signals received: ${counts(r.rx)}`);

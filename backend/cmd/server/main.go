@@ -130,7 +130,7 @@ func run() error {
 		Auth:                &auth.Service{Store: st, InsecureCookie: env("INSECURE_COOKIES") == "true", ExtraOrigins: origins},
 		RegistrationDefault: cfg.RegistrationMode,
 		MaxUsers:            cfg.MaxUsers,
-		WS:                  ws.Options{SendBytesPerHour: cfg.SendMBPerHour << 20, SendBytesBurst: cfg.SendBurstMB << 20},
+		WS:                  ws.Options{Build: webui.BuildID(webui.FS()), SendBytesPerHour: cfg.SendMBPerHour << 20, SendBytesBurst: cfg.SendBurstMB << 20},
 		SetupTokenEnv:       env("ADMIN_SETUP_TOKEN"),
 		PublicURL:           publicURL,
 		TurnSecret:          env("TURN_SECRET"),
@@ -148,12 +148,13 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              cfg.Addr,
-		Handler:           server.New(pool, webui.FS(), apiSrv.Mount),
+		Handler:           server.NewWith(pool, webui.FS(), webui.Options{ForceUpdate: cfg.ForceUpdate}, apiSrv.Mount),
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       120 * time.Second,
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
+	slog.Info("force update", "enabled", cfg.ForceUpdate, "web_build", webui.BuildID(webui.FS()))
 	slog.Info("listening", "addr", cfg.Addr, "version", version)
 
 	select {

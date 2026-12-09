@@ -2,10 +2,11 @@ import { signal } from '@preact/signals';
 import { engine } from '../../app/state';
 import { callLog } from '../../calls/calllog';
 import { CallManager } from '../../calls/manager';
-import { createPeer, getMedia as rawGetMedia, iceMode, type GetMedia } from '../../calls/rtc';
+import { createPeer, fallbackEnabled, getMedia as rawGetMedia, iceMode, type GetMedia } from '../../calls/rtc';
 import { IDLE, type CallState } from '../../calls/types';
 import { hintAudioSession } from './audio';
 import { engineDeps } from './host';
+import { saveCallInfo } from './infoinstance';
 import { hasOutcome, recordOutcome } from './log';
 
 /** getUserMedia with the audio-session hint set first (feature-detected, never throws). */
@@ -29,8 +30,10 @@ export function manager(): CallManager {
       getMedia,
       createPeer,
       iceMode,
+      fallback: fallbackEnabled,
       record: recordOutcome,
       log: callLog,
+      saveInfo: saveCallInfo,
       ...engineDeps(),
     });
     mgr.subscribe((s) => {

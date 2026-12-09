@@ -171,6 +171,9 @@ test.describe('calls through a real coturn (fake media devices on Chromium, synt
   test('TURN configured but unreachable (e.g. tunnel mode without a reachable coturn): the call ends calmly with "Connection lost", chat keeps working', async ({ browser, dead }) => {
     test.setTimeout(120_000);
     const { a, b } = await pair(browser, dead);
+    // ADR-008: with the default "Direct connection fallback" ON this call would now connect directly after 12 s (fallback.calls.spec.ts).
+    // This test is about the relay-only outcome, so both users opt out.
+    for (const u of [a, b]) await u.page.evaluate(() => localStorage.setItem('calls.fallback', '0'));
     await ring(a, b);
     await dialog(b).getByRole('button', { name: 'Answer' }).click();
     // WebKit may skip the short 'Connection lost' line and go straight to 'Call ended'; both are calm end states.

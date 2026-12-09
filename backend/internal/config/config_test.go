@@ -27,6 +27,7 @@ func TestInvalid(t *testing.T) {
 	cases := map[string]map[string]string{
 		"missing db":    {},
 		"bad mode":      {"DATABASE_URL": "x", "REGISTRATION_MODE": "nope"},
+		"bad force":     {"DATABASE_URL": "x", "FORCE_UPDATE": "maybe"},
 		"bad retention": {"DATABASE_URL": "x", "MESSAGE_RETENTION_DAYS": "0"},
 		"bad upload":    {"DATABASE_URL": "x", "MAX_UPLOAD_MB": "abc"},
 		"bad log ips":   {"DATABASE_URL": "x", "LOG_IPS": "maybe"},
@@ -165,5 +166,18 @@ func TestCloudflareSecretRedaction(t *testing.T) {
 	out := fmt.Sprintf("%v|%+v|%#v|%s|%s|%s", c, c, c, c.CloudflareTurnKeySecret, buf.String(), js)
 	if strings.Contains(out, cfSecret) || !strings.Contains(out, "[redacted]") {
 		t.Fatalf("secret reachable through formatting: %s", out)
+	}
+}
+
+func TestForceUpdateFlag(t *testing.T) {
+	for in, want := range map[string]bool{"": true, "on": true, "ON": true, " true ": true, "off": false, "Off": false, "0": false} {
+		env := map[string]string{"DATABASE_URL": "x"}
+		if in != "" {
+			env["FORCE_UPDATE"] = in
+		}
+		c, err := FromLookup(lookup(env))
+		if err != nil || c.ForceUpdate != want {
+			t.Fatalf("FORCE_UPDATE=%q: %v %v want %v", in, c.ForceUpdate, err, want)
+		}
 	}
 }

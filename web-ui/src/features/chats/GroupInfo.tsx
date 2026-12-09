@@ -14,6 +14,8 @@ import { archiveChat, unarchiveChat } from './archive';
 import { ar } from './archiveStrings';
 import { openDeleteChatDialog } from './rowMenu';
 import { wp } from '../wallpaper/strings';
+import { appVersionText } from './appVersion';
+import './appver.css';
 
 function memberName(m: MemberView): string {
   return m.self ? t('common.you') : (m.name ?? t('common.unknown'));
@@ -36,6 +38,7 @@ export function GroupInfo({ chatId }: { chatId: string }) {
   const own = useOwnProfile();
   const peerId = chat && chat.kind === 'direct' && chat.state === 'active' ? chat.members.find((m) => !m.self && !m.left)?.userId : undefined;
   const presence = usePresenceText(peerId);
+  const peer = chat && chat.kind === 'direct' ? chat.members.find((m) => !m.self && !m.left) : undefined;
   if (!chat) return <Screen title={t('info.title')} back={chatPath(chatId)}>{null}</Screen>;
   const group = chat.kind === 'group';
   const active = chat.members.filter((m) => !m.left);
@@ -86,6 +89,7 @@ export function GroupInfo({ chatId }: { chatId: string }) {
                   {m.role === 'admin' && group && <span class="tag">{t('info.admin')}</span>}
                 </span>
                 <TrustBadge m={m} />
+                {group && !m.self && <span class="member-app" data-testid="member-app">{appVersionText(m.app)}</span>}
               </span>
               {!m.self && <IconChevron />}
             </button>
@@ -113,6 +117,7 @@ export function GroupInfo({ chatId }: { chatId: string }) {
           </li>
         ))}
       </ul>
+      {!group && peer && <p class="muted info-app" data-testid="info-app">{appVersionText(peer.app)}</p>}
       <div class="leave stack-col">
         {chat.state === 'active' && (
           <button type="button" class="btn secondary wide" onClick={() => void (chat.archived ? unarchiveChat(chatId) : archiveChat(chatId))}>

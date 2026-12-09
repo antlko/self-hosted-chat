@@ -19,6 +19,10 @@ export const FRESH_MS = 10_000;
 /** The app must stay in the background this long before an automatic reload: drafts and sends in flight finish their writes first. */
 export const HIDDEN_MS = 2_000;
 export const LOOP_KEY = 'sw-auto-reload';
+/** Session-wide cap on automatic reloads (two builds behind one tunnel could alternate): beyond it only the card / bar / button remain. */
+export const CAP_KEY = 'sw-auto-reload-log';
+export const MAX_AUTO = 3;
+export const CAP_MS = 10 * 60_000;
 
 export interface UpdaterDeps {
   now(): number;
@@ -62,9 +66,27 @@ export function createUpdater(d: UpdaterDeps, onPending: (v: boolean) => void = 
       return 0;
     }
   };
+  const memLog: number[] = []; // in-memory twin of the stored log (the store may be missing or throwing)
+  const recentAuto = (): number[] => {
+    let stored: number[] = [];
+    try {
+      const j = JSON.parse(d.store?.getItem(CAP_KEY) ?? '[]') as unknown;
+      if (Array.isArray(j)) stored = j.filter((x): x is number => typeof x === 'number');
+    } catch {
+      /* unreadable: only the in-memory log */
+    }
+    return [...new Set([...stored, ...memLog])].filter((t) => d.now() - t < CAP_MS);
+  };
   const go = (auto: boolean): void => {
     if (stopped) return;
     if (auto) {
+      const log = [...recentAuto(), d.now()].slice(-MAX_AUTO);
+      memLog.push(d.now());
+      try {
+        d.store?.setItem(CAP_KEY, JSON.stringify(log));
+      } catch {
+        /* ignore */
+      }
       try {
         d.store?.setItem(LOOP_KEY, String(d.now()));
       } catch {
@@ -79,6 +101,7 @@ export function createUpdater(d: UpdaterDeps, onPending: (v: boolean) => void = 
   const check = (): void => {
     if (!waiting || stopped) return;
     if (d.now() - lastAuto() < LOOP_MS) return; // looks like a loop: leave it to the button
+    if (recentAuto().length >= MAX_AUTO) return; // too many automatic reloads lately: leave it to the card / button
     if (d.busy()) return;
     const background = d.hidden() && hiddenAt !== null && d.now() - hiddenAt >= HIDDEN_MS;
     if (background || d.now() - lastActivity >= IDLE_MS || (!touched && d.now() - born < FRESH_MS)) go(true);

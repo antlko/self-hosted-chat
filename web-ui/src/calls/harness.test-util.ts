@@ -1,5 +1,6 @@
 import { CallChannel } from '../crypto/calls';
 import { fromBase64Url } from '../crypto/bytes';
+import type { CallSummary } from './callinfo';
 import { CallLog } from './calllog';
 import { decodeSignal, type Signal } from './signals';
 import { type Identity, generateIdentity, sign } from '../crypto/identity';
@@ -169,6 +170,8 @@ export interface Side {
   clock: Clock;
   peers: FakePeer[];
   media: FakeStream[];
+  /** Call details summaries handed to `saveInfo` (ADR-009). */
+  infos: { chatId: string; callId: string; summary: CallSummary }[];
   records: { callId: string; reason: EndReason; outgoing: boolean; durationMs: number }[];
   sentMessages: { chatId: string; body: { callId: string; callKey: string; video: boolean; hb?: boolean } }[];
   /** Local clock minus server clock is -serverOffset: `serverNow()` = local + serverOffset. */
@@ -182,6 +185,8 @@ export interface Side {
   fingerprint: string;
   creds: TurnCreds;
   log: CallLog;
+  /** The Settings switch "Direct connection fallback" of this side (default on, like the product). */
+  fallbackOn: boolean;
   /** Times the manager handed a sealed frame to `sendRelay` (sealing is async: a condition tests can wait on). */
   relayCalls: number;
 }
@@ -207,6 +212,7 @@ export class Net {
       peers: [],
       media: [],
       records: [],
+      infos: [],
       sentMessages: [],
       mediaError: null,
       mediaGate: null,
@@ -216,6 +222,7 @@ export class Net {
       fingerprint: id === 'A' ? 'AA:11' : 'BB:22',
       creds: { username: '1:a', password: 'p', ttl: 3600, urls: ['turn:t:3478'] },
       log: new CallLog(this.clock.now),
+      fallbackOn: true,
       relayCalls: 0,
       mgr: null as unknown as CallManager,
     };
@@ -259,7 +266,9 @@ export class Net {
       },
       log: side.log,
       iceMode: () => 'relay',
+      fallback: () => side.fallbackOn,
       record: (callId, o) => side.records.push({ callId, ...o }),
+      saveInfo: (chatId, callId, summary) => side.infos.push({ chatId, callId, summary }),
     };
     side.mgr = new CallManager(deps);
     this.sides.push(side);

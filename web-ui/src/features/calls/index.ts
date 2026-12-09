@@ -62,9 +62,11 @@ effect(() => {
       void scanRecent(engine);
       forwardConnected();
     }
+    else if (type === 'chatDeleted') void import('./infoinstance').then((m) => m.callInfo.forget((p as { chatId: string }).chatId)).catch(() => undefined); // call details of the chat go with it (ADR-009)
     else if (type === 'call') forwardRelay(p as { fromUser: string; callId: string; blob: Uint8Array });
     else if (type === 'stored') for (const m of (p as { messages: MessageRecord[] }).messages) incomingCall(m);
   });
+  const offWipe = engine.onWipe(() => import('./infoinstance').then((m) => m.callInfo.dropAll()));
   // the first tap anywhere unlocks WebAudio (iOS) so an incoming ring can be heard; prefetch the chunk when the browser is idle
   const onTap = (): void => unlockAudio();
   addEventListener('pointerdown', onTap, { once: true, capture: true });
@@ -72,6 +74,7 @@ effect(() => {
   const h = idle ? idle(() => void loadRuntime().catch(() => undefined), { timeout: 8000 }) : (setTimeout(() => void loadRuntime().catch(() => undefined), 4000) as unknown as number);
   detach = () => {
     off();
+    offWipe();
     removeEventListener('pointerdown', onTap, { capture: true });
     (globalThis as { cancelIdleCallback?: (n: number) => void }).cancelIdleCallback?.(h);
     void peekRuntime()?.then((r) => r.shutdown()).catch(() => undefined);

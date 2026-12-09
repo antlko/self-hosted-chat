@@ -755,6 +755,7 @@ Set in `.env` (see [.env.example](.env.example)); compose passes these to the co
 | `REGISTRATION_MODE` | `invite` | `invite`, `open` or `closed`; the admin can change it at runtime |
 | `MAX_USERS` | `0` | Maximum number of accounts (disabled ones do not count); `0` means unlimited. Lowering it never removes existing accounts |
 | `MESSAGE_RETENTION_DAYS` | `30` | Ciphertext is kept until every member has received it **and** this many days passed |
+| `FORCE_UPDATE` | `on` | `on` or `off`. On: `/sw.js` carries a marker and a new version tells open apps at once to reload (safe moments only). Off: only the normal service-worker update. See ADR-010 |
 | `MAX_UPLOAD_MB` | `100` | Largest single upload (plaintext size) |
 | `MEDIA_QUOTA_MB` | `2048` | Media storage per user |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |

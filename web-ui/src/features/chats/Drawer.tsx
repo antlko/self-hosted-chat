@@ -10,6 +10,7 @@ import { IconArchive, IconMoon, IconPlus, IconSettings } from '../../ui/Icons';
 import { overlays, trapFocus } from '../../ui/overlays';
 import { archivedChats, archivedUnread } from './archive';
 import { ar } from './archiveStrings';
+import { UpdateRow, VersionLabel } from './UpdateRow';
 
 const prefersDark = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
 /** The theme actually on screen: an explicit choice, else the system's. */
@@ -132,7 +133,9 @@ export function Drawer({ trigger }: { trigger: RefObject<HTMLElement | null> }) 
               <span class="switch" aria-hidden="true" />
             </button>
           </li>
+          <UpdateRow />
         </ul>
+        <VersionLabel />
       </nav>
     </div>
   );

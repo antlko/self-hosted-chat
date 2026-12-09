@@ -2,7 +2,8 @@ import { act, cleanup, fireEvent, screen } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setDict } from '../../i18n';
 import { registerBusy } from '../../pwa/busy';
-import { updateReady } from '../../pwa/register';
+import { drawerOpen } from '../../app/drawer';
+import { updateReady, updateStale } from '../../pwa/register';
 import { initOverlays, openOverlay, OverlayHost, overlays } from '../../ui/overlays';
 import { render } from '@testing-library/preact';
 import { QUIET_MS, REMIND_MS, resetPrompts } from './UpdateDialog';
@@ -11,7 +12,7 @@ import { watchUpdate } from './UpdateBar';
 const applied = vi.fn();
 vi.mock('../../pwa/register', async () => {
   const { signal } = await import('@preact/signals');
-  return { updateReady: signal(false), applyUpdate: () => applied() };
+  return { updateReady: signal(false), updateStale: signal(false), applyUpdate: () => Promise.resolve((applied(), 'started')) };
 });
 
 let busy = false;
@@ -31,6 +32,8 @@ afterEach(() => {
   cleanup();
   act(() => {
     updateReady.value = false;
+    updateStale.value = false;
+    drawerOpen.value = false;
     overlays.value = [];
   });
   applied.mockClear();
@@ -59,6 +62,17 @@ describe('update card', () => {
     expect(applied).toHaveBeenCalledOnce();
   });
 
+  it('also asks when the server has a newer build but the worker would not move (stale cache): the same card, the same button', async () => {
+    render(<OverlayHost />);
+    act(() => void (updateStale.value = true));
+    await act(async () => {
+      await vi.dynamicImportSettled();
+    });
+    expect(screen.getByRole('dialog', { name: 'Update available' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Update and reload' }));
+    expect(applied).toHaveBeenCalledOnce();
+  });
+
   it('is not shown during a call (busy), and appears when the call ends', async () => {
     render(<OverlayHost />);
     busy = true;
@@ -79,6 +93,17 @@ describe('update card', () => {
     await tick(((REMIND_MS - 5_000)));
     expect(screen.queryByRole('dialog')).toBeNull();
     await tick(((10_000)));
+    expect(screen.getByRole('dialog', { name: 'Update available' })).toBeTruthy();
+  });
+
+  it('does not cover the side menu (its own "Check for updates" item is there), and comes when it closes', async () => {
+    render(<OverlayHost />);
+    act(() => void (drawerOpen.value = true));
+    await ready();
+    await tick(10_000);
+    expect(screen.queryByRole('dialog', { name: 'Update available' })).toBeNull();
+    act(() => void (drawerOpen.value = false));
+    await tick(4_000);
     expect(screen.getByRole('dialog', { name: 'Update available' })).toBeTruthy();
   });
 

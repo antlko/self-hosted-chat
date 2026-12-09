@@ -74,6 +74,10 @@ export interface ContactRecord {
   avatarKey?: string;
   /** Server timestamp of the newest profile message applied: an older one arriving later is ignored. */
   profileTs?: number;
+  /** The contact's app version as it announced it in a profile (validated tag, e.g. "v1.7.1"), the short build id and the server time it was learned. Plain, like `trust`; never rendered as HTML. */
+  app?: string;
+  appBuild?: string;
+  appAt?: number;
   /** Continuity: ts of the newest link we accepted for this user (monotonic: an older chain can never be adopted again). Plain, like `trust`. */
   linkTs?: number;
   /** Continuity: the key we pinned BEFORE the last verified move. Its messages (not pulled yet) still verify until `until`. Plain, like `identityPub`. */

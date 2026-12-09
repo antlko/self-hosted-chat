@@ -206,3 +206,35 @@ describe('wallpaper body (ADR-007, PROTOCOL 5e)', () => {
     expect(previewOf(parse(ok))).toBe('');
   });
 });
+
+describe('profile body app version (ADR-011)', () => {
+  const prof = { v: 1, t: 'profile', name: 'Ann' };
+  it('decodes app + b', () => {
+    expect(parse({ ...prof, app: 'v1.7.1', b: 'a1b2c3d4' })).toMatchObject({ t: 'profile', name: 'Ann', app: 'v1.7.1', b: 'a1b2c3d4' });
+  });
+  it('an old payload without the field is still accepted and carries no app', () => {
+    const b = parse(prof) as unknown as Record<string, unknown>;
+    expect(b.name).toBe('Ann');
+    expect(b.app).toBeUndefined();
+    expect(b.b).toBeUndefined();
+  });
+  it('drops hostile / oversized / wrongly typed values while the profile (name, photo) is kept', () => {
+    const bad = ['<img src=x onerror=1>', 'v1 7', 'x'.repeat(33), '', 5, null, {}, ['v1'], 'v1.7\n', 'é'];
+    for (const v of bad) {
+      const b = parse({ ...prof, app: v, b: 'a1b2c3d4' }) as unknown as Record<string, unknown>;
+      expect(b.name, JSON.stringify(v)).toBe('Ann');
+      expect(b.app, JSON.stringify(v)).toBeUndefined();
+      expect(b.b, JSON.stringify(v)).toBeUndefined(); // `b` alone is meaningless
+    }
+  });
+  it('a bad build id is dropped, the tag stays; 32 characters are accepted, bounds are exact', () => {
+    expect(parse({ ...prof, app: 'v1.7.1', b: '<x>' })).toMatchObject({ app: 'v1.7.1' });
+    expect((parse({ ...prof, app: 'v1.7.1', b: '<x>' }) as unknown as Record<string, unknown>).b).toBeUndefined();
+    expect((parse({ ...prof, app: 'a'.repeat(32) }) as unknown as Record<string, unknown>).app).toBe('a'.repeat(32));
+    expect((parse({ ...prof, app: '1.0.0-rc.1+build!5' }) as unknown as Record<string, unknown>).app).toBeUndefined(); // '!' is outside the charset
+    expect((parse({ ...prof, app: '1.0.0-rc.1+build5' }) as unknown as Record<string, unknown>).app).toBe('1.0.0-rc.1+build5');
+  });
+  it('unknown extra fields are ignored (what an old client does with `app`)', () => {
+    expect(parse({ ...prof, future: { x: 1 } })).toMatchObject({ name: 'Ann' });
+  });
+});

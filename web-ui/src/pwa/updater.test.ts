@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createUpdater, FRESH_MS, HIDDEN_MS, IDLE_MS, LOOP_KEY, LOOP_MS, TICK_MS, type UpdaterDeps } from './updater';
+import { CAP_MS, createUpdater, MAX_AUTO, FRESH_MS, HIDDEN_MS, IDLE_MS, LOOP_KEY, LOOP_MS, TICK_MS, type UpdaterDeps } from './updater';
 import { isBusy, registerBusy } from './busy';
 
 function rig(over: Partial<{ busy: boolean; hidden: boolean; fresh: boolean }> = {}) {
@@ -174,6 +174,47 @@ describe('auto-update reload policy', () => {
     r.advance(IDLE_MS + TICK_MS);
     r.advance(IDLE_MS);
     expect(r.st.reloads).toBe(1);
+  });
+});
+
+describe('automatic reload cap', () => {
+  it('after MAX_AUTO automatic reloads in CAP_MS (alternating builds behind one tunnel) only the button reloads; the cap lifts later', () => {
+    const mem = new Map<string, string>();
+    let t = 1_000_000;
+    let reloads = 0;
+    const make = () => {
+      const u = createUpdater({
+        now: () => t,
+        busy: () => false,
+        hidden: () => false,
+        reload: () => void reloads++,
+        setTimer: () => 0,
+        clearTimer: () => undefined,
+        store: { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => void mem.set(k, v) },
+      });
+      return u;
+    };
+    for (let i = 0; i < MAX_AUTO; i++) {
+      const u = make(); // a fresh page of every reload
+      u.pending(); // young and untouched: reloads at once
+      t += LOOP_MS + 1_000; // past the 30 s loop guard each time
+    }
+    expect(reloads).toBe(MAX_AUTO);
+    const blocked = make();
+    blocked.pending();
+    expect(reloads).toBe(MAX_AUTO); // capped
+    blocked.now(); // the user's own tap still works
+    expect(reloads).toBe(MAX_AUTO + 1);
+    t += CAP_MS + 1;
+    const later = make();
+    later.pending();
+    expect(reloads).toBe(MAX_AUTO + 2);
+  });
+
+  it('works without a store: the in-memory log still caps one page', () => {
+    const { u, st } = rig({ fresh: true });
+    u.pending();
+    expect(st.reloads).toBe(1);
   });
 });
 
