@@ -1,18 +1,23 @@
-import { useRef } from 'preact/hooks';
+import { useEffect, useRef } from 'preact/hooks';
 import { t } from '../../i18n';
-import { SIDEBAR_DEFAULT, SIDEBAR_MAX, SIDEBAR_MIN, clampWidth, loadWidth, saveWidth } from './sidebarWidth';
+import { SIDEBAR_DEFAULT, SIDEBAR_RAIL, clampWidth, dragWidth, loadWidth, maxWidth, saveWidth, setRail, stepWidth } from './sidebarWidth';
 
 const STEP = 16;
 
 export function applyWidth(target: HTMLElement, w: number): number {
   const c = clampWidth(w);
   target.style.setProperty('--sidebar-w', `${c}px`);
+  const rail = c === SIDEBAR_RAIL;
+  if (rail) target.setAttribute('data-rail', '');
+  else target.removeAttribute('data-rail');
+  setRail(rail);
   return c;
 }
 
 /**
  * Draggable divider between the chat list and the chat. Pointer events with capture, rAF-throttled writes of a CSS variable
- * (no re-render), clamp 260-480 px, persisted in localStorage. Double-click resets; arrow keys resize when focused.
+ * (no re-render), clamp 260 px .. 70 % of the viewport, below 150 px snaps to the avatar rail (80 px), persisted in localStorage.
+ * Double-click toggles rail/default; arrow keys, Home/End resize when focused.
  */
 export function Resizer({ target }: { target: { current: HTMLElement | null } }) {
   const st = useRef({ startX: 0, startW: 0, w: loadWidth(), raf: 0, active: false });
@@ -21,7 +26,13 @@ export function Resizer({ target }: { target: { current: HTMLElement | null } })
     const el = target.current;
     if (el) st.current.w = applyWidth(el, w);
     sepRef.current?.setAttribute('aria-valuenow', String(st.current.w));
+    sepRef.current?.setAttribute('aria-valuemax', String(maxWidth()));
   };
+  useEffect(() => {
+    const f = () => sync(st.current.w); // a smaller window lowers the maximum
+    addEventListener('resize', f);
+    return () => removeEventListener('resize', f);
+  }, []);
   const dir = () => (getComputedStyle(document.documentElement).direction === 'rtl' ? -1 : 1);
 
   return (
@@ -31,8 +42,8 @@ export function Resizer({ target }: { target: { current: HTMLElement | null } })
       role="separator"
       aria-orientation="vertical"
       aria-label={t('chats.resize')}
-      aria-valuemin={SIDEBAR_MIN}
-      aria-valuemax={SIDEBAR_MAX}
+      aria-valuemin={SIDEBAR_RAIL}
+      aria-valuemax={maxWidth()}
       aria-valuenow={st.current.w}
       tabIndex={0}
       onPointerDown={(e) => {
@@ -51,7 +62,7 @@ export function Resizer({ target }: { target: { current: HTMLElement | null } })
         if (s.raf) cancelAnimationFrame(s.raf);
         s.raf = requestAnimationFrame(() => {
           s.raf = 0;
-          sync(s.startW + (x - s.startX) * dir());
+          sync(dragWidth(s.startW + (x - s.startX) * dir(), s.w));
         });
       }}
       onPointerUp={(e) => {
@@ -61,7 +72,7 @@ export function Resizer({ target }: { target: { current: HTMLElement | null } })
         if (s.raf) {
           cancelAnimationFrame(s.raf);
           s.raf = 0;
-          sync(s.startW + (e.clientX - s.startX) * dir());
+          sync(dragWidth(s.startW + (e.clientX - s.startX) * dir(), s.w));
         }
         (e.currentTarget as HTMLElement).classList.remove('drag');
         (e.currentTarget as HTMLElement).releasePointerCapture?.(e.pointerId);
@@ -72,17 +83,17 @@ export function Resizer({ target }: { target: { current: HTMLElement | null } })
         (e.currentTarget as HTMLElement).classList.remove('drag');
       }}
       onDblClick={() => {
-        sync(SIDEBAR_DEFAULT);
-        saveWidth(SIDEBAR_DEFAULT);
+        sync(st.current.w === SIDEBAR_RAIL ? SIDEBAR_DEFAULT : SIDEBAR_RAIL);
+        saveWidth(st.current.w);
       }}
       onKeyDown={(e) => {
         const d = dir();
         let w: number | null = null;
-        if (e.key === 'ArrowLeft') w = st.current.w - STEP * d;
-        else if (e.key === 'ArrowRight') w = st.current.w + STEP * d;
-        else if (e.key === 'Home') w = SIDEBAR_MIN;
-        else if (e.key === 'End') w = SIDEBAR_MAX;
-        else if (e.key === 'Enter') w = SIDEBAR_DEFAULT;
+        if (e.key === 'ArrowLeft') w = stepWidth(st.current.w, -STEP * d);
+        else if (e.key === 'ArrowRight') w = stepWidth(st.current.w, STEP * d);
+        else if (e.key === 'Home') w = SIDEBAR_RAIL;
+        else if (e.key === 'End') w = maxWidth();
+        else if (e.key === 'Enter') w = st.current.w === SIDEBAR_RAIL ? SIDEBAR_DEFAULT : SIDEBAR_RAIL;
         if (w === null) return;
         e.preventDefault();
         sync(w);

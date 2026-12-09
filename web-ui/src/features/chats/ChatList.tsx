@@ -9,6 +9,7 @@ import { Lazy } from '../../ui/Lazy';
 import { mainChats } from './archive';
 import { ChatRow, onRowClick } from './ChatRow';
 import { ConnBar } from './ConnBar';
+import { railMode } from './sidebarWidth';
 
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -26,6 +27,9 @@ export function ChatList() {
   useEffect(() => initDrawer(), []);
   const order = list.map((c) => c.chatId).join(',');
   const locale = lang.value;
+  const rail = railMode.value;
+  const newLabel = t('chats.new');
+  const tip = rail ? { 'aria-label': newLabel, title: newLabel } : {};
 
   useLayoutEffect(() => {
     const el = ul.current;
@@ -50,9 +54,9 @@ export function ChatList() {
         <div class="list-override">{listOverride.value}</div>
       ) : list.length === 0 ? (
         <div class="empty">
-          <button type="button" class="btn primary big" onClick={() => navigate('/new')}>
+          <button type="button" class="btn primary big" {...tip} onClick={() => navigate('/new')}>
             <IconPlus />
-            {t('chats.new')}
+            {!rail && newLabel}
           </button>
         </div>
       ) : (
@@ -60,13 +64,13 @@ export function ChatList() {
           <ul class="rows" ref={ul} onClick={onRowClick}>
             {list.map((c) => (
               <li key={c.chatId} data-id={c.chatId}>
-                <ChatRow chat={c} selected={c.chatId === selectedId} locale={locale} />
+                <ChatRow chat={c} selected={c.chatId === selectedId} locale={locale} rail={rail} />
               </li>
             ))}
           </ul>
-          <button type="button" class="btn primary fab" onClick={() => navigate('/new')}>
+          <button type="button" class="btn primary fab" {...tip} onClick={() => navigate('/new')}>
             <IconPlus />
-            {t('chats.new')}
+            {!rail && newLabel}
           </button>
         </>
       )}

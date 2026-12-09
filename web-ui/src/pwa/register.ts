@@ -58,13 +58,13 @@ function activateWaiting(reg: ServiceWorkerRegistration): void {
   if (reg.waiting && navigator.serviceWorker.controller) reg.waiting.postMessage({ type: 'SKIP_WAITING' });
 }
 
-export const CHECK_MIN_MS = 10 * 60_000;
+export const CHECK_MIN_MS = 60_000;
 export const CHECK_EVERY_MS = 30 * 60_000;
 
 /**
  * Registers /sw.js (production only). Safe to call when service workers are unavailable.
- * The new version is looked for on every start (the browser does it on navigation), when the app returns to the foreground
- * (at most every 10 min), when the network comes back and every 30 min while the page is open. A failed check or a failed install
+ * The new version is looked for at once on every start (the browser also does it on navigation), when the app returns to the foreground
+ * (at most every minute), when the network comes back and every 30 min while the page is open. A failed check or a failed install
  * changes nothing and is simply tried again at the next trigger, so a bad deploy followed by a fixed one still reaches every client.
  */
 export async function registerSW(): Promise<ServiceWorkerRegistration | null> {
@@ -89,18 +89,20 @@ export async function registerSW(): Promise<ServiceWorkerRegistration | null> {
         if (w.state === 'installed') activateWaiting(reg);
       });
     });
-    let last = Date.now();
-    const check = (): void => {
+    let last = 0;
+    const check = (force?: boolean): void => {
+      if (!force && Date.now() - last < CHECK_MIN_MS) return;
       last = Date.now();
       void reg.update().catch(() => undefined);
     };
+    check(true);
     document.addEventListener('visibilitychange', () => {
       updater.visibility();
-      if (document.visibilityState === 'visible' && Date.now() - last > CHECK_MIN_MS) check();
-    });
-    window.addEventListener('online', check);
-    setInterval(() => {
       if (document.visibilityState === 'visible') check();
+    });
+    window.addEventListener('online', () => check());
+    setInterval(() => {
+      if (document.visibilityState === 'visible') check(true);
     }, CHECK_EVERY_MS);
     return reg;
   } catch {

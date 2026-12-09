@@ -1,5 +1,6 @@
 /**
- * Chat background (wallpaper): data model and pure functions. Device-local, per chat, never sent anywhere (the server is blind).
+ * Chat background (wallpaper): data model and pure functions. A custom photo is device-local and never sent anywhere (the server is blind);
+ * a PRESET may be shared with the other person of a direct chat (ADR-007): `fold` / `toBody` below are the ordering rule.
  * Built-in wallpapers are GENERATED (CSS gradients + tiny inline SVG patterns): no binary assets.
  */
 
@@ -140,4 +141,72 @@ export async function encodeUnder(encode: (quality: number, scale: number) => Pr
     }
   }
   throw new Error(`photo does not fit (${last} bytes)`);
+}
+
+// ---- shared wallpaper (ADR-007): ordering ---------------------------------------------------------------------------
+
+/** The shared value of one direct chat plus what decides which later rows may replace it. */
+export interface Slot {
+  /** Always a sanitised kind 'none' | 'preset'. */
+  wp: Wallpaper;
+  /** Seq of the row that set `wp` (-1 = no shared row yet). Rows with a lower or equal seq never apply. */
+  seq: number;
+  /** Highest `at` accepted from each sender. A liar's huge `at` only blocks that sender's own later changes. */
+  lastAt: Record<string, number>;
+  /** Catch-up scan has covered every stored row up to this seq (0 = never scanned). */
+  upTo: number;
+}
+export const EMPTY_SLOT: Slot = { wp: NONE, seq: -1, lastAt: {}, upTo: 0 };
+
+/** The decoded wire body (engine/body.ts WallpaperBody) - every field is re-validated here, nothing is trusted. */
+export interface WireWallpaper {
+  kind?: unknown;
+  id?: unknown;
+  blur?: unknown;
+  dim?: unknown;
+  pattern?: unknown;
+  at?: unknown;
+}
+export interface WallpaperRow {
+  seq: number;
+  sender: string;
+  /** The decoded `wallpaper` body (or anything: non-objects are ignored). */
+  body: unknown;
+}
+
+/** Wire value -> Wallpaper that may be displayed: only 'preset' with an id from PRESETS, else 'none'. Never 'photo'. */
+export function fromWire(b: WireWallpaper): Wallpaper {
+  return b.kind === 'preset' && typeof b.id === 'string' ? sanitize({ ...b, kind: 'preset' }, false) : { ...NONE };
+}
+
+/**
+ * Pure reducer. Applies the row iff `seq > slot.seq` AND `at > lastAt[sender]` (see ADR-007 "Ordering"); the slot then becomes the row and
+ * `lastAt[sender] = at`. Returns the same slot object when nothing applied. Group-chat rows must be filtered out by the caller.
+ */
+export function fold<S extends Slot>(slot: S, row: WallpaperRow): { slot: S; applied: boolean } {
+  const b = row.body as WireWallpaper | null;
+  if (!b || typeof b !== 'object' || !Number.isSafeInteger(row.seq) || row.seq < 0 || typeof row.sender !== 'string' || !row.sender) return { slot, applied: false };
+  const at = b.at;
+  if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0) return { slot, applied: false };
+  if (row.seq <= slot.seq || at <= (slot.lastAt[row.sender] ?? -1)) return { slot, applied: false };
+  return { slot: { ...slot, wp: fromWire(b), seq: row.seq, lastAt: { ...slot.lastAt, [row.sender]: at } }, applied: true };
+}
+
+/** The `wallpaper` message body of an Apply. `at` rises strictly per sender (`lastSentAt` = the last `at` this device sent for the chat). */
+export function toBody(wp: Wallpaper, lastSentAt: number, now: number = Date.now()) {
+  const w = wp.kind === 'preset' ? sanitize(wp, false) : { ...NONE, pattern: false };
+  return { v: 1 as const, t: 'wallpaper' as const, kind: w.kind as 'preset' | 'none', id: w.id, blur: w.kind === 'none' ? 0 : w.blur, dim: w.kind === 'none' ? 0 : w.dim, pattern: w.kind === 'none' ? false : w.pattern, at: Math.max(now, lastSentAt + 1) };
+}
+
+/** Shared-slot value from storage (or anything): every field re-validated. */
+export function sanitizeSlot(v: unknown): Slot {
+  if (!v || typeof v !== 'object') return EMPTY_SLOT;
+  const o = v as Record<string, unknown>;
+  const int = (x: unknown, d: number): number => (typeof x === 'number' && Number.isSafeInteger(x) ? x : d);
+  const lastAt: Record<string, number> = {};
+  if (o.lastAt && typeof o.lastAt === 'object') {
+    for (const [k, x] of Object.entries(o.lastAt as Record<string, unknown>).slice(0, 8)) lastAt[k.slice(0, 64)] = int(x, -1);
+  }
+  const wp = sanitize(o.wp, false);
+  return { wp: wp.kind === 'preset' ? wp : { ...NONE }, seq: Math.max(-1, int(o.seq, -1)), lastAt, upTo: Math.max(0, int(o.upTo, 0)) };
 }

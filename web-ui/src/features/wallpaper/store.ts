@@ -1,12 +1,14 @@
 /**
- * Device-local, per-chat wallpaper storage. Its own tiny IndexedDB ('wallpaper', one object store keyed by chat id).
- * Every value is SEALED at rest under the account key through the engine's public facade (`sealForFeature`; AAD = feature + label, the label
- * carries the chat id, so a row cannot be moved to another chat). Nothing here ever touches the network.
- * The sealer and the IDBFactory are injected, so tests run without an engine.
+ * Per-chat wallpaper storage. Its own tiny IndexedDB ('wallpaper', one object store keyed by chat id).
+ * Row `{s?, p?, h?}`, every part SEALED at rest under the account key through the engine's public facade (`sealForFeature`; AAD = feature +
+ * label, the label carries the chat id, so a part cannot be moved to another chat or slot):
+ *  - `s` (+ `p`, the photo): the LOCAL OVERRIDE ("for me", device-local, never sent). Rows written before ADR-007 hold only these and stay local.
+ *  - `h`: the SHARED slot of a direct chat (ADR-007): `{wp, seq, upTo, lastAt, sentAt, pending?}`, written only by `updateShared` (sync.ts).
+ * Effective value (`load`): local override, else my pending (queued, unconfirmed) Apply, else shared, else none; `source` says which.
+ * Nothing here ever touches the network. The sealer and the IDBFactory are injected, so tests run without an engine.
  */
 import { signal } from '@preact/signals';
-import { NONE, parse, serialize, type Wallpaper } from './model';
-
+import { EMPTY_SLOT, NONE, parse, sanitize, sanitizeSlot, serialize, type Slot, type Wallpaper } from './model';
 export const DB_NAME = 'wallpaper';
 export const FEATURE = 'wallpaper';
 const STORE = 'w';
@@ -17,20 +19,33 @@ export interface Sealer {
 }
 
 interface Row {
-  /** sealed settings JSON */
-  s: Uint8Array;
-  /** sealed photo bytes (JPEG), only for kind 'photo' */
+  /** sealed local-override settings JSON (optional since ADR-007: a chat may only have a shared slot) */
+  s?: Uint8Array;
+  /** sealed local-override photo bytes (JPEG), only for kind 'photo' */
   p?: Uint8Array;
+  /** sealed shared slot */
+  h?: Uint8Array;
 }
+
+/** The shared slot as stored. `pending`: my Apply that is queued / not yet seen as a stored row. */
+export interface Shared extends Slot {
+  /** `at` of the last body this device sent for the chat (the next one is max(now, sentAt + 1)). */
+  sentAt: number;
+  pending?: { wp: Wallpaper; at: number; cmid: string };
+}
+export const EMPTY_SHARED: Shared = { ...EMPTY_SLOT, sentAt: 0 };
+
+export type Source = 'local' | 'pending' | 'shared' | 'none';
 
 export interface Loaded {
+  /** The effective wallpaper. */
   wp: Wallpaper;
-  /** Object URL of the custom photo (revoked on replace / forget / lock). */
+  /** Object URL of the custom photo (source 'local' only; revoked on replace / forget / lock). */
   url?: string;
+  source: Source;
+  /** My Apply that is not confirmed yet; `failed`: the outbox refused it ("Not sent, tap to retry"). Present whenever one exists. */
+  pending?: { cmid: string; failed: boolean };
 }
-
-/** Bumped on every change, so every mounted layer (and the picker's preview behind the panel) re-reads. */
-export const wallpaperVersion = signal(0);
 
 const wrap = <T>(r: IDBRequest<T>): Promise<T> =>
   new Promise((resolve, reject) => {
@@ -41,12 +56,40 @@ const enc = (s: string): Uint8Array => new TextEncoder().encode(s);
 const dec = (b: Uint8Array): string => new TextDecoder().decode(b);
 const sLabel = (chatId: string): string => `s:${chatId}`.slice(0, 64);
 const pLabel = (chatId: string): string => `p:${chatId}`.slice(0, 64);
+const hLabel = (chatId: string): string => `h:${chatId}`.slice(0, 64);
+
+const wpJson = (w: Wallpaper) => ({ kind: w.kind, id: w.id, blur: w.blur, dim: w.dim, pattern: w.pattern });
+function serializeShared(h: Shared): string {
+  return JSON.stringify({ v: 1, wp: wpJson(h.wp), seq: h.seq, upTo: h.upTo, lastAt: h.lastAt, sentAt: h.sentAt, ...(h.pending ? { pending: { wp: wpJson(h.pending.wp), at: h.pending.at, cmid: h.pending.cmid } } : {}) });
+}
+function parseShared(text: string): Shared {
+  try {
+    const o = JSON.parse(text) as Record<string, unknown>;
+    const slot = sanitizeSlot(o);
+    const sentAt = typeof o.sentAt === 'number' && Number.isSafeInteger(o.sentAt) && o.sentAt > 0 ? o.sentAt : 0;
+    const p = (o.pending && typeof o.pending === 'object' ? o.pending : null) as Record<string, unknown> | null;
+    const pw = p ? sanitize(p.wp, false) : NONE; // preset, or none (an Apply of the default)
+    const ok = !!p && typeof p.cmid === 'string' && p.cmid !== '' && p.cmid.length <= 64 && typeof p.at === 'number' && Number.isSafeInteger(p.at);
+    return { ...slot, sentAt, ...(ok ? { pending: { wp: pw, at: p.at as number, cmid: p.cmid as string } } : {}) };
+  } catch {
+    return EMPTY_SHARED;
+  }
+}
+
+/** Bumped on every change, so every mounted layer (and the picker's preview behind the panel) re-reads. */
+export const wallpaperVersion = signal(0);
 
 export class WallpaperStore {
   private db: Promise<IDBDatabase> | null = null;
   private readonly cache = new Map<string, Promise<Loaded>>();
   private readonly urls = new Set<string>();
-  /** Bumped by clearMemory(): a read that started before a lock must not create an object URL after it. */
+  /** Per-chat write queue: read-modify-write of one row never interleaves (feed batches, Apply, local save). */
+  private readonly chains = new Map<string, Promise<unknown>>();
+  /** chatId -> cmid of my pending Apply, as last read or written (memory only; lets the event feed skip chats without one). */
+  private readonly pendingIds = new Map<string, string>();
+  /** chatIds whose pending Apply was refused by the outbox (memory only, re-derived from the outbox by sync.reconcile). */
+  private readonly failed = new Set<string>();
+  /** Bumped by clearMemory(): a read that started before a lock must not create an object URL or fill memory after it. */
   private gen = 0;
 
   constructor(
@@ -76,36 +119,83 @@ export class WallpaperStore {
   private async tx(mode: IDBTransactionMode): Promise<IDBObjectStore> {
     return (await this.open()).transaction(STORE, mode).objectStore(STORE);
   }
+  private async getRow(chatId: string): Promise<Row | undefined> {
+    return (await wrap((await this.tx('readonly')).get(chatId))) as Row | undefined;
+  }
+  private serial<T>(chatId: string, f: () => Promise<T>): Promise<T> {
+    const next = (this.chains.get(chatId) ?? Promise.resolve()).then(f, f);
+    const tail = next.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.chains.set(chatId, tail);
+    void tail.then(() => this.chains.get(chatId) === tail && this.chains.delete(chatId));
+    return next;
+  }
+  private async openShared(chatId: string, row: Row | undefined): Promise<Shared> {
+    if (!row?.h) return EMPTY_SHARED;
+    return parseShared(dec(await this.sealer.open(hLabel(chatId), row.h)));
+  }
 
   private async read(chatId: string): Promise<Loaded> {
     const gen = this.gen;
-    const row = (await wrap((await this.tx('readonly')).get(chatId))) as Row | undefined;
-    if (!row) return { wp: { ...NONE } };
+    const none: Loaded = { wp: { ...NONE }, source: 'none' };
+    const row = await this.getRow(chatId);
+    if (!row) return none;
     let photo: Uint8Array | undefined;
     if (row.p) photo = await this.sealer.open(pLabel(chatId), row.p).catch(() => undefined);
-    const wp = parse(dec(await this.sealer.open(sLabel(chatId), row.s)), !!photo);
-    if (gen !== this.gen) return { wp: { ...NONE } }; // locked while reading: nothing decrypted survives
-    if (wp.kind === 'photo' && photo) {
+    const local = row.s ? await this.sealer.open(sLabel(chatId), row.s).then((b) => parse(dec(b), !!photo), () => ({ ...NONE })) : { ...NONE };
+    const h = row.h ? await this.sealer.open(hLabel(chatId), row.h).then((b) => parseShared(dec(b)), () => EMPTY_SHARED) : EMPTY_SHARED;
+    if (gen !== this.gen) return none; // locked while reading: nothing decrypted survives (no object URL, no memory)
+    if (h.pending) this.pendingIds.set(chatId, h.pending.cmid);
+    else this.pendingIds.delete(chatId);
+    const pending = h.pending ? { cmid: h.pending.cmid, failed: false } : undefined;
+    const extra = pending ? { pending } : {};
+    if (local.kind === 'photo' && photo) {
       const url = URL.createObjectURL(new Blob([photo as BlobPart], { type: 'image/jpeg' }));
       this.urls.add(url);
-      return { wp, url };
+      return { wp: local, url, source: 'local', ...extra };
     }
-    return { wp };
+    if (local.kind !== 'none') return { wp: local, source: 'local', ...extra };
+    if (h.pending) return { wp: h.pending.wp, source: 'pending', ...extra };
+    if (h.seq >= 0) return { wp: h.wp, source: 'shared' };
+    return { ...none, ...extra };
   }
 
-  /** The wallpaper of a chat ('none' when unset, unreadable or sealed under another key). Never throws. */
-  load(chatId: string): Promise<Loaded> {
+  /** The effective wallpaper of a chat ('none' when unset, unreadable or sealed under another key). Never throws. */
+  async load(chatId: string): Promise<Loaded> {
     let p = this.cache.get(chatId);
     if (!p) {
-      p = this.read(chatId).catch(() => ({ wp: { ...NONE } }));
+      p = this.read(chatId).catch(() => ({ wp: { ...NONE }, source: 'none' as const }));
       this.cache.set(chatId, p);
     }
-    return p;
+    const l = await p;
+    return l.pending && this.failed.has(chatId) ? { ...l, pending: { ...l.pending, failed: true } } : l;
+  }
+
+  /** The shared slot (incl. my pending Apply) as stored. Never throws; an unreadable slot is empty. */
+  getShared(chatId: string): Promise<Shared> {
+    return this.serial(chatId, async () => this.openShared(chatId, await this.getRow(chatId)).catch(() => EMPTY_SHARED));
+  }
+
+  /** cmid of my pending Apply of that chat as last seen by this store (undefined: none, or not loaded yet). */
+  pendingCmid(chatId: string): string | undefined {
+    return this.pendingIds.get(chatId);
+  }
+  isFailed(chatId: string): boolean {
+    return this.failed.has(chatId);
+  }
+  /** Marks the pending Apply of a chat as refused (`true`) or queued again (`false`); the next `load` reports it. */
+  setFailed(chatId: string, failed: boolean): void {
+    if (this.failed.has(chatId) === failed) return;
+    if (failed) this.failed.add(chatId);
+    else this.failed.delete(chatId);
+    wallpaperVersion.value++;
   }
 
   private async put(chatId: string, row: Row | null): Promise<void> {
     const st = await this.tx('readwrite');
-    if (row) await wrap(st.put(row, chatId));
+    if (row && (row.s || row.p || row.h)) await wrap(st.put(row, chatId));
     else await wrap(st.delete(chatId));
     this.drop(chatId);
     wallpaperVersion.value++;
@@ -121,21 +211,63 @@ export class WallpaperStore {
     });
   }
 
-  /** Saves settings. `photo`: new JPEG bytes (kind 'photo'); omitted = keep the stored photo. kind 'none' removes the row. */
-  async save(chatId: string, wp: Wallpaper, photo?: Uint8Array): Promise<void> {
-    if (wp.kind === 'none') return this.forget(chatId);
-    const old = (await wrap((await this.tx('readonly')).get(chatId))) as Row | undefined;
-    const row: Row = { s: await this.sealer.seal(sLabel(chatId), enc(serialize(wp))) };
-    if (wp.kind === 'photo') {
-      if (photo) row.p = await this.sealer.seal(pLabel(chatId), photo);
-      else if (old?.p) row.p = old.p;
-      else throw new Error('no photo');
-    }
-    await this.put(chatId, row);
+  /**
+   * Read-modify-write of the shared slot. `fn` gets the current slot and returns the next one (or null = no change, nothing written).
+   * `clearLocal`: the local override and its photo are deleted in the same write (a newer shared row was accepted). Resolves with the slot as stored.
+   */
+  updateShared(chatId: string, fn: (h: Shared) => { h: Shared; clearLocal?: boolean } | null): Promise<Shared> {
+    return this.serial(chatId, async () => {
+      const row = await this.getRow(chatId);
+      const cur = await this.openShared(chatId, row).catch(() => EMPTY_SHARED);
+      const r = fn(cur);
+      if (!r) return cur;
+      const next: Row = { ...row, h: await this.sealer.seal(hLabel(chatId), enc(serializeShared(r.h))) };
+      if (r.clearLocal) {
+        delete next.s;
+        delete next.p;
+      }
+      await this.put(chatId, next);
+      if (r.h.pending) this.pendingIds.set(chatId, r.h.pending.cmid);
+      else {
+        this.pendingIds.delete(chatId);
+        this.failed.delete(chatId);
+      }
+      return r.h;
+    });
   }
 
-  async forget(chatId: string): Promise<void> {
-    await this.put(chatId, null);
+  /** Saves the LOCAL override. `photo`: new JPEG bytes (kind 'photo'); omitted = keep the stored photo. kind 'none' clears only the override. */
+  save(chatId: string, wp: Wallpaper, photo?: Uint8Array): Promise<void> {
+    if (wp.kind === 'none') return this.clearLocal(chatId);
+    return this.serial(chatId, async () => {
+      const old = await this.getRow(chatId);
+      const row: Row = { s: await this.sealer.seal(sLabel(chatId), enc(serialize(wp))) };
+      if (old?.h) row.h = old.h;
+      if (wp.kind === 'photo') {
+        if (photo) row.p = await this.sealer.seal(pLabel(chatId), photo);
+        else if (old?.p) row.p = old.p;
+        else throw new Error('no photo');
+      }
+      await this.put(chatId, row);
+    });
+  }
+
+  /** Removes the local override (and its photo); the shared slot stays. */
+  clearLocal(chatId: string): Promise<void> {
+    return this.serial(chatId, async () => {
+      const old = await this.getRow(chatId);
+      if (!old || (!old.s && !old.p)) return;
+      await this.put(chatId, old.h ? { h: old.h } : null);
+    });
+  }
+
+  /** The chat is gone: the whole row (override, photo, shared slot) is dropped. */
+  forget(chatId: string): Promise<void> {
+    return this.serial(chatId, async () => {
+      await this.put(chatId, null);
+      this.pendingIds.delete(chatId);
+      this.failed.delete(chatId);
+    });
   }
 
   /** Removes the rows of chats that no longer exist on this device (a delete that happened while this code was not loaded). */
@@ -156,6 +288,8 @@ export class WallpaperStore {
     for (const u of this.urls) URL.revokeObjectURL(u);
     this.urls.clear();
     this.cache.clear();
+    this.pendingIds.clear();
+    this.failed.clear();
     this.gen++;
     wallpaperVersion.value++;
   }

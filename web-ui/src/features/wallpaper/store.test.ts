@@ -1,7 +1,7 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NONE, type Wallpaper } from './model';
-import { DB_NAME, WallpaperStore, wallpaperVersion, type Sealer } from './store';
+import { DB_NAME, EMPTY_SHARED, WallpaperStore, wallpaperVersion, type Sealer, type Shared } from './store';
 
 /** Test sealer: reversible, binds the label (like AES-GCM AAD) and hides the plaintext. */
 function sealer(key = 7): Sealer & { fail: boolean } {
@@ -79,8 +79,8 @@ describe('WallpaperStore', () => {
     const s = mk();
     await s.save('a', photo, JPEG);
     const raw = await rawRow('a');
-    expect(new TextDecoder().decode(raw.s)).not.toContain('preset');
-    expect(new TextDecoder().decode(raw.s)).not.toContain('kind');
+    expect(new TextDecoder().decode(raw.s!)).not.toContain('preset');
+    expect(new TextDecoder().decode(raw.s!)).not.toContain('kind');
     await put('b', raw);
     expect((await mk().load('b')).wp.kind).toBe('none'); // AAD mismatch -> none, never someone else's picture
   });
@@ -146,7 +146,148 @@ describe('WallpaperStore', () => {
   });
 });
 
-function rawRow(key: string): Promise<{ s: Uint8Array; p?: Uint8Array }> {
+const mint: Wallpaper = { kind: 'preset', id: 'mint', blur: 0, dim: 0, pattern: true };
+const shared = (o: Partial<Shared> = {}): Shared => ({ ...EMPTY_SHARED, wp: mint, seq: 5, upTo: 5, lastAt: { peer: 111 }, ...o });
+const set = (h: Shared, clearLocal = false) => () => ({ h, clearLocal });
+
+describe('WallpaperStore: shared slot, local override (ADR-007)', () => {
+  it('migration: a pre-ADR row {s, p} has no `h`, loads as a LOCAL override and is never reported as shared', async () => {
+    const s = mk();
+    await s.save('a', photo, JPEG);
+    const raw = await rawRow('a');
+    expect(raw.h).toBeUndefined();
+    const l = await mk().load('a');
+    expect(l).toMatchObject({ source: 'local', wp: { kind: 'photo' } });
+    expect(l.pending).toBeUndefined();
+    expect((await mk().getShared('a')).seq).toBe(-1);
+  });
+  it('a row with only `h` (no `s`) reads fine; getShared of an unknown chat is empty', async () => {
+    const s = mk();
+    await s.updateShared('a', set(shared()));
+    const raw = await rawRow('a');
+    expect(raw.s).toBeUndefined();
+    expect(await mk().load('a')).toMatchObject({ source: 'shared', wp: { id: 'mint' } });
+    expect(await s.getShared('zzz')).toEqual(EMPTY_SHARED);
+    expect((await s.load('zzz')).source).toBe('none');
+  });
+  it('effective value: local override, else pending, else shared, else none', async () => {
+    const s = mk();
+    expect((await s.load('a')).source).toBe('none');
+    await s.updateShared('a', set(shared()));
+    expect((await s.load('a')).source).toBe('shared');
+    await s.updateShared('a', (h) => ({ h: { ...h, pending: { wp: { ...sky }, at: 9, cmid: 'm1' } } }));
+    expect(await s.load('a')).toMatchObject({ source: 'pending', wp: { id: 'sky' }, pending: { cmid: 'm1', failed: false } });
+    await s.save('a', { ...sky, id: 'dusk' });
+    expect(await s.load('a')).toMatchObject({ source: 'local', wp: { id: 'dusk' }, pending: { cmid: 'm1' } });
+    s.setFailed('a', true);
+    expect((await s.load('a')).pending).toEqual({ cmid: 'm1', failed: true });
+    await s.clearLocal('a');
+    expect(await s.load('a')).toMatchObject({ source: 'pending', pending: { failed: true } });
+  });
+  it('accepting a newer shared row clears the local override AND deletes its photo', async () => {
+    const s = mk();
+    await s.save('a', photo, JPEG);
+    const url = (await s.load('a')).url!;
+    await s.updateShared('a', set(shared(), true));
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(url);
+    const raw = await rawRow('a');
+    expect(raw.s).toBeUndefined();
+    expect(raw.p).toBeUndefined();
+    expect(raw.h).toBeDefined();
+    expect(await mk().load('a')).toMatchObject({ source: 'shared', wp: { id: 'mint' } });
+  });
+  it('a change that does not clear keeps the override; fn returning null writes nothing', async () => {
+    const s = mk();
+    await s.save('a', sky);
+    const v = wallpaperVersion.value;
+    await s.updateShared('a', () => null);
+    expect(wallpaperVersion.value).toBe(v);
+    await s.updateShared('a', (h) => ({ h: { ...h, upTo: 9 } }));
+    expect(await s.load('a')).toMatchObject({ source: 'local', wp: { id: 'sky' } });
+    expect((await s.getShared('a')).upTo).toBe(9);
+  });
+  it('save(none) / clearLocal clear only the override; forget drops everything', async () => {
+    const s = mk();
+    await s.save('a', photo, JPEG);
+    await s.updateShared('a', (h) => ({ h: { ...shared(), upTo: h.upTo } }));
+    await s.save('a', NONE);
+    expect(await rawRow('a')).toMatchObject({ h: expect.anything() });
+    expect((await rawRow('a')).s).toBeUndefined();
+    expect((await rawRow('a')).p).toBeUndefined();
+    expect((await s.load('a')).source).toBe('shared');
+    await s.clearLocal('a'); // nothing to clear: harmless
+    expect((await s.getShared('a')).seq).toBe(5);
+    await s.forget('a');
+    expect(await rawRow('a')).toBeUndefined();
+    expect((await s.load('a')).source).toBe('none');
+  });
+  it('a local save keeps the shared slot', async () => {
+    const s = mk();
+    await s.updateShared('a', set(shared({ sentAt: 42 })));
+    await s.save('a', sky);
+    expect(await s.getShared('a')).toMatchObject({ seq: 5, sentAt: 42, lastAt: { peer: 111 } });
+  });
+  it('the shared slot is sealed at rest (label h:<chat>): no plaintext, and it does not open under another chat', async () => {
+    const s = mk();
+    await s.updateShared('a', set(shared({ pending: { wp: sky, at: 1, cmid: 'cm-secret' } })));
+    const raw = await rawRow('a');
+    const text = new TextDecoder().decode(raw.h!);
+    for (const w of ['mint', 'sky', 'cm-secret', 'lastAt', 'peer']) expect(text).not.toContain(w);
+    expect(text).not.toMatch(/"|\{|preset|kind/); // opaque bytes, no readable JSON
+    await put('b', { h: raw.h });
+    expect(await mk().getShared('b')).toEqual(EMPTY_SHARED);
+    expect((await mk().load('b')).source).toBe('none');
+    // slot and local parts are bound to their own labels: `h` cannot be passed off as `s`
+    await put('c', { s: raw.h });
+    expect((await mk().load('c')).wp.kind).toBe('none');
+  });
+  it('a damaged slot in storage is repaired by sanitising (hostile ids, numbers)', async () => {
+    const x = (b: Uint8Array): Uint8Array => b.map((v) => v ^ 7);
+    const label = new TextEncoder().encode('h:a');
+    const body = x(new TextEncoder().encode(JSON.stringify({ wp: { kind: 'preset', id: '"><x>', blur: 1e9 }, seq: 'zz', upTo: 4, lastAt: { u: 3 }, sentAt: -4, pending: { wp: {}, at: 1, cmid: 5 } })));
+    const blob = new Uint8Array(1 + label.length + body.length);
+    blob[0] = label.length;
+    blob.set(x(label), 1);
+    blob.set(body, 1 + label.length);
+    await mk().load('init'); // creates the database
+    await put('a', { h: blob });
+    const h = await mk().getShared('a');
+    expect(h).toMatchObject({ seq: -1, upTo: 4, sentAt: 0, lastAt: { u: 3 } });
+    expect(h.wp.kind).toBe('none');
+    expect(h.pending).toBeUndefined();
+  });
+  it('a read of the shared slot that finishes after clearMemory (lock) fills no memory and creates no object URL', async () => {
+    const s0 = mk();
+    await s0.save('a', photo, JPEG);
+    await s0.updateShared('a', set(shared({ pending: { wp: sky, at: 1, cmid: 'm9' } })));
+    const s = mk();
+    vi.mocked(URL.createObjectURL).mockClear();
+    const p = s.load('a');
+    s.clearMemory();
+    const l = await p;
+    expect(l).toMatchObject({ source: 'none', wp: { kind: 'none' } });
+    expect(l.url).toBeUndefined();
+    expect(l.pending).toBeUndefined();
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+    expect(s.pendingCmid('a')).toBeUndefined();
+    expect((await s.load('a')).pending?.cmid).toBe('m9'); // after the unlock it loads normally
+    s.clearMemory();
+    expect(s.pendingCmid('a')).toBeUndefined();
+  });
+  it('concurrent read-modify-writes of one chat do not lose updates', async () => {
+    const s = mk();
+    await Promise.all([1, 2, 3, 4, 5].map((i) => s.updateShared('a', (h) => ({ h: { ...h, lastAt: { ...h.lastAt, ['u' + i]: i } } }))));
+    expect(Object.keys((await s.getShared('a')).lastAt)).toHaveLength(5);
+  });
+  it('dropAll also removes the shared slot', async () => {
+    const s = mk();
+    await s.updateShared('a', set(shared()));
+    await s.dropAll();
+    expect((await mk().load('a')).source).toBe('none');
+  });
+});
+
+function rawRow(key: string): Promise<{ s?: Uint8Array; p?: Uint8Array; h?: Uint8Array }> {
   return new Promise((res, rej) => {
     const r = idb.open(DB_NAME, 1);
     r.onsuccess = () => {

@@ -3,9 +3,12 @@
 # and a .env with POSTGRES_PASSWORD and TURN_SECRET (openssl rand -hex 32). Change the two host names below to yours.
 #   chat.example.com  -> through the tunnel (to port 7772)
 #   turn.example.com  -> DNS only (grey cloud) A record to this server's public IP; Cloudflare cannot carry TURN.
-# Firewall / port forward to this server: 3478 tcp+udp, 49152-49551 udp (coturn uses the host network).
-# Cannot open any port? Drop coturn and TURN_* from this file and set STUN_URLS=stun:stun.cloudflare.com:3478 on the chat service instead
-# (direct calls, no relay; see README "No ports at all: calls without TURN" and docs/CALLS.md).
+# Firewall / port forward to this server: 3478 tcp+udp, 5349 tcp (TLS), 49152-49551 udp (coturn uses the host network).
+# TLS needs fullchain.pem + privkey.pem for the TURN host in ./deploy/certs (many Wi-Fi networks pass only TLS). Without a certificate:
+# TURN_TLS: 'off' below and remove the turns: URL from TURN_URLS (calls then fail on networks that block UDP/3478).
+# Cannot open any port? Drop coturn and TURN_* from this file and use Cloudflare's relay instead: CLOUDFLARE_TURN_KEY_ID and
+# CLOUDFLARE_TURN_KEY_SECRET on the chat service (README "Calls through Cloudflare's TURN"; STUN_URLS=stun:stun.cloudflare.com:3478
+# is the weaker no-relay fallback).
 services:
   chat:
     container_name: chat-app
@@ -21,7 +24,7 @@ services:
       REGISTRATION_MODE: invite
       MAX_USERS: '20'
       TURN_SECRET: ${TURN_SECRET:?set TURN_SECRET (openssl rand -hex 32)}
-      TURN_URLS: turn:turn.example.com:3478?transport=udp,turn:turn.example.com:3478?transport=tcp
+      TURN_URLS: turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp,turn:turn.example.com:3478?transport=tcp
     volumes:
       - chat_media:/data
     depends_on:
@@ -54,12 +57,13 @@ services:
     entrypoint: ['/bin/sh', '/etc/turn/entrypoint.sh']
     environment:
       DOMAIN: turn.example.com # the TURN host name (same as in TURN_URLS above)
-      TURN_TLS: 'off' # no turns: listener, no certificate needed
+      TURN_TLS: 'on' # turns: listener on 5349, needs ./deploy/certs/{fullchain,privkey}.pem ('off' = no certificate, no turns:)
       TURN_SECRET: ${TURN_SECRET:?set TURN_SECRET (openssl rand -hex 32)}
       # TURN_EXTERNAL_IP: 203.0.113.7 # behind NAT / cloud 1:1 NAT: <public> or <public>/<private>
     volumes:
       - ./deploy/turnserver.conf.tmpl:/etc/turn/turnserver.conf.tmpl:ro
       - ./deploy/coturn-entrypoint.sh:/etc/turn/entrypoint.sh:ro
+      - ./deploy/certs:/certs:ro
 
 volumes:
   chat_media:

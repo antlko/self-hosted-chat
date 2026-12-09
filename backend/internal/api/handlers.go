@@ -617,6 +617,17 @@ func (s *Server) revoke(w http.ResponseWriter, r *http.Request, p store.Principa
 
 func (s *Server) turn(w http.ResponseWriter, r *http.Request, p store.Principal) {
 	const ttl = time.Hour
+	if s.c.Cloudflare != nil {
+		// Managed relay: credentials come from Cloudflare (cached per user, see turn.Cloudflare). Same flat shape as coturn, no
+		// `direct` flag (relay-only). Upstream failures never leak: one generic code, the cause is logged once, redacted.
+		cr, err := s.c.Cloudflare.Credentials(r.Context(), p.UserID)
+		if err != nil {
+			writeErr(w, http.StatusServiceUnavailable, "turn_unavailable")
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"username": cr.Username, "password": cr.Password, "ttl": cr.TTL, "urls": cr.URLs})
+		return
+	}
 	if s.c.TurnSecret == "" {
 		if len(s.c.StunURLs) == 0 {
 			writeErr(w, http.StatusNotFound, "turn_disabled")

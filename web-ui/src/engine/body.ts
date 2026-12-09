@@ -140,12 +140,25 @@ export interface ReactionBody {
   e: string;
   at: number;
 }
+/** Shared chat background (ADR-007): chat-wide, no target, no `from` (the author is the envelope's senderUserId). Weight 0: see PROTOCOL.md 5e. */
+export interface WallpaperBody {
+  v: 1;
+  t: 'wallpaper';
+  kind: 'preset' | 'none';
+  /** Preset id (<= 16 chars, '' for none). A well-formed but unknown id is kept: the feature maps it to none. */
+  id: string;
+  blur: number;
+  dim: number;
+  pattern: boolean;
+  /** Sender clock (ms): orders the sender's OWN changes only. */
+  at: number;
+}
 export interface UnknownBody {
   v: 1;
   t: 'unknown';
 }
 
-export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | PhotoBody | FileBody | VoiceBody | DeleteBody | ReactionBody | UnknownBody;
+export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | PhotoBody | FileBody | VoiceBody | DeleteBody | ReactionBody | WallpaperBody | UnknownBody;
 export type MessageKind = MessageBody['t'];
 
 /** Kinds that count for unread badges and last-message previews. */
@@ -370,6 +383,10 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
       const e = o.e === '\u2764' ? '\u2764\uFE0F' : o.e;
       return { v: 1, t: 'reaction', id: o.id, from: o.from, e: REACTIONS_KNOWN.has(e) ? e : '', at: o.at };
     }
+    case 'wallpaper': // only the seven known keys are read; anything malformed = unknown
+      return (o.kind === 'preset' || o.kind === 'none') && isStr(o.id) && o.id.length <= 16 && isInt(o.blur, 0, 100) && isInt(o.dim, 0, 100) && typeof o.pattern === 'boolean' && isInt(o.at, 0, Number.MAX_SAFE_INTEGER)
+        ? { v: 1, t: 'wallpaper', kind: o.kind, id: o.id, blur: o.blur, dim: o.dim, pattern: o.pattern, at: o.at }
+        : { v: 1, t: 'unknown' };
     case 'photo':
       return decodePhoto(o);
     case 'file':

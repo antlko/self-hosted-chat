@@ -44,7 +44,7 @@ One image, one Postgres, one Caddy. No accounts with anyone else, no e-mail, no 
 - **Self-hosted.** `docker compose up -d` and you own the server, the database and the keys' only home: the phones.
 - **End-to-end encrypted.** The server never sees plaintext, names, chat titles or keys. A seized or compromised server yields ciphertext.
 - **Installs like an app.** A PWA: Add to Home Screen on iOS 16.4+ and Android 7+, or install from desktop Chrome/Edge/Safari. Works offline. Needs Chrome 109+, Safari 16.4+ or Firefox 115+.
-- **Fast on weak phones.** Initial JavaScript is capped at 110 KB gzip (a CI check), windowed message list, search over a million messages in tens of milliseconds.
+- **Fast on weak phones.** Initial JavaScript is capped at 200 KB gzip (a CI check), windowed message list, search over a million messages in tens of milliseconds.
 - **Built for hostile networks.** No third-party CDN, fonts or analytics; no IP logging; relay-only calls; a strict CSP. See [docs/SECURITY.md](docs/SECURITY.md) for what this does and does not buy you.
 - **Your data stays yours.** All state is in named Docker volumes that survive `down`, `pull` and recreate.
 
@@ -62,7 +62,7 @@ One image, one Postgres, one Caddy. No accounts with anyone else, no e-mail, no 
 - Sent / delivered / read ticks, replies, forwards, emoji, *delete for everyone*, photos, files, voice messages, profile photos.
 - Archive and delete chats, last seen and an online dot (each person can switch it off).
 - Works offline: messages you write wait in an outbox and go out when the connection returns. Search over the whole history runs on the device.
-- Voice and video calls (1:1) through your own TURN relay, with a banner so you can keep using the app during a call.
+- Voice and video calls (1:1) through Cloudflare's managed TURN (no open ports) or your own TURN relay, with a banner so you can keep using the app during a call.
 - Interface in English, Russian and Ukrainian.
 
 **Your account**
@@ -262,14 +262,55 @@ Cloudflare's own entry. Tested with a stand-in proxy (`scripts/verify-compose.sh
 (or skip those paths). Do not enable *Rocket Loader*, *Auto Minify* or other content rewriting: the app's CSP and the integrity of its
 JavaScript depend on it being served unchanged. Web Application Firewall rules that only block known-bad traffic are fine.
 
-**Calls need a direct path to coturn.** A tunnel carries HTTP(S) and WebSocket only, never TURN's UDP/TCP, so coturn must be reachable
-directly (DNS only, no Cloudflare proxy). With this repo's compose file use `COMPOSE_PROFILES=cloudflare,calls` (`DOMAIN=turn.example.com` then names only the TURN host; certificate in `deploy/certs/`, or `TURN_TLS=off` and no `turns:` in `TURN_URLS`; `TURN_EXTERNAL_IP` behind NAT); with your own compose file
-(like the one above) follow [Calls with your own compose](#calls-with-your-own-compose--behind-a-cloudflare-tunnel) right below.
-Without a reachable coturn **calls fail while chat keeps working** (the call buttons disappear if TURN is not configured at all;
-if it is configured but unreachable the call ends with "Connection lost" after about 30 s; tested).
+**Calls need a relay.** A tunnel carries HTTP(S) and WebSocket only, never TURN's UDP/TCP, so coturn behind it is unreachable. Two ways:
+[Cloudflare's managed TURN](#calls-through-cloudflares-turn-no-open-ports) (recommended here: nothing to open, outbound HTTPS only), or your
+own coturn that is reachable directly (DNS only, no Cloudflare proxy): with this repo's compose file `COMPOSE_PROFILES=cloudflare,calls`
+(`DOMAIN=turn.example.com` then names only the TURN host; certificate in `deploy/certs/`, or `TURN_TLS=off` and no `turns:` in `TURN_URLS`;
+`TURN_EXTERNAL_IP` behind NAT); with your own compose file (like the one above) follow
+[Calls with your own compose](#calls-with-your-own-compose--behind-a-cloudflare-tunnel).
+Without any relay **calls fail while chat keeps working** (the call buttons disappear if nothing is configured at all;
+if TURN is configured but unreachable the call ends with "Connection lost" after about 30 s; tested).
 
 Honest limits: Cloudflare sees every request (who connects when, how much) and terminates TLS, but only ever holds ciphertext; Cloudflare's
 addresses are blocked in some countries; the tunnel is a single point you do not control. See [docs/SECURITY.md](docs/SECURITY.md).
+
+### Calls through Cloudflare's TURN (no open ports)
+
+Cloudflare runs a TURN relay (`turn.cloudflare.com`). The chat server asks it for short-lived credentials over **outbound HTTPS**, so you
+open no port, add no DNS record and run no coturn. Fixes calls on Wi-Fi with client isolation, CGNAT and most mobile networks.
+
+1. **Create a TURN key** (once). Cloudflare dashboard, pick the account, left menu **Realtime** (formerly *Calls*), **TURN Server**,
+   **Create** a TURN key (any name, e.g. `chat`). Copy two values: the **key ID** (older dashboards: *Turn Token ID*) and the **secret**
+   (older: *API token*; shown **only once**, make a new key if you lose it). This is NOT a Cloudflare account API token.
+   (By API: `POST https://api.cloudflare.com/client/v4/accounts/<ACCOUNT_ID>/calls/turn_keys` with `{"name":"chat"}` and an account token
+   that has the *Realtime Admin* permission; the answer has `uid` = key ID and `secret`.)
+2. **On the server**, in the `.env` next to `docker-compose.yml` (placeholders, use your values):
+
+```bash
+CLOUDFLARE_TURN_KEY_ID=<key id, 32 hex characters>
+CLOUDFLARE_TURN_KEY_SECRET=<secret, shown once>
+# CLOUDFLARE_TURN_TTL=3600             # optional, seconds, 300..86400
+TURN_SECRET=                           # leave empty (or delete): CLOUDFLARE_TURN_* wins when both are set
+STUN_URLS=                             # leave empty
+# COMPOSE_PROFILES=cloudflare          # as before (tunnel); do NOT add `calls`: no coturn is needed
+```
+
+   Then `docker compose up -d` (recreates only `app`). Nothing to open on the firewall, nothing to change in the tunnel or in DNS.
+3. **Check.** `docker compose logs app | grep -i cloudflare` shows `calls: Cloudflare managed TURN (relay)` (a missing or half-set key stops
+   the server with a clear message instead). In the app: *Settings, Call diagnostics* after a test call shows the relay protocol
+   (`udp`, `tls` or `tcp`) and *Relay found after*. Call between two phones on different networks (one on mobile data).
+4. **Troubleshooting.** `GET /api/turn` answering `503 turn_unavailable` = the server could not get credentials: wrong key ID or secret, key
+   deleted, or the server cannot reach `rtc.live.cloudflare.com:443` (egress firewall/DNS; `HTTPS_PROXY` in the app's environment is honoured). The log has one redacted line per minute with the
+   reason (`status 401`, `timeout`, ...); the server backs off for 30 s after 3 failures. Calls connect but no sound: not a TURN issue, see
+   [docs/CALLS.md](docs/CALLS.md).
+5. **Privacy and cost.** Cloudflare sees both phones' IP addresses and when and how much you talk; it cannot read the media (DTLS-SRTP with the
+   fingerprint pinned inside the sealed signalling). The free tier is 1,000 GB per month per Cloudflare's FAQ (their TURN overview page says
+   free only together with their SFU and `$0.05/GB` otherwise: check *Billing* in your dashboard and set a billing notification). A voice call is
+   roughly 15-30 MB per hour per phone (estimate, not measured), video far more. Whether your use fits Cloudflare's terms is not verified here.
+6. **Go back** to your own coturn: empty the two `CLOUDFLARE_TURN_*` lines, set `TURN_SECRET` (and the `calls` profile), `docker compose up -d`.
+   Self-hosted TURN on a VPS stays documented ([`docker-compose.turn.yml`](#calls-with-your-own-compose--behind-a-cloudflare-tunnel)); a list of other managed and own-VPS providers is a TODO.
+
+Full details, the live check list and limits: [docs/CALLS.md](docs/CALLS.md#calls-through-cloudflares-turn-no-open-ports).
 
 ### Calls with your own compose / behind a Cloudflare Tunnel
 
@@ -725,7 +766,9 @@ Set in `.env` (see [.env.example](.env.example)); compose passes these to the co
 | `VAPID_SUBJECT` | `PUBLIC_URL` | `mailto:` or `https:` contact sent to push services |
 | `HTTP_PORT`, `HTTPS_PORT` | `80`, `443` | Host ports of Caddy (tests / non-standard setups) |
 | `VOLUME_PREFIX` | empty | Prefix for the volume names. Leave empty in production; tests use it for throwaway volumes |
-| `TURN_SECRET` | required for calls | Shared secret between the app and coturn (at least 16 characters) |
+| `CLOUDFLARE_TURN_KEY_ID`, `CLOUDFLARE_TURN_KEY_SECRET` | empty | Calls through Cloudflare's managed TURN, no open ports ([steps](#calls-through-cloudflares-turn-no-open-ports)). Both or neither; the secret is never logged or sent to clients. Wins over `TURN_SECRET` and `STUN_URLS` |
+| `CLOUDFLARE_TURN_TTL` | `3600` | Seconds each Cloudflare credential lives, 300..86400 |
+| `TURN_SECRET` | required for calls (own coturn) | Shared secret between the app and coturn (at least 16 characters) |
 | `TURN_URLS` | derived from `DOMAIN` | ICE servers handed to clients (comma separated) |
 | `STUN_URLS` | empty | Calls without TURN: public STUN server(s), e.g. `stun:stun.cloudflare.com:3478` (max 4, `stun:`/`stuns:` only). Used only when `TURN_SECRET` is empty; direct phone-to-phone calls, see [docs/CALLS.md](docs/CALLS.md) |
 | `TURN_TLS_PORT`, `TURN_LISTEN_IP`, `TURN_EXTERNAL_IP` | `5349`, empty, empty | coturn TLS port and addresses (`TURN_EXTERNAL_IP` behind NAT) |

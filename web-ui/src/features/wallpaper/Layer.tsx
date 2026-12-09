@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'preact/hooks';
 import { bleedPx, blurPx, dimOpacity, presetLook, type Wallpaper } from './model';
 import { wallpapers } from './instance';
+import { catchUp } from './sync';
 import { wallpaperVersion, type Loaded } from './store';
 import './wallpaper.css';
 
@@ -47,6 +48,8 @@ export function WallpaperArt({ wp, photoUrl }: { wp: Wallpaper; photoUrl?: strin
 export function WallpaperLayer({ chatId }: { chatId: string }) {
   const v = wallpaperVersion.value;
   const [l, setL] = useState<Loaded | null>(null);
+  // a direct chat: pick up shared wallpaper rows this device has not folded yet (history older than the live `stored` feed)
+  useEffect(() => void catchUp(chatId), [chatId]);
   useEffect(() => {
     let live = true;
     void wallpapers.load(chatId).then((x) => live && setL(x));

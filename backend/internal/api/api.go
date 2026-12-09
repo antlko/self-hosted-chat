@@ -23,6 +23,7 @@ import (
 	"self-hosted-chat/internal/push"
 	"self-hosted-chat/internal/ratelimit"
 	"self-hosted-chat/internal/store"
+	"self-hosted-chat/internal/turn"
 	"self-hosted-chat/internal/ws"
 )
 
@@ -83,6 +84,8 @@ type Config struct {
 	TurnSecret          string
 	TurnURLs            []string
 	StunURLs            []string // STUN-only calls (no TURN_SECRET): public STUN servers, no credentials
+	// Cloudflare (optional, wins over TurnSecret/StunURLs): mints relay credentials from Cloudflare's managed TURN per request.
+	Cloudflare turn.Minter
 	// TrustProxy: nil = auto (trust X-Forwarded-For only when the direct peer is loopback/private); true/false force.
 	TrustProxy *bool
 	// TrustCFConnectingIP: prefer CF-Connecting-IP (Cloudflare Tunnel mode); only honoured when the peer is trusted as above.

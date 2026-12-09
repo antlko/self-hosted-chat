@@ -2,7 +2,7 @@ import { expect, createInvite, pair, seededStorage, send, test, settled, shot } 
 
 const width = (loc: import('@playwright/test').Locator) => loc.evaluate((e) => Math.round(e.getBoundingClientRect().width));
 
-test('7a. sidebar: drag, clamp 260-480, persisted, double-click reset, keyboard', async ({ browser, stack }, info) => {
+test('7a. sidebar: drag, clamp to 70 % of the window, snap to the rail, persisted, double-click toggles, keyboard', async ({ browser, stack }, info) => {
   test.skip(info.project.name.startsWith('mobile'));
   const { a } = await pair(browser, stack);
   const p = a.page;
@@ -23,20 +23,21 @@ test('7a. sidebar: drag, clamp 260-480, persisted, double-click reset, keyboard'
   await drag(60);
   expect(await width(side)).toBe(400);
   await drag(600);
-  expect(await width(side)).toBe(480);
-  await drag(-900);
-  expect(await width(side)).toBe(260);
+  const max = await p.evaluate(() => Math.max(260, Math.min(Math.floor(innerWidth * 0.7), innerWidth - 320)));
+  expect(await width(side)).toBe(max);
+  await drag(-2000);
+  expect(await width(side)).toBe(80);
   await p.reload();
   await expect(p.locator('.sidebar')).toBeVisible();
-  expect(await width(p.locator('.sidebar'))).toBe(260);
+  expect(await width(p.locator('.sidebar'))).toBe(80);
   await p.locator('.resizer').dblclick();
   expect(await width(p.locator('.sidebar'))).toBe(340);
   await p.locator('.resizer').focus();
   await p.keyboard.press('ArrowRight');
   expect(await width(p.locator('.sidebar'))).toBe(356);
   await p.keyboard.press('End');
-  expect(await width(p.locator('.sidebar'))).toBe(480);
-  expect(await p.evaluate(() => localStorage.getItem('sidebar-w'))).toBe('480');
+  expect(await width(p.locator('.sidebar'))).toBe(max);
+  expect(await p.evaluate(() => localStorage.getItem('sidebar-w'))).toBe(String(max));
 });
 
 test('7b. selected row = accent, hover = lighter; composer grows and shrinks; Enter/Shift+Enter', async ({ browser, stack }, info) => {

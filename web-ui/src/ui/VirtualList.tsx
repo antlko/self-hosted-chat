@@ -12,6 +12,8 @@ import { createFlip } from './flip';
  *    browser did not (nothing is anchored at scrollTop 0, Safari has no anchoring) and never while a wheel / momentum scroll is running
  *    (writing scrollTop then resets the compositor's scroll: the "jerk").
  *  - Date headers are ordinary in-flow rows (a divider between days), one wrapper per day; they are never sticky or floating.
+ *  - While the USER scrolls, one separate overlay (a sibling of the scroller, pointer-events none, aria-hidden) shows the day of the topmost
+ *    header, hidden while that day's own in-flow separator is still on screen (no double draw); it fades FLOAT_MS after the last scroll.
  */
 export interface VListApi {
   scrollToBottom(smooth?: boolean): void;
@@ -50,6 +52,8 @@ const GLIDE_VH_MAX = 160;
 const SCROLLING_MS = 150;
 /** A scroll event this soon after user input counts as the user's, whatever the layout did. */
 const INPUT_MS = 400;
+/** The floating day pill fades out this long after the last user scroll event. */
+const FLOAT_MS = 1000;
 
 const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const nativeAnchoring = (): boolean => typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
@@ -66,6 +70,7 @@ interface S {
   /** A smooth scroll to the bottom is running: the list is still "stuck" although it is not at the bottom yet. */
   smooth: boolean;
   rows: HTMLElement[];
+  ft: ReturnType<typeof setTimeout> | undefined;
   rowMap: Map<string, HTMLElement>;
   index: Map<string, number>;
   vh: number;
@@ -75,6 +80,8 @@ interface S {
   sh: number;
   /** Last wheel / touch / key / pointer input on the list. */
   input: number;
+  /** scrollTop at the previous scroll event: an event that moved nothing (a height change alone) is not a user scroll. */
+  st: number;
 }
 
 export function VirtualList<T>(props: VListProps<T>) {
@@ -92,6 +99,7 @@ export function VirtualList<T>(props: VListProps<T>) {
       lastScroll: 0,
       smooth: false,
       rows: [],
+      ft: undefined,
       rowMap: new Map(),
       index: new Map(),
       vh: 0,
@@ -99,9 +107,11 @@ export function VirtualList<T>(props: VListProps<T>) {
       glideVh: 0,
       sh: 0,
       input: 0,
+      st: 0,
     };
   }
   const s = sref.current;
+  const floatEl = useRef<HTMLDivElement>(null);
   const flip = useRef<ReturnType<typeof createFlip> | null>(null);
   const propsRef = useRef(props);
   propsRef.current = props;
@@ -109,7 +119,7 @@ export function VirtualList<T>(props: VListProps<T>) {
   const write = (el: HTMLElement, top: number): void => {
     if (Math.abs(el.scrollTop - top) < 0.5) return;
     el.scrollTop = top;
-    s.expect = el.scrollTop; // the browser clamps: remember what it kept
+    s.expect = s.st = el.scrollTop; // the browser clamps: remember what it kept
     s.sh = el.scrollHeight;
   };
   const pin = (el: HTMLElement): void => write(el, Math.max(0, el.scrollHeight - el.clientHeight));
@@ -152,6 +162,26 @@ export function VirtualList<T>(props: VListProps<T>) {
     const f = first ? (s.index.get(first.dataset.k!) ?? 0) : 0;
     const l = last ? (s.index.get(last.dataset.k!) ?? f) : f;
     return { atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < AT_BOTTOM_PX, first: f, last: l, scrollTop: el.scrollTop };
+  }
+
+  /** User scroll: ONE pill that stays on and swaps its text; it shows the day of the last header at / above the top edge (binary search over the live header list), hidden only above the first separator. */
+  function float(el: HTMLElement): void {
+    const f = floatEl.current!;
+    const hs = el.getElementsByClassName('vl-hdr') as HTMLCollectionOf<HTMLElement>;
+    const top = el.scrollTop;
+    let lo = 0;
+    let hi = hs.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (hs[mid]!.offsetTop <= top + 1) lo = mid;
+      else hi = mid - 1;
+    }
+    const h = hs[lo];
+    const on = !!h && h.offsetTop <= top + 1 && el.scrollHeight > el.clientHeight + 1;
+    if (on && f.textContent !== h.textContent) f.textContent = h.textContent;
+    f.classList.toggle('on', on);
+    clearTimeout(s.ft);
+    s.ft = setTimeout(() => f.classList.remove('on'), FLOAT_MS);
   }
 
   function recordAnchor(el: HTMLElement): void {
@@ -230,9 +260,11 @@ export function VirtualList<T>(props: VListProps<T>) {
     const el = scroller.current!;
     const onScroll = () => {
       s.lastScroll = performance.now();
+      const layout = el.scrollHeight !== s.sh && s.lastScroll - s.input > INPUT_MS; // the content changed and nobody was scrolling: not a user scroll
+      const moved = el.scrollTop !== s.st; // momentum scrolling keeps changing scrollHeight (content-visibility rows) long after the last input: it still moves scrollTop
       if (s.expect !== null && Math.abs(el.scrollTop - s.expect) < 1) {
         s.expect = null; // our own write
-      } else if (s.stuck && !s.smooth && !s.target && el.scrollHeight !== s.sh && performance.now() - s.input > INPUT_MS) {
+      } else if (s.stuck && !s.smooth && !s.target && layout) {
         // not ours and not the user's: the content grew / shrank (image, content-visibility estimate) and the browser moved scrollTop (anchoring,
         // clamping). Staying stuck is the point: put the bottom edge back instead of letting it count as "scrolled away".
         s.expect = null;
@@ -242,8 +274,10 @@ export function VirtualList<T>(props: VListProps<T>) {
         s.target = null; // the user took over
         if (!s.smooth) s.stuck = el.scrollHeight - el.scrollTop - el.clientHeight < STUCK_PX;
         recordAnchor(el);
+        if (floatEl.current && moved) float(el); // the pill follows scrolling (not a height change alone)
       }
       s.sh = el.scrollHeight;
+      s.st = el.scrollTop;
       propsRef.current.onViewport?.(viewport(el));
     };
     const onInput = () => {
@@ -255,6 +289,7 @@ export function VirtualList<T>(props: VListProps<T>) {
     return () => {
       el.removeEventListener('scroll', onScroll);
       for (const n of inputs) el.removeEventListener(n, onInput);
+      clearTimeout(s.ft);
     };
   }, []);
 
@@ -373,14 +408,17 @@ export function VirtualList<T>(props: VListProps<T>) {
     );
   }
   return (
-    <div class={`vl ${props.class ?? ''}`} ref={scroller} role="list" aria-label={props.label}>
-      <div class="vl-inner">
-        {days.map((d) => (
-          <div key={d.key} class="vl-day">
-            {d.rows}
-          </div>
-        ))}
+    <>
+      <div class={`vl ${props.class ?? ''}`} ref={scroller} role="list" aria-label={props.label}>
+        <div class="vl-inner">
+          {days.map((d) => (
+            <div key={d.key} class="vl-day">
+              {d.rows}
+            </div>
+          ))}
+        </div>
       </div>
-    </div>
+      {isHeader && <div class="vl-float" ref={floatEl} aria-hidden="true" />}
+    </>
   );
 }

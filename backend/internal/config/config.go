@@ -4,6 +4,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"strconv"
@@ -26,7 +27,32 @@ type Config struct {
 	SendBurstMB   int
 	// StunURLs: STUN_URLS, public STUN servers for calls without TURN (validated: stun:/stuns: only, at most 4).
 	StunURLs []string
+	// Cloudflare managed TURN (optional; wins over TURN_SECRET/STUN_URLS): CLOUDFLARE_TURN_KEY_ID + CLOUDFLARE_TURN_KEY_SECRET
+	// (both or neither) and CLOUDFLARE_TURN_TTL seconds (300..86400, default 3600).
+	CloudflareTurnKeyID     string
+	CloudflareTurnKeySecret Secret
+	CloudflareTurnTTL       int
 }
+
+// CloudflareTurn reports whether the Cloudflare TURN provider is configured.
+func (c Config) CloudflareTurn() bool { return c.CloudflareTurnKeyID != "" }
+
+// Secret holds a value that must never reach a log, an error or a client. Every formatting path prints [redacted].
+type Secret string
+
+func (Secret) String() string               { return "[redacted]" }
+func (Secret) GoString() string             { return `config.Secret("[redacted]")` }
+func (Secret) LogValue() slog.Value         { return slog.StringValue("[redacted]") }
+func (Secret) MarshalJSON() ([]byte, error) { return []byte(`"[redacted]"`), nil }
+func (Secret) MarshalText() ([]byte, error) { return []byte("[redacted]"), nil }
+
+// Reveal returns the value. Call it only where the secret is actually used.
+func (s Secret) Reveal() string { return string(s) }
+
+const (
+	minCloudflareTTL = 300
+	maxCloudflareTTL = 86400
+)
 
 // Load reads configuration from the process environment.
 func Load() (Config, error) { return FromLookup(os.LookupEnv) }
@@ -78,6 +104,9 @@ func FromLookup(lookup func(string) (string, bool)) (Config, error) {
 	}
 	if c.StunURLs, err = ParseStunURLs(get("STUN_URLS", "")); err != nil {
 		errs = append(errs, fmt.Errorf("STUN_URLS: %w", err))
+	}
+	if err := c.loadCloudflare(get); err != nil {
+		errs = append(errs, err)
 	}
 	if c.DatabaseURL == "" {
 		errs = append(errs, errors.New("DATABASE_URL is required"))
@@ -160,4 +189,49 @@ func checkStunURL(e string) error {
 		}
 	}
 	return nil
+}
+
+// loadCloudflare reads and validates the CLOUDFLARE_TURN_* variables. Errors never contain the secret.
+func (c *Config) loadCloudflare(get func(key, def string) string) error {
+	id, secret := get("CLOUDFLARE_TURN_KEY_ID", ""), get("CLOUDFLARE_TURN_KEY_SECRET", "")
+	c.CloudflareTurnTTL = 3600
+	ttlRaw := get("CLOUDFLARE_TURN_TTL", "")
+	var errs []error
+	if ttlRaw != "" {
+		n, err := strconv.Atoi(ttlRaw)
+		if err != nil || n < minCloudflareTTL || n > maxCloudflareTTL {
+			errs = append(errs, fmt.Errorf("CLOUDFLARE_TURN_TTL must be an integer number of seconds between %d and %d", minCloudflareTTL, maxCloudflareTTL))
+		} else {
+			c.CloudflareTurnTTL = n
+		}
+	}
+	switch {
+	case id == "" && secret == "":
+		return errors.Join(errs...)
+	case id == "":
+		errs = append(errs, errors.New("CLOUDFLARE_TURN_KEY_SECRET is set but CLOUDFLARE_TURN_KEY_ID is empty: set both or neither"))
+	case secret == "":
+		errs = append(errs, errors.New("CLOUDFLARE_TURN_KEY_ID is set but CLOUDFLARE_TURN_KEY_SECRET is empty: set both or neither"))
+	default:
+		if !validCloudflareID(id) {
+			errs = append(errs, errors.New("CLOUDFLARE_TURN_KEY_ID must be 8-64 letters, digits, - or _ (the Turn Token ID of the TURN key, e.g. 32 hex characters)"))
+		}
+		if len(secret) < 16 || len(secret) > 256 || strings.ContainsFunc(secret, func(r rune) bool { return r <= ' ' || r > '~' }) {
+			errs = append(errs, errors.New("CLOUDFLARE_TURN_KEY_SECRET must be 16-256 printable characters without spaces (the API token shown once when the TURN key was created)"))
+		}
+		c.CloudflareTurnKeyID, c.CloudflareTurnKeySecret = id, Secret(secret)
+	}
+	return errors.Join(errs...)
+}
+
+func validCloudflareID(s string) bool {
+	if len(s) < 8 || len(s) > 64 {
+		return false
+	}
+	for _, r := range s {
+		if !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '-' || r == '_') {
+			return false
+		}
+	}
+	return true
 }

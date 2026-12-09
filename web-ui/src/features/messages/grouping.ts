@@ -26,13 +26,13 @@ export function isVisibleKind(m: MessageView): boolean {
  * Messages (ascending) -> list items: date separators, optional "unread" divider before `unreadKeyIdx`'s message, and
  * first/last flags for consecutive messages from the same sender (bubble tails).
  */
-export function buildItems(messages: MessageView[], opts: { unreadFromKey?: string | null } = {}): Item[] {
+export function buildItems(messages: MessageView[], opts: { unreadFromKey?: string | null; direct?: boolean } = {}): Item[] {
   const out: Item[] = [];
   const seen = new Set<string>();
   let prev: { m: MessageView; item: Extract<Item, { t: 'msg' }> } | null = null;
   let day = '';
   for (const m of messages) {
-    if (!isVisibleKind(m)) continue;
+    if (!isVisibleKind(m) || (m.kind === 'wallpaper' && opts.direct === false)) continue; // a shared background change exists in direct chats only
     const k = viewKey(m, seen);
     const d = dayKey(m.ts);
     if (d !== day) {
@@ -44,11 +44,12 @@ export function buildItems(messages: MessageView[], opts: { unreadFromKey?: stri
       out.push({ t: 'unread', key: 'unread' });
       prev = null;
     }
-    const joins = prev && prev.m.senderUserId === m.senderUserId && prev.m.outgoing === m.outgoing && m.ts - prev.m.ts < GROUP_GAP_MS;
+    const svc = m.kind === 'wallpaper'; // service line: neither joins the previous bubble nor lets the next one join it
+    const joins = !svc && prev && prev.m.senderUserId === m.senderUserId && prev.m.outgoing === m.outgoing && m.ts - prev.m.ts < GROUP_GAP_MS;
     const item: Extract<Item, { t: 'msg' }> = { t: 'msg', key: k, msg: m, first: !joins, last: true };
     if (joins && prev) prev.item.last = false;
     out.push(item);
-    prev = { m, item };
+    prev = svc ? null : { m, item };
   }
   return out;
 }

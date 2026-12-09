@@ -27,6 +27,7 @@ import (
 	"self-hosted-chat/internal/push"
 	"self-hosted-chat/internal/server"
 	"self-hosted-chat/internal/store"
+	"self-hosted-chat/internal/turn"
 	"self-hosted-chat/internal/webui"
 	"self-hosted-chat/internal/ws"
 )
@@ -113,6 +114,14 @@ func run() error {
 	liveHub.CallStale = 35 * time.Second // a socket silent that long (client pings every 25 s) does not stop the call push
 	pushSvc := push.New(ctx, push.Options{Pool: pool, Hub: liveHub, VAPID: vapid, AllowPrivateTargets: env("PUSH_TEST_ALLOW_PRIVATE_TARGETS") == "1"})
 	liveHub.OnOffline = pushSvc.HubHook
+	var cloudflare turn.Minter
+	if cfg.CloudflareTurn() {
+		cloudflare = turn.NewCloudflare(cfg.CloudflareTurnKeyID, cfg.CloudflareTurnKeySecret.Reveal(), cfg.CloudflareTurnTTL)
+		slog.Info("calls: Cloudflare managed TURN (relay)", "ttl_seconds", cfg.CloudflareTurnTTL)
+		if env("TURN_SECRET") != "" || len(cfg.StunURLs) > 0 {
+			slog.Warn("CLOUDFLARE_TURN_* is set: it takes precedence, TURN_SECRET and STUN_URLS are ignored (clear them to silence this)")
+		}
+	}
 	apiSrv := api.New(api.Config{
 		Media:               mediaSvc,
 		Push:                pushSvc,
@@ -127,6 +136,7 @@ func run() error {
 		TurnSecret:          env("TURN_SECRET"),
 		TurnURLs:            turnURLs,
 		StunURLs:            cfg.StunURLs,
+		Cloudflare:          cloudflare,
 		TrustProxy:          trustProxy(env("TRUST_PROXY")),
 		TrustCFConnectingIP: strings.EqualFold(env("TRUST_CF_CONNECTING_IP"), "true"),
 	})

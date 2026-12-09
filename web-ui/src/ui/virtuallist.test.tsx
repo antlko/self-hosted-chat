@@ -144,4 +144,101 @@ describe('VirtualList (plain list: every item in the DOM, scroll position only w
     await tick();
     expect(v.renders()).toBe(before);
   });
+
+  describe('floating day pill (only while the user scrolls)', () => {
+    afterEach(() => vi.useRealTimers());
+    const pill = (v: { el: HTMLElement }) => v.el.parentElement!.querySelector<HTMLElement>('.vl-float')!;
+    const scrollTo = (v: { el: HTMLElement }, y: number) => {
+      v.el.scrollTop = y;
+      v.el.dispatchEvent(new Event('scroll'));
+    };
+
+    it('is aria-hidden, a sibling of the scroller, and hidden until the user scrolls (opening / own writes do not show it)', async () => {
+      const v = await mount({ key: 'r120', offset: 48 });
+      expect(pill(v).getAttribute('aria-hidden')).toBe('true');
+      expect(pill(v).classList.contains('on')).toBe(false);
+    });
+
+    it('appears on a user scroll with the day of the topmost header, fades FLOAT_MS after the last scroll event, a new scroll restarts the timer', async () => {
+      const v = await mount();
+      vi.useFakeTimers();
+      scrollTo(v, 3000); // day r0, its separator (r0) is long gone
+      expect(pill(v).classList.contains('on')).toBe(true);
+      expect(pill(v).textContent).toBe('r0');
+      vi.advanceTimersByTime(900);
+      scrollTo(v, 5200); // day r50 now
+      expect(pill(v).textContent).toBe('r50');
+      vi.advanceTimersByTime(900);
+      expect(pill(v).classList.contains('on')).toBe(true); // the second scroll cancelled the first timer
+      vi.advanceTimersByTime(150);
+      expect(pill(v).classList.contains('on')).toBe(false);
+    });
+
+    it('crossing a day boundary while scrolling keeps ONE pill on and only swaps its text (no off / on flip, so no fade blink)', async () => {
+      const v = await mount();
+      vi.useFakeTimers();
+      const calls: boolean[] = [];
+      const orig = pill(v).classList.toggle.bind(pill(v).classList);
+      vi.spyOn(pill(v).classList, 'toggle').mockImplementation((c: string, force?: boolean) => {
+        calls.push(!!force);
+        return orig(c, force);
+      });
+      // the r50 separator (5000..5100) reaches the top edge and slides out underneath the pill: a few px of double draw, never a blink
+      for (const y of [4900, 4990, 5001, 5050, 5100, 5300]) scrollTo(v, y);
+      expect(calls.every(Boolean)).toBe(true);
+      expect(pill(v).textContent).toBe('r50');
+      scrollTo(v, 4990);
+      expect(pill(v).textContent).toBe('r0');
+      expect(pill(v).classList.contains('on')).toBe(true);
+    });
+
+    it('is hidden only above the first day separator (nothing to name yet)', async () => {
+      const v = await mount();
+      v.r.rerender(v.ui(items.slice(1))); // the first header is now r50
+      await tick();
+      vi.useFakeTimers();
+      scrollTo(v, 100);
+      expect(pill(v).classList.contains('on')).toBe(false);
+      scrollTo(v, 5000);
+      expect(pill(v).classList.contains('on')).toBe(true);
+    });
+
+    it('a scroll event that moved nothing (an image loaded, content height changed) does not show it', async () => {
+      const v = await mount({ key: 'r120', offset: 48 });
+      vi.useFakeTimers();
+      vi.advanceTimersByTime(1000); // fake clocks start at 0: input is 'long ago'
+      extra = 400;
+      v.el.dispatchEvent(new Event('scroll')); // same scrollTop
+      expect(pill(v).classList.contains('on')).toBe(false);
+    });
+
+    it('touch momentum: scrollHeight keeps changing (content-visibility rows) long after the last touch, the pill still follows', async () => {
+      const v = await mount({ key: 'r120', offset: 48 });
+      vi.useFakeTimers();
+      v.el.dispatchEvent(new Event('touchend'));
+      vi.advanceTimersByTime(1000); // momentum outlives the input window
+      extra = 100;
+      scrollTo(v, 3000);
+      expect(pill(v).classList.contains('on')).toBe(true);
+      extra = 250;
+      scrollTo(v, 5200);
+      expect(pill(v).textContent).toBe('r50');
+      expect(pill(v).classList.contains('on')).toBe(true);
+    });
+
+    it('chat switch (remount by key) starts with a clean, hidden pill and cancels the timer', async () => {
+      const v = await mount();
+      vi.useFakeTimers();
+      const old = pill(v);
+      scrollTo(v, 3000);
+      expect(old.classList.contains('on')).toBe(true);
+      v.r.unmount();
+      vi.advanceTimersByTime(1500);
+      expect(old.classList.contains('on')).toBe(true); // the fade timer was cancelled with the list
+      vi.useRealTimers();
+      const w = await mount();
+      expect(pill(w).classList.contains('on')).toBe(false);
+      expect(pill(w).textContent).toBe('');
+    });
+  });
 });

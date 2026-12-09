@@ -1,84 +1,102 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { chats } from '../../app/state';
-import { chatPath } from '../../app/router';
+import { chatPath, goBack, path } from '../../app/router';
+import { toast } from '../../app/toast';
 import { Screen } from '../../ui/Screen';
 import { AvatarError } from '../profile/avatarImage';
 import { WallpaperArt } from './Layer';
-import { wallpapers } from './instance';
 import { processPhoto } from './image';
 import { MAX_DIM, NONE, PRESETS, sameWallpaper, type Wallpaper } from './model';
+import type { Loaded } from './store';
+import { clearLocal, isShareable, load, setLocal, share, subscribe } from './sync';
 import { wp, type WpKey } from './strings';
 
-const SAVE_DELAY_MS = 200;
+const shareError = (code: string): string => wp(code === 'PASSIVE_TAB' ? 'errPassive' : code === 'NOT_DIRECT' ? 'errNotDirect' : 'errSend');
 
-/** Chat background screen: live preview, built-in wallpapers, a photo from the device, blur / dim / pattern. Saved on this device only. */
+/**
+ * Chat background screen (ADR-007): edits a DRAFT with a live preview. Nothing is sent or saved until "Apply"; closing the screen discards the
+ * draft. In a direct chat "For both" (default) sends the sealed wallpaper message; otherwise (or with a photo) it is saved for this device only.
+ */
 export function WallpaperPicker({ chatId }: { chatId: string }) {
   const back = `${chatPath(chatId)}/info`;
-  const [w, setW] = useState<Wallpaper>({ ...NONE });
-  const [ready, setReady] = useState(false);
-  const [photoUrl, setPhotoUrl] = useState<string | undefined>();
+  const direct = isShareable(chatId);
+  const [eff, setEff] = useState<Loaded | null>(null); // the effective value now (what the chat shows)
+  const [w, setW] = useState<Wallpaper>({ ...NONE }); // the draft
+  const [fresh, setFresh] = useState<{ url: string; bytes: Uint8Array } | null>(null); // a photo chosen in this session (never sent)
+  const [pref, setPref] = useState(true); // the "For both" switch
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const input = useRef<HTMLInputElement>(null);
-  const own = useRef<string | undefined>(undefined); // object URL made here for a freshly chosen photo (the store's own URL is not ours to revoke)
-  const queued = useRef<{ w: Wallpaper; photo?: Uint8Array } | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const chain = useRef<Promise<unknown>>(Promise.resolve());
-  const shown = useRef(w);
-  shown.current = w;
+  const touched = useRef(false);
+  const own = useRef<string | undefined>(undefined); // object URL made here (the store's own URL is not ours to revoke)
 
   useEffect(() => {
-    let live = true;
-    void wallpapers.load(chatId).then((l) => {
-      if (!live) return;
-      setW(l.wp);
-      setPhotoUrl(l.url);
-      setReady(true);
+    const off = subscribe(chatId, (l) => {
+      setEff(l);
+      if (!touched.current) setW(l.wp); // an untouched draft follows the effective value (e.g. the contact changed it meanwhile)
     });
     return () => {
-      live = false;
-      flush();
+      off();
       if (own.current) URL.revokeObjectURL(own.current);
     };
   }, [chatId]);
 
-  const flush = (): void => {
-    clearTimeout(timer.current);
-    const q = queued.current;
-    if (!q) return;
-    queued.current = null;
-    chain.current = chain.current.then(() => wallpapers.save(chatId, q.w, q.photo)).catch(() => setErr(wp('saveFailed')));
-  };
-  const commit = (next: Wallpaper, photo?: Uint8Array, immediate = false): void => {
+  const edit = (next: Wallpaper): void => {
+    touched.current = true;
+    setErr('');
     setW(next);
-    queued.current = { w: next, photo: photo ?? queued.current?.photo };
-    clearTimeout(timer.current);
-    if (immediate) flush();
-    else timer.current = setTimeout(flush, SAVE_DELAY_MS);
   };
-
-  const pickPreset = (id: string): void => {
-    setErr('');
-    if (own.current) URL.revokeObjectURL(own.current);
-    own.current = undefined;
-    setPhotoUrl(undefined);
-    commit({ ...w, kind: 'preset', id, blur: w.kind === 'none' ? 0 : w.blur, dim: w.kind === 'none' ? 0 : w.dim }, undefined, true);
-  };
-  const pickNone = (): void => {
-    setErr('');
-    commit({ ...NONE }, undefined, true);
-  };
+  const pickPreset = (id: string): void => edit({ ...w, kind: 'preset', id, blur: w.kind === 'none' ? 0 : w.blur, dim: w.kind === 'none' ? 0 : w.dim });
+  const pickNone = (): void => edit({ ...NONE });
   const onFile = async (f: File): Promise<void> => {
     setErr('');
     try {
       const bytes = await processPhoto(f);
       if (own.current) URL.revokeObjectURL(own.current);
       own.current = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/jpeg' }));
-      setPhotoUrl(own.current);
-      commit({ ...w, kind: 'photo', id: '' }, bytes, true);
+      setFresh({ url: own.current, bytes });
+      edit({ ...w, kind: 'photo', id: '' });
     } catch (e) {
       setErr(wp(e instanceof AvatarError && e.code === 'not-image' ? 'notImage' : e instanceof AvatarError && e.code === 'too-large' ? 'tooBig' : 'failed'));
     }
   };
+
+  const photoUrl = fresh?.url ?? eff?.url;
+  const both = direct && pref && w.kind !== 'photo';
+  const dirty = !!eff && ((w.kind === 'photo' && !!fresh) || !sameWallpaper(w, eff.wp) || (both && eff.source === 'local'));
+  const apply = async (): Promise<void> => {
+    if (!eff || busy || !dirty) return;
+    setBusy(true);
+    const route = path.peek();
+    let done = false;
+    try {
+      if (both) {
+        const r = await share(chatId, w);
+        if (r.ok) {
+          // queued: the state layer drops my override when the shared row is accepted (a refused Apply must not cost me my photo).
+          // Nothing queued (the shared value already equals the draft): no row will come, so drop the override now.
+          if (eff.source === 'local' && !(await load(chatId)).pending) await clearLocal(chatId);
+          done = true;
+        } else toast(shareError(r.error));
+      } else {
+        if (w.kind === 'none') await clearLocal(chatId);
+        else await setLocal(chatId, w, w.kind === 'photo' ? fresh?.bytes : undefined);
+        done = true;
+      }
+    } catch {
+      toast(wp('saveFailed'));
+    }
+    setBusy(false);
+    if (done && path.peek() === route) goBack(back); // not after the user already left this screen
+  };
+  const reset = (): void => {
+    touched.current = false;
+    setFresh(null);
+    if (own.current) URL.revokeObjectURL(own.current);
+    own.current = undefined;
+    void clearLocal(chatId).catch(() => toast(wp('saveFailed')));
+  };
+  const ready = !!eff;
 
   const title = wp('title');
   const none = w.kind === 'none';
@@ -122,7 +140,7 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
           </button>
         ))}
         {photoUrl && (
-          <button type="button" role="radio" aria-checked={w.kind === 'photo'} aria-label={wp('photoSet')} class={`wp-tile${w.kind === 'photo' ? ' on' : ''}`} onClick={() => commit({ ...w, kind: 'photo', id: '' }, undefined, true)}>
+          <button type="button" role="radio" aria-checked={w.kind === 'photo'} aria-label={wp('photoSet')} class={`wp-tile${w.kind === 'photo' ? ' on' : ''}`} onClick={() => edit({ ...w, kind: 'photo', id: '' })}>
             <WallpaperArt wp={{ kind: 'photo', id: '', blur: 0, dim: 0, pattern: false }} photoUrl={photoUrl} />
           </button>
         )}
@@ -152,25 +170,40 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
       <div class="wp-ctl">
         <label>
           <span>{wp('blur')}</span>
-          <input type="range" min={0} max={100} step={5} value={w.blur} disabled={none} onInput={(e) => commit({ ...shown.current, blur: Number((e.target as HTMLInputElement).value) })} />
+          <input type="range" min={0} max={100} step={5} value={w.blur} disabled={none} onInput={(e) => edit({ ...w, blur: Number((e.target as HTMLInputElement).value) })} />
         </label>
         <label>
           <span>{wp('dim')}</span>
-          <input type="range" min={0} max={MAX_DIM} step={5} value={w.dim} disabled={none} onInput={(e) => commit({ ...shown.current, dim: Number((e.target as HTMLInputElement).value) })} />
+          <input type="range" min={0} max={MAX_DIM} step={5} value={w.dim} disabled={none} onInput={(e) => edit({ ...w, dim: Number((e.target as HTMLInputElement).value) })} />
         </label>
         <label class="wp-check">
-          <input type="checkbox" checked={w.pattern} disabled={w.kind !== 'preset'} onChange={(e) => commit({ ...shown.current, pattern: (e.target as HTMLInputElement).checked }, undefined, true)} />
+          <input type="checkbox" checked={w.pattern} disabled={w.kind !== 'preset'} onChange={(e) => edit({ ...w, pattern: (e.target as HTMLInputElement).checked })} />
           <span>{wp('pattern')}</span>
         </label>
       </div>
 
-      <p class="wp-note muted">{wp('rowHint')}</p>
+      {direct && (
+        <div class="wp-ctl">
+          <label class="wp-check">
+            <input type="checkbox" role="switch" checked={both} disabled={!ready || w.kind === 'photo'} onChange={(e) => setPref((e.target as HTMLInputElement).checked)} />
+            <span>{wp('both')}</span>
+          </label>
+        </div>
+      )}
+      <p class="wp-note muted" data-testid="wp-hint">
+        {!direct || (!both && w.kind !== 'photo' && !pref) ? wp('rowHint') : w.kind === 'photo' ? wp('photoOnly') : wp('bothHint')}
+      </p>
       <p class="wp-err" role="status">
         {err}
       </p>
+      <div class="wp-apply">
+        <button type="button" class="btn primary wide" disabled={!ready || busy || !dirty} onClick={() => void apply()}>
+          {wp('apply')}
+        </button>
+      </div>
       <div class="leave">
-        <button type="button" class="btn text" disabled={none || sameWallpaper(w, NONE)} onClick={pickNone}>
-          {wp('reset')}
+        <button type="button" class="btn text" disabled={!ready || busy || eff?.source !== 'local'} onClick={reset}>
+          {wp(direct ? 'resetMe' : 'reset')}
         </button>
       </div>
       </div>

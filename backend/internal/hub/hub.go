@@ -112,9 +112,10 @@ type Hub struct {
 	AfterFunc    func(d time.Duration, f func()) Stopper
 	Now          func() time.Time
 
-	seenMu sync.Mutex
-	seen   map[string]*seenEntry // userID|callId -> pending/fired state; bounded (callSeenTTL, callSeenMax, callSeenPerUser)
-	acked  map[string]ackedID    // userID|callId -> time of the ack; bounded (ackedTTL, ackedMax, ackedPerUser)
+	seenMu  sync.Mutex
+	seen    map[string]*seenEntry // userID|callId -> pending/fired state; bounded (callSeenTTL, callSeenMax, callSeenPerUser)
+	seenSeq uint64
+	acked   map[string]ackedID // userID|callId -> time of the ack; bounded (ackedTTL, ackedMax, ackedPerUser)
 }
 
 // Stopper is the cancel handle of a scheduled function (*time.Timer satisfies it).
@@ -125,12 +126,14 @@ type seenEntry struct {
 	frame  []byte // small synthetic {"t":"call","callId":...}: all the push path (push.HubHook) reads from a frame
 	t      Stopper
 	at     time.Time
-	state  uint8 // seenPending (timer running) or seenFired (push requested, no ack yet)
+	seq    uint64 // insertion order under seenMu: deterministic eviction tie-break (equal timestamps)
+	state  uint8  // seenPending (timer running) or seenFired (push requested, no ack yet)
 }
 
 type ackedID struct {
 	userID string
 	at     time.Time
+	seq    uint64
 }
 
 const (
@@ -321,7 +324,8 @@ func (h *Hub) trackCall(userID, id string) {
 	}
 	fire := h.pruneSeenLocked(userID, now)
 	idJSON, _ := json.Marshal(id)
-	e := &seenEntry{userID: userID, frame: []byte(`{"t":"call","callId":` + string(idJSON) + `}`), at: now}
+	h.seenSeq++
+	e := &seenEntry{userID: userID, seq: h.seenSeq, frame: []byte(`{"t":"call","callId":` + string(idJSON) + `}`), at: now}
 	h.seen[key] = e
 	h.seenMu.Unlock()
 	h.fireAll(fire)
@@ -364,7 +368,7 @@ func (h *Hub) pruneSeenLocked(userID string, now time.Time) (fire []*seenEntry) 
 			if onlyOwn && e.userID != userID {
 				continue
 			}
-			if oe == nil || (e.state == seenFired && oe.state != seenFired) || (e.state == oe.state && e.at.Before(oe.at)) {
+			if oe == nil || (e.state == seenFired && oe.state != seenFired) || (e.state == oe.state && e.seq < oe.seq) {
 				ok, oe = k, e
 			}
 		}
@@ -437,7 +441,7 @@ func (h *Hub) CallSeen(userID, callID string) {
 				if onlyOwn && a.userID != userID {
 					continue
 				}
-				if !found || a.at.Before(oa.at) {
+				if !found || a.seq < oa.seq {
 					ok, oa, found = k, a, true
 				}
 			}
@@ -450,7 +454,8 @@ func (h *Hub) CallSeen(userID, callID string) {
 			delete(h.acked, ok)
 		}
 	}
-	h.acked[key] = ackedID{userID: userID, at: now}
+	h.seenSeq++
+	h.acked[key] = ackedID{userID: userID, at: now, seq: h.seenSeq}
 }
 
 // callUnseen reports whether a call push of the user was requested because no ack arrived (the push must not be vetoed by a

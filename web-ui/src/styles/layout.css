@@ -5,13 +5,13 @@
   inset-block-start: calc(var(--app-top, 0px) + var(--banner-h, 0px));
   block-size: calc(var(--app-h, 100dvh) - var(--banner-h, 0px));
   display: grid;
-  grid-template-columns: var(--sidebar-w, 340px) 0 minmax(0, 1fr);
+  grid-template-columns: min(var(--sidebar-w, 340px), max(260px, calc(100vw - 320px))) 0 minmax(0, 1fr);
   overflow: hidden;
   background: var(--bg);
 }
 .sidebar {
-  min-inline-size: 260px;
-  max-inline-size: 480px;
+  min-inline-size: 0;
+  overflow: hidden;
   position: relative;
   background: var(--bg);
   border-inline-end: 1px solid var(--line);
@@ -157,6 +157,72 @@
   }
 }
 @media (min-width: 768px) {
+  /* avatar-only rail (width <= 150 snaps to 80 px, see features/chats/sidebarWidth.ts) */
+  .app[data-rail] .chatlist > :not(.bar, .netbar, .rows, .fab, .empty, .drawer) {
+    display: none;
+  }
+  .app[data-rail] .chatlist .bar {
+    justify-content: center;
+    padding-inline: 0;
+  }
+  .app[data-rail] .chatlist .bar h1 {
+    display: none;
+  }
+  .app[data-rail] .netbar {
+    display: flex;
+    justify-content: center;
+    font-size: 0;
+    padding-block: 6px;
+    background: none;
+  }
+  .app[data-rail] .netbar::before {
+    content: '';
+    inline-size: 10px;
+    block-size: 10px;
+    border-radius: 50%;
+    background: var(--text-2);
+  }
+  .app[data-rail] .netbar.unreachable::before {
+    background: var(--danger);
+  }
+  /* the dot itself is the "Try again" button (its text is the accessible name) */
+  .app[data-rail] .netbar.unreachable::before {
+    display: none;
+  }
+  .app[data-rail] .netbar-retry {
+    inline-size: 14px;
+    block-size: 14px;
+    min-block-size: 0;
+    padding: 0;
+    border-radius: 50%;
+    background: var(--danger);
+    font-size: 0;
+  }
+  .app[data-rail] .rows {
+    scrollbar-width: none;
+  }
+  .row.rail-row {
+    position: relative;
+    justify-content: center;
+    min-block-size: 64px;
+    padding: 8px 0;
+  }
+  .rail-row .badge {
+    position: absolute;
+    inset-block-start: 4px;
+    inset-inline-end: 8px;
+    min-inline-size: 20px;
+    block-size: 20px;
+    padding-inline: 5px;
+    font-size: 11px;
+    box-shadow: 0 0 0 2px var(--bg);
+  }
+  .app[data-rail] .fab {
+    inset-inline-end: auto;
+    inset-inline-start: calc((var(--sidebar-w) - 52px) / 2);
+    inline-size: 52px;
+    padding-inline: 0;
+  }
   .chat-bar .back {
     display: none;
   }

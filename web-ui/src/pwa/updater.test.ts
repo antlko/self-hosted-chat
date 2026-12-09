@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { createUpdater, HIDDEN_MS, IDLE_MS, LOOP_KEY, LOOP_MS, TICK_MS, type UpdaterDeps } from './updater';
+import { createUpdater, FRESH_MS, HIDDEN_MS, IDLE_MS, LOOP_KEY, LOOP_MS, TICK_MS, type UpdaterDeps } from './updater';
 import { isBusy, registerBusy } from './busy';
 
-function rig(over: Partial<{ busy: boolean; hidden: boolean }> = {}) {
+function rig(over: Partial<{ busy: boolean; hidden: boolean; fresh: boolean }> = {}) {
   const st = { t: 1_000_000, busy: over.busy ?? false, hidden: over.hidden ?? false, reloads: 0, pending: [] as boolean[] };
   const timers = new Map<number, { at: number; fn: () => void }>();
   let id = 0;
@@ -20,6 +20,7 @@ function rig(over: Partial<{ busy: boolean; hidden: boolean }> = {}) {
     store: { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => void mem.set(k, v) },
   };
   const u = createUpdater(deps, (v) => st.pending.push(v));
+  if (!over.fresh) u.activity(); // the user has already touched the page (a fresh, untouched page reloads at once)
   /** Advances the clock, firing due timers in order. */
   const advance = (ms: number): void => {
     const end = st.t + ms;
@@ -36,6 +37,32 @@ function rig(over: Partial<{ busy: boolean; hidden: boolean }> = {}) {
 }
 
 describe('auto-update reload policy', () => {
+  it('an untouched page reloads at once within FRESH_MS of the start, not later, not when busy, not after input', () => {
+    const a = rig({ fresh: true });
+    a.advance(FRESH_MS - 1000);
+    a.u.pending();
+    expect(a.st.reloads).toBe(1);
+    const late = rig({ fresh: true });
+    late.advance(FRESH_MS + 1);
+    late.u.pending();
+    expect(late.st.reloads).toBe(0);
+    const busy = rig({ fresh: true, busy: true });
+    busy.u.pending();
+    expect(busy.st.reloads).toBe(0);
+    const touched = rig({ fresh: true });
+    touched.u.activity();
+    touched.u.pending();
+    expect(touched.st.reloads).toBe(0);
+  });
+
+  it('the loop guard stops a second fresh reload right after the first', () => {
+    const r = rig({ fresh: true });
+    r.mem.set(LOOP_KEY, String(r.st.t - 1000));
+    r.u.pending();
+    expect(r.st.reloads).toBe(0);
+    expect(r.u.isPending()).toBe(true);
+  });
+
   it('reloads when the app has been in the background for a moment, not before (drafts flush on visibilitychange)', () => {
     const r = rig({ hidden: true });
     r.u.pending();

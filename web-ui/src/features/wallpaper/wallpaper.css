@@ -122,3 +122,48 @@
   color: var(--danger);
   min-block-size: 1.2em;
 }
+
+/* ---- service line "X changed the chat background" (looks like the day separator; not a bubble) ---- */
+.wp-line {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding-block: 8px 4px;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.wp-line > span {
+  background: var(--pill);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 3px 12px;
+  border-radius: 12px;
+  text-align: center;
+}
+.wp-line.sending > span {
+  opacity: 0.7;
+}
+.wp-line-state {
+  font-style: normal;
+  font-weight: 400;
+}
+.wp-line-retry {
+  background: none;
+  border: 0;
+  padding: 2px 8px;
+  font: inherit;
+  font-size: 13px;
+  color: var(--danger);
+  cursor: pointer;
+  text-decoration: underline;
+}
+.wp-line-retry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+.wp-apply {
+  padding: 8px 0 4px;
+}

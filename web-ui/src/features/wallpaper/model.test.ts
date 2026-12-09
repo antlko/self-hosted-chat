@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MAX_BLUR_PX, MAX_DIM, NONE, PRESETS, PHOTO_MAX_BYTES, bleedPx, blurPx, dimOpacity, encodeUnder, fitLongSide, parse, presetLook, sameWallpaper, sanitize, serialize, type Wallpaper } from './model';
+import { EMPTY_SLOT, MAX_BLUR_PX, MAX_DIM, NONE, PRESETS, fold, sanitizeSlot, toBody, type Slot, PHOTO_MAX_BYTES, bleedPx, blurPx, dimOpacity, encodeUnder, fitLongSide, parse, presetLook, sameWallpaper, sanitize, serialize, type Wallpaper } from './model';
 import { wpStrings } from './strings';
 
 const w = (o: Partial<Wallpaper>): Wallpaper => ({ kind: 'preset', id: 'sky', blur: 10, dim: 20, pattern: true, ...o });
@@ -78,5 +78,89 @@ describe('photo geometry', () => {
     expect(calls[0]).toEqual([0.8, 1]);
     expect(calls.length).toBeGreaterThan(1);
     await expect(encodeUnder(async () => new Uint8Array(PHOTO_MAX_BYTES + 1))).rejects.toThrow();
+  });
+});
+
+describe('shared wallpaper reducer (ADR-007)', () => {
+  const wire = (id: string, at: number, extra: Record<string, unknown> = {}) => ({ v: 1, t: 'wallpaper', kind: 'preset', id, blur: 10, dim: 20, pattern: true, at, ...extra });
+  const row = (seq: number, sender: string, body: unknown) => ({ seq, sender, body });
+  const run = (rows: ReturnType<typeof row>[], s: Slot = EMPTY_SLOT): Slot => rows.reduce((acc, r) => fold(acc, r).slot, s);
+
+  it('higher seq wins, whoever sent it', () => {
+    const s = run([row(1, 'a', wire('sky', 100)), row(2, 'b', wire('mint', 50))]);
+    expect(s.wp.id).toBe('mint');
+    expect(s.seq).toBe(2);
+    expect(s.lastAt).toEqual({ a: 100, b: 50 });
+  });
+  it('out-of-order arrival converges: a lower seq never replaces a higher one', () => {
+    const rows = [row(1, 'a', wire('sky', 100)), row(2, 'b', wire('mint', 200)), row(3, 'a', wire('sand', 300))];
+    const inOrder = run(rows);
+    const shuffled = run([rows[2]!, rows[0]!, rows[1]!]);
+    expect(shuffled.wp).toEqual(inOrder.wp);
+    expect(shuffled.seq).toBe(3);
+  });
+  it('idempotent: re-applying the same row (or the whole history) changes nothing', () => {
+    const rows = [row(1, 'a', wire('sky', 100)), row(2, 'b', wire('mint', 200))];
+    const once = run(rows);
+    const r = fold(once, rows[1]!);
+    expect(r.applied).toBe(false);
+    expect(r.slot).toBe(once); // the very same object
+    expect(run(rows, once)).toEqual(once);
+  });
+  it('a stale outbox retry (older `at` of the same sender, later seq) is ignored', () => {
+    let s = run([row(1, 'a', wire('sky', 100)), row(2, 'a', wire('mint', 200))]);
+    const r = fold(s, row(3, 'a', wire('sky', 100))); // the first change re-sent late
+    expect(r.applied).toBe(false);
+    s = r.slot;
+    expect(s.wp.id).toBe('mint');
+  });
+  it('a liar with a huge `at` only blocks the liar, not the other person', () => {
+    let s = run([row(1, 'liar', wire('sky', Number.MAX_SAFE_INTEGER))]);
+    expect(fold(s, row(2, 'liar', wire('mint', 5))).applied).toBe(false);
+    const r = fold(s, row(3, 'honest', wire('sand', 1_700_000_000_000)));
+    expect(r.applied).toBe(true);
+    s = r.slot;
+    expect(s.wp.id).toBe('sand');
+  });
+  it('an unknown preset id becomes none (never a CSS value)', () => {
+    const s = run([row(1, 'a', wire('sky', 1)), row(2, 'a', wire('url(javascript:alert(1))', 2))]);
+    expect(s.wp.kind).toBe('none');
+    expect(s.seq).toBe(2);
+  });
+  it('hostile values are clamped / sanitised; a photo kind from the wire is none', () => {
+    const s = run([row(1, 'a', wire('sky', 1, { blur: 9e9, dim: -5, pattern: 'yes' }))]);
+    expect(s.wp).toMatchObject({ kind: 'preset', id: 'sky', blur: 100, dim: 0 });
+    expect(run([row(1, 'a', wire('sky', 1, { kind: 'photo' }))]).wp.kind).toBe('none');
+    for (const bad of [null, 'x', 7, [], {}, wire('sky', -1), wire('sky', 1.5), wire('sky', Number.NaN), { ...wire('sky', 1), at: '5' }]) {
+      expect(fold(EMPTY_SLOT, row(1, 'a', bad)).applied).toBe(false);
+    }
+    expect(fold(EMPTY_SLOT, row(-1, 'a', wire('sky', 1))).applied).toBe(false);
+    expect(fold(EMPTY_SLOT, row(1, '', wire('sky', 1))).applied).toBe(false);
+  });
+  it('no wire string reaches the displayed value: only PRESETS ids survive', () => {
+    const s = run([row(1, 'a', wire('sky', 1, { id: 'sky', extra: '"><script>' }))]);
+    expect(Object.keys(s.wp).sort()).toEqual(['blur', 'dim', 'id', 'kind', 'pattern']);
+    expect(PRESETS.some((p) => p.id === s.wp.id)).toBe(true);
+  });
+  it('fold keeps unrelated fields of the slot (generic over Shared)', () => {
+    const r = fold({ ...EMPTY_SLOT, sentAt: 77 }, row(1, 'a', wire('sky', 1)));
+    expect(r.slot.sentAt).toBe(77);
+  });
+  it('toBody: `at` is max(now, last+1), strictly rising even with a stuck or backwards clock', () => {
+    const w: Wallpaper = { kind: 'preset', id: 'sky', blur: 5, dim: 6, pattern: false };
+    expect(toBody(w, 0, 1000).at).toBe(1000);
+    expect(toBody(w, 1000, 1000).at).toBe(1001);
+    expect(toBody(w, 5000, 1000).at).toBe(5001);
+    expect(toBody(w, 0, 1000)).toEqual({ v: 1, t: 'wallpaper', kind: 'preset', id: 'sky', blur: 5, dim: 6, pattern: false, at: 1000 });
+  });
+  it('toBody: none and photo carry no photo, no id, no effects', () => {
+    expect(toBody(NONE, 0, 1)).toEqual({ v: 1, t: 'wallpaper', kind: 'none', id: '', blur: 0, dim: 0, pattern: false, at: 1 });
+    expect(toBody({ kind: 'photo', id: 'x', blur: 3, dim: 3, pattern: true }, 0, 1).kind).toBe('none');
+  });
+  it('sanitizeSlot repairs a damaged stored slot', () => {
+    expect(sanitizeSlot('junk')).toEqual(EMPTY_SLOT);
+    const s = sanitizeSlot({ wp: { kind: 'photo', id: 'x' }, seq: 1.5, upTo: -3, lastAt: { a: 'x', b: 5 } });
+    expect(s).toMatchObject({ seq: -1, upTo: 0, lastAt: { a: -1, b: 5 } });
+    expect(s.wp.kind).toBe('none');
   });
 });

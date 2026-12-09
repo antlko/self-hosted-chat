@@ -364,12 +364,12 @@ test('8. update flow: a new version switches on by itself, "Update" reloads into
     version = 'v2'; // "deploy"
     await u.page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r?.update()));
     // no tap needed: the worker activates itself, the page (visible, just used) waits for a quiet moment and offers the button
-    await expect(u.page.getByRole('button', { name: 'Update' })).toBeVisible({ timeout: 20_000 });
+    await expect(u.page.getByRole('button', { name: 'Update and reload' })).toBeVisible({ timeout: 20_000 });
     await expect(u.page.getByText('New version ready')).toBeVisible();
     await expect.poll(async () => u.page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => !r?.waiting && !!r?.active))).toBe(true);
     expect(await shells()).toHaveLength(2); // the previous build stays for pages that have not reloaded yet
     const nav = u.page.waitForNavigation({ timeout: 20_000 });
-    await u.page.getByRole('button', { name: 'Update' }).click();
+    await u.page.getByRole('button', { name: 'Update and reload' }).click();
     await nav;
     await controlled(u.page);
     await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible();
@@ -377,8 +377,41 @@ test('8. update flow: a new version switches on by itself, "Update" reloads into
     // the next deploy keeps only the one before it: v1 is gone, v2 (what this page ran) and v3 remain
     version = 'v3';
     await u.page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r?.update()));
-    await expect(u.page.getByRole('button', { name: 'Update' })).toBeVisible({ timeout: 20_000 });
-    await expect.poll(async () => (await shells()).sort()).toEqual([expect.stringMatching(/v2$/), expect.stringMatching(/v3$/)]);
+    // the page has just been reloaded and not touched: this one is applied by itself (no card), see test 10
+    await expect
+      .poll(async () => (await shells().catch(() => [])).sort()) // the page may reload under the poll: try again
+      .toEqual([expect.stringMatching(/v2$/), expect.stringMatching(/v3$/)]);
+  } finally {
+    p.server.closeAllConnections();
+    p.server.close();
+  }
+});
+
+test('10. a new version found right after opening the app is applied by itself, with no button and no card', async ({ browser, stack, browserName }) => {
+  test.skip(browserName === 'webkit', 'covered on chromium; WebKit service-worker update timing is not deterministic in the harness');
+  let version = 'v1';
+  const p = await proxy(stack.url, (orig) => deployed(orig, version));
+  try {
+    const u = await newUser(browser, { ...stack, url: p.url } as Stack, 'Alice');
+    await u.page.goto(`/setup#${stack.setupToken}`);
+    await u.page.getByLabel('Your name').fill('Alice');
+    await u.page.getByRole('button', { name: 'Start' }).click();
+    await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible();
+    await controlled(u.page);
+    version = 'v2'; // "deploy", then the user opens the app again
+    await u.page.reload();
+    const t0 = Date.now();
+    // A page.evaluate that races the automatic reload throws "Execution context was destroyed": that IS the reload happening, so it counts as "old page gone".
+    const reloaded = (e: unknown) => /Execution context was destroyed|navigat/i.test(String(e));
+    await u.page.evaluate(() => ((window as unknown as { __old?: boolean }).__old = true)).catch((e) => { if (!reloaded(e)) throw e; }); // gone after the automatic reload
+    await expect
+      .poll(() => u.page.evaluate(() => (window as unknown as { __old?: boolean }).__old ?? false).catch((e) => { if (reloaded(e)) return false; throw e; }), { timeout: 15_000 })
+      .toBe(false);
+    console.log(`update applied ${Date.now() - t0} ms after the app opened`);
+    await controlled(u.page);
+    await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible();
+    await expect(u.page.getByRole('button', { name: 'Update and reload' })).toHaveCount(0);
+    await expect(u.page.getByText('New version ready')).toHaveCount(0);
   } finally {
     p.server.closeAllConnections();
     p.server.close();
@@ -415,9 +448,9 @@ test('9. a broken deploy changes nothing and the next good one still arrives', a
     await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible(); // still the working version
     version = 'fixed'; // the operator redeploys
     await u.page.evaluate(() => navigator.serviceWorker.getRegistration().then((r) => r?.update()));
-    await expect(u.page.getByRole('button', { name: 'Update' })).toBeVisible({ timeout: 20_000 });
+    await expect(u.page.getByRole('button', { name: 'Update and reload' })).toBeVisible({ timeout: 20_000 });
     const nav = u.page.waitForNavigation({ timeout: 20_000 });
-    await u.page.getByRole('button', { name: 'Update' }).click();
+    await u.page.getByRole('button', { name: 'Update and reload' }).click();
     await nav;
     await controlled(u.page);
     await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible();

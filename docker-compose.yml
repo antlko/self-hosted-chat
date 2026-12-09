@@ -29,7 +29,13 @@ services:
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
       SEND_MB_PER_HOUR: ${SEND_MB_PER_HOUR:-32}
       SEND_BURST_MB: ${SEND_BURST_MB:-16}
-      # Calls: TURN_SECRET is shared with the coturn service (empty = /api/turn answers turn_disabled).
+      # Calls through Cloudflare's managed TURN: NO open ports, no coturn, no DNS record (docs/CALLS.md, "Calls through Cloudflare's TURN").
+      # Both values come from the dashboard (Realtime > TURN Server > create a TURN key); the secret is shown once. When set, they
+      # win over TURN_SECRET and STUN_URLS below. CLOUDFLARE_TURN_TTL: seconds each credential lives, 300..86400 (default 3600).
+      CLOUDFLARE_TURN_KEY_ID: ${CLOUDFLARE_TURN_KEY_ID:-}
+      CLOUDFLARE_TURN_KEY_SECRET: ${CLOUDFLARE_TURN_KEY_SECRET:-}
+      CLOUDFLARE_TURN_TTL: ${CLOUDFLARE_TURN_TTL:-}
+      # Calls with your own coturn: TURN_SECRET is shared with the coturn service (empty = /api/turn answers turn_disabled).
       TURN_SECRET: ${TURN_SECRET:-}
       # Calls without TURN (no ports to open): a public STUN server, e.g. stun:stun.cloudflare.com:3478. Used only while TURN_SECRET is empty.
       STUN_URLS: ${STUN_URLS:-}

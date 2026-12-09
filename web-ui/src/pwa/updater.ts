@@ -8,11 +8,14 @@
  *     flushes on `visibilitychange` finish its write);
  *   - otherwise after the user has been idle for IDLE_MS;
  *   - the "Update" button reloads immediately (the user's own decision, even during a call).
+ * - right after a cold start, before any input, the page reloads at once (nothing to lose yet): FRESH_MS.
  * A loop guard stops automatic reloads that follow each other within LOOP_MS; the button stays.
  */
 export const IDLE_MS = 45_000;
 export const LOOP_MS = 30_000;
 export const TICK_MS = 5_000;
+/** A page this young that the user has not touched yet reloads into the new version immediately. */
+export const FRESH_MS = 10_000;
 /** The app must stay in the background this long before an automatic reload: drafts and sends in flight finish their writes first. */
 export const HIDDEN_MS = 2_000;
 export const LOOP_KEY = 'sw-auto-reload';
@@ -45,7 +48,9 @@ export interface Updater {
 export function createUpdater(d: UpdaterDeps, onPending: (v: boolean) => void = () => undefined): Updater {
   let waiting = false;
   let stopped = false;
-  let lastActivity = d.now();
+  const born = d.now();
+  let lastActivity = born;
+  let touched = false;
   let timer: unknown = null;
   let hiddenAt: number | null = null; // set by visibility() or, for a page that started hidden, by pending()
   let hiddenTimer: unknown = null;
@@ -76,7 +81,7 @@ export function createUpdater(d: UpdaterDeps, onPending: (v: boolean) => void = 
     if (d.now() - lastAuto() < LOOP_MS) return; // looks like a loop: leave it to the button
     if (d.busy()) return;
     const background = d.hidden() && hiddenAt !== null && d.now() - hiddenAt >= HIDDEN_MS;
-    if (background || d.now() - lastActivity >= IDLE_MS) go(true);
+    if (background || d.now() - lastActivity >= IDLE_MS || (!touched && d.now() - born < FRESH_MS)) go(true);
   };
   const arm = (): void => {
     if (timer !== null || stopped) return;
@@ -106,6 +111,7 @@ export function createUpdater(d: UpdaterDeps, onPending: (v: boolean) => void = 
       check();
     },
     activity() {
+      touched = true;
       lastActivity = d.now();
     },
     visibility() {

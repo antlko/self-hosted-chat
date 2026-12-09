@@ -50,5 +50,5 @@ Work-in-progress context (if present): `.agent-context/CURRENT.md`.
   (eslint rule + `engine/internals-usage.test.ts`; the legacy allowlist is `features/calls/host.ts` only).
 - Stdlib `net/http` ServeMux; hand-written SQL; no ORM. Add dependencies only if ARCHITECTURE.md names them.
 - Tests proportional to risk; never weaken, skip or retry a test to get green; waits are condition-based.
-- Initial JS stays <= 110 KB gzip (`npm run check:bundle`).
+- Initial JS stays <= 200 KB gzip (raised from 110 on 2026-12-09 by the owner; still lazy-load anything big) (`npm run check:bundle`).
 - Do not commit or push unless asked. The GHCR owner is the placeholder `antlko`; change it everywhere with `scripts/set-owner.sh <owner>`.

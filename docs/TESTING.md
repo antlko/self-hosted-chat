@@ -66,6 +66,7 @@ The offline behaviour is the part most likely to break and is covered at three l
 |---|---|
 | `sh deploy/test-coturn.sh` check "own address still denied with TURN_ALLOW_SELF_IP" | failed once on a first run, passed on re-run; pre-existing, unrelated to ADR-006 |
 | `calls.spec.ts` "a tampered signalling blob never connects" | flaked 2 of about 12 runs under machine load (once no call dialog for the caller within 15 s, once a `toHaveText` timeout); passed 4/4 repeats and in later full runs |
+| `unread-open.spec.ts` "opens at the first unread message, then at the bottom once read" | `expect(divTop).toBeLessThan(vh / 2)` failed 1 of 18 runs at HEAD v1.6.0 and 1 of 36 on the batch-6 tree (`--repeat-each --workers=3/4`, chromium); same assertion, so pre-existing (not the date pill / list changes); cause not found |
 
 Also covered by `diagnostics.calls.spec.ts` (Settings > Call diagnostics after a real call: end reason, relay protocol, time to first media, Copy via the clipboard, no IPs/candidate/SDP text/ids/client ports, no horizontal overflow at 1280x800 and 390x844, dark and light, screenshots to `E2E_DIAG_SHOTS`). The panel intentionally shows the TURN server's port in the ICE-server row (`turn:udp:<port>`, host stripped); the spec allows exactly that form.
 
@@ -120,7 +121,7 @@ and drops its own database. Targets ([ARCHITECTURE.md](ARCHITECTURE.md) section 
 
 Client engine ([CLIENT-ENGINE.md](CLIENT-ENGINE.md), `engine/perf.test.ts`): ingest of 20,000 messages with real crypto and the sealed store about 5.4 s; loading the latest page 0.8 ms.
 
-Message list ([UX.md](UX.md), `e2e/perf.spec.ts`): 10,000 messages, 4x CPU throttle, 480 flings: frame p50 16.7 ms, p95 16.8 ms, p99 33.4 ms, 26 DOM rows. Initial JS budget: <= 110 KB gzip (`npm run check:bundle`, enforced in CI).
+Message list ([UX.md](UX.md), `e2e/perf.spec.ts`): 10,000 messages, 4x CPU throttle, 480 flings: frame p50 16.7 ms, p95 16.8 ms, p99 33.4 ms, 26 DOM rows. Initial JS budget: <= 200 KB gzip (`npm run check:bundle`, enforced in CI).
 
 ## Members can invite, Join with a link (S20)
 

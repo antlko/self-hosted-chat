@@ -16,6 +16,8 @@ import { picker } from './reactions';
 import { ms } from './strings';
 import { clearSelection, isSelecting, justStarted, pruneSelection, toggleSelect } from './selection';
 
+const loadNote = () => import('../wallpaper/Note'); // one function: Lazy caches the chunk per `load`, so rows re-mounted by scrolling render at once
+
 const PAGE = 40;
 const WINDOW = 80;
 
@@ -158,7 +160,7 @@ export function MessageList({ chat, apiRef, active = true }: { chat: ChatSummary
     };
   }, [chatId]);
 
-  const items = useMemo(() => (messages ? buildItems(messages, { unreadFromKey: unreadFrom }) : []), [messages, unreadFrom]);
+  const items = useMemo(() => (messages ? buildItems(messages, { unreadFromKey: unreadFrom, direct: chat.kind === 'direct' }) : []), [messages, unreadFrom, chat.kind]);
   const names = useMemo(() => new Map(chat.members.map((m) => [m.userId, m.name ?? ''] as const)), [chat.members]);
   const itemsRef = useRef(items);
   itemsRef.current = items;
@@ -332,6 +334,7 @@ export function MessageList({ chat, apiRef, active = true }: { chat: ChatSummary
         render={(it) => {
           if (it.t === 'date') return <div class="date"><span>{dayLabel(it.ts)}</span></div>;
           if (it.t === 'unread') return <div class="unread-div"><span>{t('msg.new')}</span></div>;
+          if (it.msg.kind === 'wallpaper') return <Lazy load={loadNote} pick={(m) => m.WallpaperNote} msg={it.msg} />;
           const sender = chat.kind === 'group' && it.first && !it.msg.outgoing ? names.get(it.msg.senderUserId) || null : null;
           return <Bubble msg={it.msg} first={it.first} last={it.last} fresh={fresh.current.has(it.key)} sender={sender} locale={lang.value} />;
         }}

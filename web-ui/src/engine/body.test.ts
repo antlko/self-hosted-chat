@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decodeBody, encodeBody, MAX_FWD_NAME, normalizeExtras, sanitizeFwdName, type TextBody } from './body';
+import { DELETABLE, decodeBody, encodeBody, MAX_FWD_NAME, normalizeExtras, PREVIEWABLE, previewOf, REACTABLE, sanitizeFwdName, type TextBody } from './body';
 import { enc } from './text';
 
 const ID = '123e4567-e89b-42d3-a456-426614174000';
@@ -159,5 +159,50 @@ describe('normalizeExtras (sending side)', () => {
     const extras = normalizeExtras({ reply: { id: ID, from: 'u', seq: 3 }, fwd: { name: 'Ann' } })!;
     const body: TextBody = { v: 1, t: 'text', text: 'x', ...extras };
     expect(decodeBody(encodeBody(body))).toEqual(body);
+  });
+});
+
+describe('wallpaper body (ADR-007, PROTOCOL 5e)', () => {
+  const ok = { v: 1, t: 'wallpaper', kind: 'preset', id: 'aurora', blur: 20, dim: 40, pattern: true, at: 1_700_000_000_000 };
+  const unknown = { v: 1, t: 'unknown' };
+  it('decodes a valid body exactly and round-trips through encodeBody', () => {
+    expect(parse(ok)).toEqual(ok);
+    expect(decodeBody(encodeBody(ok as never))).toEqual(ok);
+    expect(parse({ ...ok, kind: 'none', id: '' })).toEqual({ ...ok, kind: 'none', id: '' });
+  });
+  it('accepts the boundaries: 0 and 100, id of 16 chars (and a well-formed unknown id), at 0 and MAX_SAFE_INTEGER', () => {
+    expect(parse({ ...ok, blur: 0, dim: 0, at: 0 })).toMatchObject({ t: 'wallpaper', blur: 0, dim: 0, at: 0 });
+    expect(parse({ ...ok, blur: 100, dim: 100, at: Number.MAX_SAFE_INTEGER })).toMatchObject({ blur: 100, dim: 100, at: Number.MAX_SAFE_INTEGER });
+    expect(parse({ ...ok, id: 'x'.repeat(16) })).toMatchObject({ t: 'wallpaper', id: 'x'.repeat(16) });
+  });
+  it('anything structurally wrong is unknown: kinds, types, ranges, floats, missing keys, oversize id', () => {
+    const bad: Record<string, unknown>[] = [
+      { kind: 'photo' }, { kind: 'PRESET' }, { kind: '' }, { kind: 1 }, { kind: undefined },
+      { id: 'x'.repeat(17) }, { id: 5 }, { id: null }, { id: undefined },
+      { blur: -1 }, { blur: 101 }, { blur: 1.5 }, { blur: '5' }, { blur: null }, { blur: undefined },
+      { dim: -1 }, { dim: 101 }, { dim: 0.1 }, { dim: '5' }, { dim: undefined },
+      { pattern: 1 }, { pattern: 'true' }, { pattern: null }, { pattern: undefined },
+      { at: -1 }, { at: 1.5 }, { at: Number.MAX_SAFE_INTEGER + 2 }, { at: 1e300 }, { at: '5' }, { at: null }, { at: undefined },
+    ];
+    for (const b of bad) expect(parse({ ...ok, ...b }), JSON.stringify(b)).toEqual(unknown);
+    // JSON cannot carry NaN / Infinity as numbers: they become null (or the text is invalid) and are rejected all the same
+    expect(parse({ ...ok, at: Number.NaN })).toEqual(unknown);
+    expect(parse({ ...ok, at: Number.POSITIVE_INFINITY })).toEqual(unknown);
+    expect(parse(JSON.stringify(ok).replace('"at":1700000000000', '"at":1e999'))).toEqual(unknown);
+    expect(parse({ v: 1, t: 'wallpaper' })).toEqual(unknown);
+  });
+  it('reads only the seven keys: extra keys (also __proto__) are dropped, nothing is copied wholesale', () => {
+    const raw = JSON.stringify(ok).replace('{', '{"__proto__":{"polluted":1},"constructor":{"x":1},"from":"someone","css":"url(x)",');
+    const got = parse(raw) as unknown as Record<string, unknown>;
+    expect(got).toEqual(ok);
+    expect(Object.keys(got).sort()).toEqual(['at', 'blur', 'dim', 'id', 'kind', 'pattern', 't', 'v']);
+    expect(Object.getPrototypeOf(got)).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+  it('is not previewable, deletable or reactable (weight 0)', () => {
+    expect(PREVIEWABLE.has('wallpaper')).toBe(false);
+    expect(DELETABLE.has('wallpaper')).toBe(false);
+    expect(REACTABLE.has('wallpaper')).toBe(false);
+    expect(previewOf(parse(ok))).toBe('');
   });
 });

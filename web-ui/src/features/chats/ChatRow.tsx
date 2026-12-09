@@ -12,6 +12,8 @@ export interface RowProps {
   chat: ChatSummary;
   selected: boolean;
   locale: string;
+  /** Avatar-only rail: the name is the accessible name and the tooltip. */
+  rail?: boolean;
 }
 
 export function previewOf(c: ChatSummary): string {
@@ -24,17 +26,22 @@ export function previewOf(c: ChatSummary): string {
   return lm.preview;
 }
 
-function RowView({ chat, selected }: RowProps) {
+function RowView({ chat, selected, rail }: RowProps) {
   const title = chat.title ?? t('chats.untitled');
   const peer = chat.kind === 'direct' ? chat.members.find((m) => !m.self && !m.left) : undefined;
   const lm = chat.lastMessage;
   const preview = previewOf(chat);
   const showDraft = !!chat.draft && !selected && !chat.waitingForJoin;
   const gestures = useRowGestures(chat);
+  const badge = chat.unread > 0 && (
+    <span class="badge" aria-label={String(chat.unread)}>
+      {chat.unread > 99 ? '99+' : chat.unread}
+    </span>
+  );
   return (
-    <a class={`row${selected ? ' selected' : ''}`} href={chatPath(chat.chatId)} aria-current={selected ? 'page' : undefined} data-chat={chat.chatId} {...gestures}>
+    <a class={`row${rail ? ' rail-row' : ''}${selected ? ' selected' : ''}`} href={chatPath(chat.chatId)} aria-current={selected ? 'page' : undefined} aria-label={rail ? (chat.unread ? `${title}, ${t('chat.unread')}: ${chat.unread}` : title) : undefined} title={rail ? title : undefined} data-chat={chat.chatId} {...gestures}>
       <PresenceAvatar peerId={peer?.userId} id={chat.chatId} name={title} src={peer ? avatarSrc(peer.userId, chat.avatar, chat.avatarKey) : undefined} />
-      <span class="row-main">
+      {rail ? badge : <span class="row-main">
         <span class="row-top">
           <span class="row-title"><bdi>{title}</bdi></span>
           <span class="row-meta">
@@ -53,18 +60,14 @@ function RowView({ chat, selected }: RowProps) {
               <bdi>{preview}</bdi>
             )}
           </span>
-          {chat.unread > 0 && (
-            <span class="badge" aria-label={String(chat.unread)}>
-              {chat.unread > 99 ? '99+' : chat.unread}
-            </span>
-          )}
+          {badge}
         </span>
-      </span>
+      </span>}
     </a>
   );
 }
 
-export const ChatRow = memo(RowView, (a, b) => a.chat === b.chat && a.selected === b.selected && a.locale === b.locale);
+export const ChatRow = memo(RowView, (a, b) => a.chat === b.chat && a.selected === b.selected && a.locale === b.locale && a.rail === b.rail);
 
 export function onRowClick(e: MouseEvent): void {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

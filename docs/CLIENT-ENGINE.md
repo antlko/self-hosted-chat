@@ -348,6 +348,15 @@ The picture is processed in `features/profile/avatarImage.ts` (lazy chunk with t
 
 `MessageView.body` of text/photo/file/voice carries the validated `reply` / `fwd` when present. The chat-list preview and the search index use the message's own text only (never the quote or the forward name). The UI side lives in `features/messages/{reply,Quote,ReplyBar,forward,forwardMedia}`: pending reply per chat in memory (a signal above the Composer), swipe-right and menu "Reply", jump-to-original in `MessageList` (loads the older gap in pages of 500, at most 12 pages, then scrolls and flashes), forward picker (full-screen overlay, archived chats last, closed chats not offered, chats waiting for a key-change decision disabled) and `forwardMedia` (download+decrypt once, re-encrypt per target with a new key through `media/send.ts::Sender`, attachments over 64 MiB are not forwardable).
 
+### Shared wallpaper row (ADR-007)
+| Method | Semantics |
+|---|---|
+| `enqueueBody(chatId, {v:1, t:'wallpaper', kind, id, blur, dim, pattern, at})` -> `clientMsgId` | Sends a `WallpaperBody` (type exported from `engine/index.ts`; wire rules and bounds: PROTOCOL.md 5e). No whitelist: any `MessageBody` is queued; the caller must build a valid one (the receiver rejects the rest as `unknown`). Same outbox rules as text: persisted before sending, resent byte-for-byte, `PASSIVE_TAB` / `CHAT_CLOSED` / `KEY_CHANGE_BLOCKED` thrown. |
+| `retrySend(clientMsgId)` / `discardFailed(clientMsgId)` | A refused wallpaper item becomes `status: 'failed'` with `failure` (as for text); retry re-queues the same sealed item. |
+| `stored` event, `loadLatest` / `loadBefore` | Incoming and own rows arrive as `MessageView` / `StoredBatch` entries with `kind: 'wallpaper'`, `body` the decoded `WallpaperBody`, `senderUserId` the author (decrypted, ascending by seq; own rows once sequenced). A queued own row is also listed (`status: 'pending'`, `seq: null`). Malformed bodies arrive as `kind: 'unknown'`. |
+
+The kind has weight 0 (not in `PREVIEWABLE` / `DELETABLE`): it never changes `unread`, `lastMessage`, `lastActivityTs`, the archive state or notifications; `deleteMessagesForEveryone` -> `not-deletable`, `setReaction` -> `not-reactable`. The feature (`features/wallpaper`) owns the shared value and the ordering rule (PROTOCOL.md 5e); the engine only transports and lists the row.
+
 ### Deleting messages
 | Method | Semantics |
 |---|---|

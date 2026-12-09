@@ -11,7 +11,9 @@ import { listHeaderExtras } from '../../ui/extensions';
 import { settingsItems } from '../settings/slots';
 import { InstallRow } from './InstallRow';
 import { NotificationsRow } from './NotificationsRow';
-import { UpdateBar } from './UpdateBar';
+import { overlays } from '../../ui/overlays';
+import { sendViews } from '../../media/sendstate';
+import { UpdateBar, watchUpdate } from './UpdateBar';
 import './notifications.css';
 
 settingsItems.register('notifications', 30, NotificationsRow);
@@ -20,6 +22,9 @@ listHeaderExtras.register('update', 5, UpdateBar);
 initPwa();
 // first run / sign-in / restore / move flows keep unsaved input: a silent update waits for them
 registerBusy(() => boot.peek() === 'onboarding' || boot.peek() === 'busy');
+// nor an upload in flight or an open layer (viewer, picker, the update card itself)
+registerBusy(() => sendViews.peek().length > 0 || overlays.peek().length > 0);
+watchUpdate();
 
 const hooked = new WeakSet<object>();
 effect(() => {

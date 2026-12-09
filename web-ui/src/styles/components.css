@@ -36,7 +36,7 @@
 .rows {
   list-style: none;
   margin: 0;
-  padding: 6px;
+  padding: 0;
   padding-block-end: 88px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -52,8 +52,8 @@
   align-items: center;
   gap: 12px;
   min-block-size: 72px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  padding: 10px 16px;
+  border-radius: 0;
   color: var(--text);
   text-decoration: none;
   transition: background-color var(--dur-fast);
@@ -104,6 +104,10 @@
   .row:hover:not(.selected) {
     background: var(--hover);
   }
+}
+.row:focus-visible {
+  outline-offset: -2px;
+  border-radius: 0;
 }
 .row.selected {
   background: var(--sel);
@@ -300,6 +304,9 @@ h4.section .hint {
   flex-direction: column;
   justify-content: flex-end;
   padding-block: 6px;
+  /* the rows' glide / slide-in is a transform: its overflow must not extend the scroll range (it would shrink back while animating, the browser
+     clamps scrollTop and fires scroll events that close an open message menu). The list's own box is the visible edge anyway. */
+  overflow-y: clip;
 }
 .vl-inner > * {
   flex: none;
@@ -317,6 +324,33 @@ h4.section .hint {
 .vl-row.vl-hdr {
   content-visibility: visible;
   overflow-anchor: none;
+}
+/* floating day pill while the user scrolls (VirtualList): over the list, never takes a click, below the jump button and every menu */
+.vl-float {
+  position: absolute;
+  inset-block-start: 8px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 4;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  transition: opacity 250ms var(--ease);
+  background: var(--pill);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+  padding: 3px 12px;
+  border-radius: 12px;
+  white-space: nowrap;
+}
+.vl-float.on {
+  opacity: 1;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vl-float {
+    transition: none;
+  }
 }
 .date {
   display: flex;
