@@ -5,6 +5,9 @@ Status: accepted for implementation 2026-12-09 (adviser memo, Opus; user confirm
 ## Decision
 One new sealed body kind `wallpaper`, carrying only a preset id and effects (no photo on the wire). Sent through the normal outbox (`engine.enqueueBody`). Stored as an ordinary row with weight 0 (listed in history, drawn as a centred service line, not previewable, not deletable, not reactable, no unread/preview/bump/notification). The shared value lives in the wallpaper FEATURE (its own sealed IndexedDB), not in the engine. Engine change = decoder + 3 tiny initial-bundle hooks only. Direct chats only (groups out of scope). Custom photos stay "for me only" (a later ADR may add `kind:"photo"` + media).
 
+## Update 2026-12-10 (owner request)
+A background change must look like a new message in the chat list. The kind is now in `PREVIEWABLE`: one unread, `lastMessage` of kind `wallpaper` (the row shows "Chat background changed" or, for my own change, "You changed the chat background"), activity bump, an archived chat returns, local notifications follow the unread count. Still not deletable, not reactable, not searched. Known edge: the kind is meant for direct chats; a group member who sends one anyway would add an unread and a list line for a row the group UI does not draw (opening the chat clears it).
+
 ## Wire (PROTOCOL.md new section 5e; no server/schema/crypto change)
 `{"v":1,"t":"wallpaper","kind":"preset"|"none","id":"<preset id or ''>","blur":0..100,"dim":0..100,"pattern":bool,"at":<int ms>}`
 - No `from`: the author is the envelope-authenticated senderUserId. Chat-wide, no target message.

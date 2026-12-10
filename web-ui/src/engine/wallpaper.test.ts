@@ -39,8 +39,8 @@ async function setup() {
   return { e, be, chatId, a, ctx, feed, list, stored };
 }
 
-describe('receiving a wallpaper row (weight 0)', () => {
-  it('is listed and carried by `stored` with the envelope sender; unread, preview, activity, archive stay untouched', async () => {
+describe('receiving a wallpaper row (a new message in the chat list)', () => {
+  it('is listed and carried by `stored` with the envelope sender, and counts like a new message: unread, preview, activity, archived chat returns', async () => {
     const s = await setup();
     const m1 = await s.a.seal('hello', 1);
     await s.feed(m1);
@@ -49,10 +49,10 @@ describe('receiving a wallpaper row (weight 0)', () => {
     const w = await s.a.seal({ ...WP }, 2);
     await s.feed(w);
     const after = s.e.getChat(s.chatId)!;
-    expect(after.unread).toBe(before.unread);
-    expect(after.lastMessage).toEqual(before.lastMessage);
-    expect(after.lastActivityTs).toBe(before.lastActivityTs);
-    expect(after.archived).toBe(true); // not brought back
+    expect(after.unread).toBe(before.unread + 1);
+    expect(after.lastMessage).toMatchObject({ kind: 'wallpaper', preview: '', outgoing: false });
+    expect(after.lastActivityTs).toBeGreaterThanOrEqual(before.lastActivityTs);
+    expect(after.archived).toBe(false); // a new message brings the chat back
     const rows = await s.list();
     expect(rows.map((m) => m.kind)).toEqual(['text', 'wallpaper']);
     expect(rows[1]).toMatchObject({ seq: 2, clientMsgId: w.clientMsgId, senderUserId: s.a.userId, outgoing: false, state: 'ok', body: WP });
@@ -61,13 +61,13 @@ describe('receiving a wallpaper row (weight 0)', () => {
     await s.e.stop();
   });
 
-  it('an unread chat: the row adds no unread and a malformed one is listed as unknown (never hidden)', async () => {
+  it('an unread chat: a valid row adds one unread, a malformed one is listed as unknown (never hidden) and adds none', async () => {
     const s = await setup();
     await s.feed(await s.a.seal('one', 1));
     expect(s.e.getChat(s.chatId)!.unread).toBe(1);
     await s.feed(await s.a.seal({ ...WP }, 2), await s.a.seal({ ...WP, blur: 500 } as never, 3));
-    expect(s.e.getChat(s.chatId)!.unread).toBe(1);
-    expect(s.e.getChat(s.chatId)!.lastMessage?.preview).toBe('one');
+    expect(s.e.getChat(s.chatId)!.unread).toBe(2);
+    expect(s.e.getChat(s.chatId)!.lastMessage).toMatchObject({ kind: 'wallpaper' });
     expect((await s.list()).map((m) => m.kind)).toEqual(['text', 'wallpaper', 'unknown']);
     await s.e.stop();
   });
@@ -82,24 +82,24 @@ describe('receiving a wallpaper row (weight 0)', () => {
     await s.e.stop();
   });
 
-  it('local notifications: the engine has no per-message notification path; the only consumers are the `stored` event and onMessagesStored, which carry the row without an unread weight', async () => {
+  it('the unread count is what the app notifies on: a background change raises it by one', async () => {
     const s = await setup();
     await s.feed(await s.a.seal({ ...WP }, 1));
-    expect(s.e.getChat(s.chatId)!.unread).toBe(0); // the unread count is what the app notifies on
-    expect(s.e.getChat(s.chatId)!.lastMessage).toBeNull();
+    expect(s.e.getChat(s.chatId)!.unread).toBe(1);
+    expect(s.e.getChat(s.chatId)!.lastMessage).toMatchObject({ kind: 'wallpaper' });
     await s.e.stop();
   });
 });
 
 describe('sending a wallpaper row (public facade)', () => {
-  it('enqueueBody returns the clientMsgId, the row is not a preview, is sent, and shows as an own `wallpaper` row', async () => {
+  it('enqueueBody returns the clientMsgId, the row is the last message of the chat list (preview), is sent, never unread for the sender, and shows as an own `wallpaper` row', async () => {
     const s = await setup();
     const id = await s.e.enqueueBody(s.chatId, { ...WP });
     expect(id).toMatch(/^[0-9a-f-]{36}$/);
     await until('acked', async () => (await s.ctx.store.listOutbox()).length === 0);
     const row = (await s.list()).find((m) => m.clientMsgId === id)!;
     expect(row).toMatchObject({ kind: 'wallpaper', outgoing: true, senderUserId: s.e.me.userId, body: WP });
-    expect(s.e.getChat(s.chatId)!.lastMessage).toBeNull();
+    expect(s.e.getChat(s.chatId)!.lastMessage).toMatchObject({ kind: 'wallpaper', outgoing: true });
     expect(s.e.getChat(s.chatId)!.unread).toBe(0);
     await s.e.stop();
   });

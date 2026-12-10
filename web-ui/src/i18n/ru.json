@@ -102,6 +102,8 @@
   "msg.waiting": "Ожидание ключа",
   "msg.unsupported": "Пока не поддерживается",
   "msg.call": "Звонок",
+  "msg.wallpaper": "Фон чата изменён",
+  "msg.wallpaperMine": "Вы изменили фон чата",
   "msg.photo": "Фото",
   "msg.voice": "Голосовое сообщение",
   "msg.deleted": "Сообщение удалено",

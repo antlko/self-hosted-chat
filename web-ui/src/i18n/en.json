@@ -102,6 +102,8 @@
   "msg.waiting": "Waiting for key",
   "msg.unsupported": "Not supported yet",
   "msg.call": "Call",
+  "msg.wallpaper": "Chat background changed",
+  "msg.wallpaperMine": "You changed the chat background",
   "msg.photo": "Photo",
   "msg.voice": "Voice message",
   "msg.deleted": "Message deleted",

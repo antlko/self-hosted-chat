@@ -356,7 +356,7 @@ The picture is processed in `features/profile/avatarImage.ts` (lazy chunk with t
 | `retrySend(clientMsgId)` / `discardFailed(clientMsgId)` | A refused wallpaper item becomes `status: 'failed'` with `failure` (as for text); retry re-queues the same sealed item. |
 | `stored` event, `loadLatest` / `loadBefore` | Incoming and own rows arrive as `MessageView` / `StoredBatch` entries with `kind: 'wallpaper'`, `body` the decoded `WallpaperBody`, `senderUserId` the author (decrypted, ascending by seq; own rows once sequenced). A queued own row is also listed (`status: 'pending'`, `seq: null`). Malformed bodies arrive as `kind: 'unknown'`. |
 
-The kind has weight 0 (not in `PREVIEWABLE` / `DELETABLE`): it never changes `unread`, `lastMessage`, `lastActivityTs`, the archive state or notifications; `deleteMessagesForEveryone` -> `not-deletable`, `setReaction` -> `not-reactable`. The feature (`features/wallpaper`) owns the shared value and the ordering rule (PROTOCOL.md 5e); the engine only transports and lists the row.
+Since 2026-12-10 the kind is in `PREVIEWABLE` (weight 1, like a call) but not in `DELETABLE`: an incoming change raises `unread` by one, becomes `lastMessage` (`kind: 'wallpaper'`, empty `preview`; the list shows a localized line), bumps `lastActivityTs` and brings an archived chat back, so it reads like a new message in the chat list; my own change is the preview with `outgoing: true` and never unread; `deleteMessagesForEveryone` -> `not-deletable`, `setReaction` -> `not-reactable`. The feature (`features/wallpaper`) owns the shared value and the ordering rule (PROTOCOL.md 5e); the engine only transports and lists the row.
 
 ### Deleting messages
 | Method | Semantics |

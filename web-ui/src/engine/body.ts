@@ -175,8 +175,8 @@ export interface UnknownBody {
 export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | PhotoBody | FileBody | VoiceBody | DeleteBody | ReactionBody | WallpaperBody | UnknownBody;
 export type MessageKind = MessageBody['t'];
 
-/** Kinds that count for unread badges and last-message previews. */
-export const PREVIEWABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'call']);
+/** Kinds that count for unread badges and last-message previews. A shared background change counts too (2026-12-10): it reads like a new message in the chat list. */
+export const PREVIEWABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'call', 'wallpaper']);
 
 /** Kinds a user can delete (text and attachments). Calls, meta, profile, member_add, delete are protocol/system messages. */
 export const DELETABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice']);

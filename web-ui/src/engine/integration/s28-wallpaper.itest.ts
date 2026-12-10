@@ -11,7 +11,7 @@ describe.skipIf(!!skipReason())('S28: shared wallpaper body, direct chat', () =>
     await server?.stop();
   });
 
-  it('A sends wallpaper bodies; B receives them through `stored` in order; unread and preview are unchanged; the sender is the envelope sender', async () => {
+  it('A sends wallpaper bodies; B receives them through `stored` in order; each counts as a new message in the chat list; the sender is the envelope sender', async () => {
     const a = await makeClient(server, { name: 'A' });
     const b = await makeClient(server, { name: 'B' });
     const chatId = await pair(server, a, b);
@@ -50,13 +50,13 @@ describe.skipIf(!!skipReason())('S28: shared wallpaper body, direct chat', () =>
     expect(wallStored.map((x) => x.seq)).toEqual(rowsB.map((m) => m.seq));
     expect(wallStored.every((x) => x.sender === a.engine.me.userId)).toBe(true);
 
-    // weight 0: unread, preview and activity of B untouched
+    // like a new message: B gets two more unread and the preview; A's own changes are the preview but never unread
     const after = b.chat(chatId);
-    expect(after.unread).toBe(base.unread);
-    expect(after.lastMessage).toEqual(base.lastMessage);
-    expect(after.lastActivityTs).toBe(base.lastActivityTs);
-    expect(after.lastMessage?.kind).toBe('text');
-    expect(a.chat(chatId).lastMessage?.kind).toBe('text');
+    expect(after.unread).toBe(base.unread + 2);
+    expect(after.lastMessage?.kind).toBe('wallpaper');
+    expect(after.lastActivityTs).toBeGreaterThanOrEqual(base.lastActivityTs);
+    expect(a.chat(chatId).lastMessage).toMatchObject({ kind: 'wallpaper', outgoing: true });
+    expect(a.chat(chatId).unread).toBe(0);
 
     // not deletable, not reactable
     expect(await b.engine.deleteMessagesForEveryone(chatId, [id1])).toMatchObject([{ outcome: 'not-deletable' }]);

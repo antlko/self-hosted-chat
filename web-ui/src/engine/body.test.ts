@@ -199,8 +199,8 @@ describe('wallpaper body (ADR-007, PROTOCOL 5e)', () => {
     expect(Object.getPrototypeOf(got)).toBe(Object.prototype);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
-  it('is not previewable, deletable or reactable (weight 0)', () => {
-    expect(PREVIEWABLE.has('wallpaper')).toBe(false);
+  it('is previewable (a new-message line in the chat list) but not deletable or reactable', () => {
+    expect(PREVIEWABLE.has('wallpaper')).toBe(true);
     expect(DELETABLE.has('wallpaper')).toBe(false);
     expect(REACTABLE.has('wallpaper')).toBe(false);
     expect(previewOf(parse(ok))).toBe('');
