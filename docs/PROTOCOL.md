@@ -80,6 +80,9 @@ Plaintext body (inside the sealed envelope, no crypto change; the server stays b
 * **Old clients** decode `wallpaper` as `unknown` and show an "Unsupported message" row (not hidden, as for reactions) and miss the background change.
 * **Not guaranteed.** Direct chats only in the UI (group rows are ignored by the feature). Delivery is as reliable as any message but the value is not authoritative history: messages do not move to a new device or restore, so the shared background starts at the default there until the next change. Nothing stops a member from sending any value within the bounds; it only affects how that chat looks.
 
+### 5f. Body kind `xfer` (direct transfer offer)
+`{v:1, t:'xfer', xferId, key, name, size}`: `xferId` 8..40 chars `[A-Za-z0-9_-]` (the relay call id of an attempt is `xf:` + `xferId` + `.` + an 8..16 char attempt tag chosen by the accepting side, <= 64 chars in all), `key` 43 chars base64url (32 bytes, seals the signalling like a call key), `name` 1..255 chars, `size` integer 0..2^53-1 (bytes). Anything malformed decodes as `unknown`. Weight 1 (unread, preview "Direct transfer: <name>", activity), deletable for everyone and reactable like a file. The transfer itself is not part of the message layer (docs/TRANSFER.md). Old clients show it as an unsupported message.
+
 ### 5b. Optional body fields `reply` and `fwd` (text, photo, file, voice)
 Plaintext body fields, inside the sealed envelope (no crypto change, the server stays blind and unchanged):
 ```

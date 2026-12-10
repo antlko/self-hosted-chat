@@ -17,7 +17,7 @@ class FakeServer {
   complete = new Set<string>();
   posts: { offset: number; len: number }[] = [];
   deletes: string[] = [];
-  failNext: Array<'network' | 500 | 429 | 413 | 404 | 'quota' | 'drop-after'> = [];
+  failNext: Array<'network' | 500 | 429 | 413 | 404 | 'quota' | 'daily' | 'busy' | 'storage' | 'expired' | 'drop-after'> = [];
   offline = false;
 
   fetch = async (url: string, init?: RequestInit): Promise<Response> => {
@@ -40,6 +40,10 @@ class FakeServer {
     if (f === 413) return j(413, { error: 'too_large' });
     if (f === 'quota') return j(413, { error: 'quota_exceeded' });
     if (f === 404) return j(404, { error: 'not_found' });
+    if (f === 'daily') return j(413, { error: 'daily_limit_exceeded', resetAt: '2026-12-11T10:00:00Z' });
+    if (f === 'busy') return j(429, { error: 'too_many_big' });
+    if (f === 'storage') return j(507, { error: 'insufficient_storage' });
+    if (f === 'expired') return j(410, { error: 'expired' });
     const id = u.searchParams.get('id')!;
     const offset = Number(u.searchParams.get('offset'));
     const total = Number(u.searchParams.get('total'));
@@ -217,5 +221,38 @@ describe('uploader', () => {
     expect(job.state).toBe('canceled');
     expect(s.deletes).toEqual([`/api/media/${m.params.mediaId}`]);
     expect(await job.start()).toBe('canceled');
+  });
+});
+
+describe('big files', () => {
+  it('the new server answers map to their own, non-retried errors', async () => {
+    for (const [f, code] of [
+      ['daily', 'daily'],
+      ['busy', 'busy'],
+      ['storage', 'storage'],
+      ['expired', 'expired'],
+    ] as const) {
+      const s = new FakeServer();
+      s.failNext = [f];
+      const job = new UploadJob(mk(10).params, deps(s));
+      expect(await job.start()).toBe('failed');
+      expect(job.error).toBe(code);
+      expect(job.attempts).toBe(1); // no blind retry of a budget or disk problem
+    }
+  });
+
+  it('a file over the small cap goes in ~7.5 MiB segments, a small one in ~1 MiB segments (same bytes either way)', async () => {
+    const size = 2 * 1024 * 1024 + 17;
+    const big = mk(size);
+    const s1 = new FakeServer();
+    const j1 = new UploadJob({ ...big.params, bigFrom: 1024 * 1024 }, deps(s1));
+    expect(await j1.start()).toBe('done');
+    const small = new FakeServer();
+    const j2 = new UploadJob({ ...big.params, mediaId: '11111111-2222-4333-8444-555555555556', bigFrom: 100 * 1024 * 1024 }, deps(small));
+    expect(await j2.start()).toBe('done');
+    expect(s1.posts.length).toBe(1); // ~2 MiB fits one big segment
+    expect(small.posts.length).toBeGreaterThanOrEqual(2);
+    expect(Math.max(...s1.posts.map((p) => p.len))).toBeLessThanOrEqual(8 * 1024 * 1024);
+    expect(j1.result!.ctSha256).toBe(j2.result!.ctSha256);
   });
 });

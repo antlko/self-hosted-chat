@@ -1,10 +1,14 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
+import { chats } from '../../app/state';
+import { toast } from '../../app/toast';
 import { t } from '../../i18n';
 import { sendViews, type SendView } from '../../media/sendstate';
-import { Ring, IconAttach, IconFileDoc, IconImage, IconMic, IconRetry } from './icons';
+import { loadXfer } from '../transfer/loader';
+import { ttlHours, uploadErrorKey } from '../../media/limits';
+import { Ring, IconAttach, IconTransfer, IconFileDoc, IconImage, IconMic, IconRetry } from './icons';
 import { IconClose } from '../../ui/Icons';
 
-type Mode = 'photo' | 'file';
+type Mode = 'photo' | 'file' | 'xfer';
 
 const imageFiles = (l: FileList | DataTransferItemList | File[] | null | undefined): File[] => {
   const out: File[] = [];
@@ -21,15 +25,28 @@ export function Attach({ chatId }: { chatId: string; hasText: boolean }) {
   const [open, setOpen] = useState(false);
   const photoIn = useRef<HTMLInputElement>(null);
   const fileIn = useRef<HTMLInputElement>(null);
+  const xferIn = useRef<HTMLInputElement>(null);
   const root = useRef<HTMLDivElement>(null);
 
-  const launch = (files: File[], mode: Mode) => {
+  // direct transfer: only in an active 1:1 chat, and only where the browser has WebRTC
+  const chat = chats.value.find((c) => c.chatId === chatId);
+  const peer = chat?.kind === 'direct' && chat.state === 'active' && chat.blockedBy.length === 0 ? chat.members.find((m) => !m.self && !m.left) : undefined;
+  const canXfer = !!peer && typeof RTCPeerConnection !== 'undefined' && globalThis.isSecureContext !== false;
+  const offerDirect = (files: File[]) => {
+    if (!peer || !files.length) return;
+    void loadXfer()
+      .then(async (r) => {
+        for (const f of files.slice(0, 5)) await r.offerFile(chatId, peer.userId, f);
+      })
+      .catch(() => toast(t('xfer.offline')));
+  };
+  const launch = (files: File[], mode: 'photo' | 'file') => {
     if (!files.length) return;
     void import('./Preview').then((m) => m.openPreview({ chatId, files, mode }));
   };
   const choose = (mode: Mode) => {
     setOpen(false);
-    (mode === 'photo' ? photoIn : fileIn).current?.click(); // inside the tap: required by iOS
+    (mode === 'photo' ? photoIn : mode === 'file' ? fileIn : xferIn).current?.click(); // inside the tap: required by iOS
   };
 
   useEffect(() => {
@@ -89,6 +106,12 @@ export function Attach({ chatId }: { chatId: string; hasText: boolean }) {
             <IconFileDoc />
             <span>{t('media.file')}</span>
           </button>
+          {canXfer && (
+            <button type="button" role="menuitem" class="sheet-item" title={t('xfer.menuHint')} onClick={() => choose('xfer')}>
+              <IconTransfer />
+              <span>{t('xfer.menu')}</span>
+            </button>
+          )}
         </div>
       )}
       <input ref={photoIn} type="file" accept="image/*" multiple hidden tabIndex={-1} onChange={(e) => {
@@ -99,6 +122,11 @@ export function Attach({ chatId }: { chatId: string; hasText: boolean }) {
       <input ref={fileIn} type="file" multiple hidden tabIndex={-1} onChange={(e) => {
         const el = e.currentTarget as HTMLInputElement;
         launch(Array.from(el.files ?? []), 'file');
+        el.value = '';
+      }} />
+      <input ref={xferIn} type="file" multiple hidden tabIndex={-1} onChange={(e) => {
+        const el = e.currentTarget as HTMLInputElement;
+        offerDirect(Array.from(el.files ?? []));
         el.value = '';
       }} />
       {mine.length > 0 && (
@@ -122,6 +150,8 @@ function Chip({ v }: { v: SendView }) {
         {v.count > 1 && <b class="chip-n">{v.count}</b>}
       </span>
       {v.name && <span class="chip-name">{v.name}</span>}
+      {(failed || v.state === 'waiting') && uploadErrorKey(v.error) && <span class="chip-err" role="alert">{t(uploadErrorKey(v.error)!)}</span>}
+      {v.big && !failed && <span class="chip-big">{t('media.bigKept', { h: String(ttlHours()) })}</span>}
       {failed && (
         <button type="button" class="icon-btn chip-btn" aria-label={t('media.retry')} onClick={v.retry}>
           <IconRetry />

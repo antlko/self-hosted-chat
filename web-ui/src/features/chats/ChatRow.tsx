@@ -22,6 +22,7 @@ export function previewOf(c: ChatSummary): string {
   if (!lm) return '';
   if (lm.kind === 'call') return t('msg.call');
   if (lm.kind === 'wallpaper') return t(lm.outgoing ? 'msg.wallpaperMine' : 'msg.wallpaper');
+  if (lm.kind === 'xfer') return t('msg.xfer', { name: lm.preview });
   if (lm.kind === 'photo') return lm.preview || t('msg.photo');
   if (lm.kind === 'voice') return `\u{1F3A4} ${t('msg.voice')}${lm.preview ? ` ${lm.preview}` : ''}`;
   return lm.preview;

@@ -6,7 +6,7 @@ import type { CallMessage } from '../../calls/manager';
 import type { CallState } from '../../calls/types';
 import { registerBusy } from '../../pwa/busy';
 import { openOverlay } from '../../ui/overlays';
-import { attachRemote, prepareAudio, releaseAudio, setCallActive } from './audio';
+import { attachRemote, prepareAudio, releaseAudio, resumeAudio, setCallActive, setNowPlaying } from './audio';
 import { bannerAction, callBanner, type BannerInfo } from './banner';
 import { CallScreen, END_TEXT } from './CallScreen';
 import { callState, manager, resetManager } from './core';
@@ -90,6 +90,20 @@ function wire(): void {
     if (document.visibilityState === 'visible') {
       manager().networkChanged();
       manager().onVisible();
+      resumeAudio(); // iOS pauses the sound while the page is in the background
+    }
+  });
+  // a window that gets the focus back after another app was in front (some phones do not fire visibilitychange for that)
+  addEventListener('focus', () => {
+    if (alive(callState.peek().phase)) {
+      manager().onVisible();
+      resumeAudio();
+    }
+  });
+  addEventListener('pageshow', () => {
+    if (alive(callState.peek().phase)) {
+      manager().onVisible();
+      resumeAudio();
     }
   });
   effect(() => {
@@ -106,6 +120,7 @@ function wire(): void {
     else stopTone();
     // remote sound is owned here, not by the call screen: it keeps playing while the screen is closed
     setCallActive(active);
+    setNowPlaying(active ? ct(s.video ? 'video' : 'audio') : null);
     if (!active) releaseAudio();
     else if (s.remoteStream) attachRemote(s.remoteStream);
     if (!active) screenOff.value = false;

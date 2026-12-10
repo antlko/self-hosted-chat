@@ -17,6 +17,7 @@ Work-in-progress context (if present): `.agent-context/CURRENT.md`.
 | Photos, files, voice, purge rules | `docs/MEDIA.md` |
 | Search index (encrypted LSM), measurements | `docs/SEARCH.md`, `docs/decisions/ADR-002-search.md` |
 | Calls, coturn, firewall, TURN over 443 | `docs/CALLS.md` |
+| Direct (peer-to-peer) file transfer | `docs/TRANSFER.md`, `docs/decisions/ADR-012-direct-transfer-big-files.md` |
 | Service worker, offline shell, Web Push, honest limits | `docs/PUSH.md` |
 | Local store decision | `docs/decisions/ADR-001-local-store.md` |
 | Threat model, metadata, operator checklist, reporting | `docs/SECURITY.md` |

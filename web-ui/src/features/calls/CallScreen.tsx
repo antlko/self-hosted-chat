@@ -4,7 +4,7 @@ import { chats } from '../../app/state';
 import type { EndReason } from '../../calls/types';
 import { Avatar } from '../../ui/Avatar';
 import { callState, manager } from './core';
-import { audioBlocked, canPickSink, loud, prepareAudio, retryAudio, setLoud, setSink } from './audio';
+import { audioBlocked, canPickSink, loud, prepareAudio, retryAudio, setLoud, setSink, setVolume, volume } from './audio';
 import { IconCamOff, IconFlip, IconHangup, IconLoud, IconMic, IconMicOff, IconMoon, IconPhone, IconSpeaker, IconVideo } from './icons';
 import { ScreenOffLayer, screenOff } from './screenoff';
 import { openCallInfo } from './CallInfo';
@@ -112,6 +112,7 @@ export function CallScreen() {
         </button>
       )}
       {blocked && <div class="call-tap">{ct('tapSound')}</div>}
+      {(s.phase === 'connecting' || s.phase === 'active' || s.phase === 'reconnecting') && <VolumeSlider />}
       {s.video && s.localStream && !ending && <LocalPreview video={local} mirrored={s.facing === 'user'} off={s.cameraOff} />}
       {s.phase === 'incoming' ? (
         <div class="call-bar two">
@@ -169,6 +170,31 @@ function RoundButton(p: { cls: string; label: string; onClick: () => void; press
     <button type="button" class={`call-btn ${p.cls}`} aria-label={p.label} aria-pressed={p.pressed} onClick={(e) => (e.stopPropagation(), p.onClick())}>
       {p.children}
     </button>
+  );
+}
+
+/**
+ * Own volume of the other person's voice. iPhones give a web page neither the earpiece nor a volume handle (the loudspeaker is what
+ * a browser gets), so the level is applied in the app (a gain node); see ./audio.
+ */
+function VolumeSlider() {
+  const v = Math.round(volume.value * 100);
+  return (
+    <div class="call-volume" onClick={(e) => e.stopPropagation()}>
+      <IconSpeaker />
+      <input
+        type="range"
+        min={0}
+        max={100}
+        step={5}
+        value={v}
+        aria-label={ct('volume')}
+        aria-valuetext={`${v}%`}
+        onInput={(e) => setVolume(Number((e.currentTarget as HTMLInputElement).value) / 100)}
+        onPointerDown={() => prepareAudio()}
+        onTouchEnd={() => prepareAudio()}
+      />
+    </div>
   );
 }
 

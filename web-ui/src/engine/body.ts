@@ -135,6 +135,22 @@ export interface CallBody {
   /** 1 = the caller sends a `ring` relay frame every 5 s while it rings; the callee ends the ring as missed after 15 s of silence. Absent on old clients. */
   hb?: 1;
 }
+/**
+ * A direct file transfer offer (docs/TRANSFER.md): the file never touches the server. The peer accepts, both ends open a WebRTC data
+ * channel and the bytes flow between the two browsers. `key` seals the ephemeral signalling frames (like a call's key); the card
+ * only says what is offered, the transfer itself happens while the sender's app stays open.
+ */
+export interface XferBody {
+  v: 1;
+  t: 'xfer';
+  /** 8..40 chars of [A-Za-z0-9_-]; the relay call id is `xf:<xferId>.<attempt>` */
+  xferId: string;
+  /** base64url 32 B key for the signalling frames */
+  key: string;
+  name: string;
+  /** bytes, 0..2^53-1 */
+  size: number;
+}
 /** "Delete for everyone": asks every member to replace the listed messages (clientMsgIds) of THIS chat by a tombstone. Honoured only from the original sender. */
 export interface DeleteBody {
   v: 1;
@@ -172,14 +188,14 @@ export interface UnknownBody {
   t: 'unknown';
 }
 
-export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | PhotoBody | FileBody | VoiceBody | DeleteBody | ReactionBody | WallpaperBody | UnknownBody;
+export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | XferBody | PhotoBody | FileBody | VoiceBody | DeleteBody | ReactionBody | WallpaperBody | UnknownBody;
 export type MessageKind = MessageBody['t'];
 
 /** Kinds that count for unread badges and last-message previews. A shared background change counts too (2026-12-10): it reads like a new message in the chat list. */
-export const PREVIEWABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'call', 'wallpaper']);
+export const PREVIEWABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'call', 'wallpaper', 'xfer']);
 
 /** Kinds a user can delete (text and attachments). Calls, meta, profile, member_add, delete are protocol/system messages. */
-export const DELETABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice']);
+export const DELETABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'xfer']);
 
 /** Kinds that can carry reactions. */
 export const REACTABLE: ReadonlySet<MessageKind> = DELETABLE;
@@ -385,6 +401,10 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
     }
     case 'call':
       return isStr(o.callId) && isStr(o.callKey) && typeof o.video === 'boolean' ? { v: 1, t: 'call', callId: o.callId, callKey: o.callKey, video: o.video, ...(o.hb === 1 ? { hb: 1 as const } : {}) } : null;
+    case 'xfer':
+      return isStr(o.xferId) && /^[A-Za-z0-9_-]{8,40}$/.test(o.xferId) && isStr(o.key) && o.key.length === 43 && B64_RE.test(o.key) && isStr(o.name) && o.name.length > 0 && o.name.length <= 255 && isInt(o.size, 0, Number.MAX_SAFE_INTEGER)
+        ? { v: 1, t: 'xfer', xferId: o.xferId, key: o.key, name: o.name, size: o.size }
+        : { v: 1, t: 'unknown' };
     case 'delete': {
       const ids = o.ids;
       if (!Array.isArray(ids) || ids.length < 1 || ids.length > MAX_DELETE_IDS) return { v: 1, t: 'unknown' };
@@ -429,6 +449,7 @@ export function previewOf(b: MessageBody | null): string {
     case 'photo':
       return b.caption ? b.caption.slice(0, 140) : ''; // no caption: the UI shows the localized "Photo" label
     case 'file':
+    case 'xfer':
       return b.name;
     case 'voice':
       return `${Math.floor(b.duration / 60)}:${String(Math.floor(b.duration % 60)).padStart(2, '0')}`; // duration only: the UI adds the localized label

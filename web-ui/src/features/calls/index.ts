@@ -63,7 +63,7 @@ effect(() => {
       forwardConnected();
     }
     else if (type === 'chatDeleted') void import('./infoinstance').then((m) => m.callInfo.forget((p as { chatId: string }).chatId)).catch(() => undefined); // call details of the chat go with it (ADR-009)
-    else if (type === 'call') forwardRelay(p as { fromUser: string; callId: string; blob: Uint8Array });
+    else if (type === 'call' && !(p as { callId: string }).callId.startsWith('xf:')) forwardRelay(p as { fromUser: string; callId: string; blob: Uint8Array });
     else if (type === 'stored') for (const m of (p as { messages: MessageRecord[] }).messages) incomingCall(m);
   });
   const offWipe = engine.onWipe(() => import('./infoinstance').then((m) => m.callInfo.dropAll()));

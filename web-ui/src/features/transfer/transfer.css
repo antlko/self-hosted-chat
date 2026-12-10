@@ -1,0 +1,48 @@
+.xf {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  inline-size: min(300px, 70vw);
+  min-inline-size: 220px;
+}
+.xf-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.xf-sub,
+.xf-note {
+  font-size: 12px;
+  line-height: 1.35;
+  opacity: 0.75;
+}
+.xf-sub:empty {
+  display: none;
+}
+.xf-status {
+  font-size: 14px;
+  line-height: 1.35;
+}
+.xf-bad .xf-status {
+  color: var(--danger);
+}
+.xf-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.xf-btn {
+  min-block-size: 36px;
+  padding: 0 14px;
+  border: 1px solid currentColor;
+  border-radius: 18px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 14px;
+}
+.xf-btn.primary {
+  border-color: transparent;
+  background: var(--accent);
+  color: var(--accent-fg);
+}

@@ -2,7 +2,7 @@
  * Remote call audio, owned by the calls runtime (not by the call screen), so minimizing the screen never interrupts the sound.
  *
  * Normal: a hidden <audio> element plays the remote stream directly (most robust path).
- * Loud: the same stream goes through WebAudio (source -> gain 2.5 -> compressor/limiter -> destination). HTMLMediaElement.volume is
+ * Loud / reduced volume: the same stream goes through WebAudio (source -> gain (volume x 2.5 when Loud) -> compressor/limiter -> destination). HTMLMediaElement.volume is
  * capped at 1.0, a GainNode is the only way to boost. Chromium gives a WebRTC stream's Web Audio source silence unless the stream is
  * ALSO attached to a playing media element, so the element keeps playing but is muted while the graph is the audible path. The element
  * is muted only while the AudioContext is really running; a suspended context (no user gesture yet) falls back to the element.
@@ -21,6 +21,24 @@ function readLoud(): boolean {
 }
 /** The saved choice (persisted); default normal. */
 export const loud = signal(readLoud());
+
+const VOLUME_KEY = 'calls.volume';
+function readVolume(): number {
+  try {
+    const v = Number(localStorage.getItem(VOLUME_KEY));
+    return localStorage.getItem(VOLUME_KEY) !== null && Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 1;
+  } catch {
+    return 1;
+  }
+}
+/**
+ * Own call volume 0..1 (persisted, default 1). iOS Safari ignores HTMLMediaElement.volume (always 1) and gives a web page no handle on
+ * the earpiece/loudspeaker route, so a gain node is the only way to make the other person quieter there.
+ */
+export const volume = signal(readVolume());
+const gainValue = (): number => volume.peek() * (loud.peek() ? LOUD_GAIN : 1);
+/** The element alone plays at full level; anything else needs the WebAudio graph. */
+const needGraph = (): boolean => loud.peek() || volume.peek() < 0.995;
 /** The browser refused to start playback without a tap (autoplay policy). */
 export const audioBlocked = signal(false);
 
@@ -98,12 +116,15 @@ function dropGraph(): void {
 function buildGraph(): boolean {
   if (!ctx || !stream) return false;
   const key = trackKey(stream);
-  if (src && builtFor === key) return true;
+  if (src && builtFor === key) {
+    if (gain) gain.gain.value = gainValue();
+    return true;
+  }
   dropGraph();
   try {
     src = ctx.createMediaStreamSource(stream);
     gain = ctx.createGain();
-    gain.gain.value = LOUD_GAIN;
+    gain.gain.value = gainValue();
     comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14;
     comp.knee.value = 6;
@@ -124,8 +145,8 @@ function buildGraph(): boolean {
 /** Decides the audible path; safe to call at any time. */
 function apply(): void {
   if (!el) return;
-  const want = loud.peek() && audioTracks(stream).length > 0;
-  if (want && ctx && ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+  const want = needGraph() && audioTracks(stream).length > 0;
+  if (want && ctx && ctx.state !== 'running') void ctx.resume().catch(() => undefined); // 'suspended', or 'interrupted' on iOS
   if (want && ctx && ctx.state === 'running' && buildGraph()) el.muted = true;
   else {
     dropGraph();
@@ -158,7 +179,7 @@ function setCtxSink(): void {
 
 /** Call from a user gesture (place/accept tap, the Loud button, the first tap): creates and resumes the AudioContext when Loud is on. */
 export function prepareAudio(): void {
-  if (!loud.peek()) return;
+  if (!needGraph()) return;
   if (!ctx) {
     const C = globalThis.AudioContext ?? (globalThis as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     if (!C) return;
@@ -180,7 +201,21 @@ export function prepareAudio(): void {
       }
     }, IDLE_CTX_MS);
   }
-  if (ctx.state === 'suspended') void ctx.resume().catch(() => undefined);
+  if (ctx.state !== 'running') void ctx.resume().catch(() => undefined);
+  apply();
+}
+
+/** The volume slider (a user gesture): remembers the level and moves the sound through the gain node when it is below full. */
+export function setVolume(v: number): void {
+  const x = Math.min(1, Math.max(0, Number.isFinite(v) ? v : 1));
+  volume.value = x;
+  try {
+    if (x >= 0.995) localStorage.removeItem(VOLUME_KEY);
+    else localStorage.setItem(VOLUME_KEY, String(Math.round(x * 100) / 100));
+  } catch {
+    /* storage blocked: the level lasts until reload */
+  }
+  prepareAudio();
   apply();
 }
 
@@ -218,8 +253,35 @@ export function attachRemote(s: MediaStream | null): void {
 
 /** A tap after a blocked autoplay. */
 export function retryAudio(): void {
-  if (ctx?.state === 'suspended') void ctx.resume().catch(() => undefined);
+  if (ctx && ctx.state !== 'running') void ctx.resume().catch(() => undefined);
   play();
+}
+
+/**
+ * The page is visible again after the phone had it in the background (iOS pauses audio output and the AudioContext then): bring the
+ * sound back. Safe to call at any time; does nothing without a call.
+ */
+export function resumeAudio(): void {
+  if (!el || !stream) return;
+  apply();
+  if (el.paused) play();
+}
+
+/** Lock-screen / Control Center entry while a call runs: tells the OS that this page is playing call audio. Feature-detected. */
+export function setNowPlaying(title: string | null): void {
+  try {
+    const ms = (navigator as { mediaSession?: MediaSession }).mediaSession;
+    if (!ms) return;
+    if (title === null) {
+      ms.metadata = null;
+      ms.playbackState = 'none';
+      return;
+    }
+    if (typeof MediaMetadata === 'function') ms.metadata = new MediaMetadata({ title });
+    ms.playbackState = 'playing';
+  } catch {
+    /* hint only */
+  }
 }
 
 /** True when the browser can pick the output device (Chromium desktop). */
@@ -251,4 +313,5 @@ export function releaseAudio(): void {
   closeCtx();
   sinkId = '';
   audioBlocked.value = false;
+  setNowPlaying(null);
 }

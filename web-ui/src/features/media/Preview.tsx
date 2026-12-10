@@ -3,6 +3,7 @@ import { toast } from '../../app/toast';
 import { MAX_ALBUM } from '../../engine/body';
 import { currentLang, t } from '../../i18n';
 import { fileKind, formatBytes, sanitizeFileName } from '../../media/filename';
+import { classify, fmtLimit, mediaLimits, refreshLimits, ttlHours } from '../../media/limits';
 import { type Processed, processOne } from '../../media/photos';
 import { openOverlay } from '../../ui/overlays';
 import { IconClose, IconPlus, IconSend } from '../../ui/Icons';
@@ -66,8 +67,9 @@ function Preview({ chatId, files, mode, close }: PreviewArgs & { close: () => vo
     };
   }, []);
 
+  useEffect(() => void refreshLimits(), []);
   const busy = items.some((i) => i.state === 'processing');
-  const sendable = items.filter((i) => i.state === 'ready' || i.state === 'asfile');
+  const sendable = items.filter((i) => (i.state === 'ready' || i.state === 'asfile') && classify(i.file.size) !== 'toobig');
 
   const remove = (id: number) => {
     const rest = items.filter((i) => i.id !== id);
@@ -218,9 +220,23 @@ function Preview({ chatId, files, mode, close }: PreviewArgs & { close: () => vo
   );
 }
 
+/** The line under a file that is not an ordinary small one: what happens to it on the server, or why it cannot be sent. */
+function BigNote({ size }: { size: number }) {
+  const l = mediaLimits.value;
+  const c = classify(size, l);
+  if (c === 'small') return null;
+  if (c === 'toobig') return <p class="pv-note err" role="alert">{t('media.tooBig', { max: fmtLimit(l.bigMax) })}</p>;
+  return (
+    <p class="pv-note" role="note">
+      {t('media.bigNotice', { h: String(ttlHours(l)), max: fmtLimit(l.bigMax), daily: fmtLimit(l.bigDaily), left: fmtLimit(Math.max(0, l.bigDaily - l.bigUsed)) })}
+    </p>
+  );
+}
+
 function FileRow({ it }: { it: Item }) {
   const name = sanitizeFileName(it.file.name);
   return (
+    <div class="pv-file-wrap">
     <div class="pv-file">
       <span class="fb-icon">
         <span class="fb-glyph">
@@ -233,6 +249,8 @@ function FileRow({ it }: { it: Item }) {
         </span>
         <span class="fb-size">{formatBytes(it.file.size, currentLang())}</span>
       </span>
+    </div>
+    <BigNote size={it.file.size} />
     </div>
   );
 }

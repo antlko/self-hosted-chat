@@ -222,3 +222,55 @@ describe('call audio (runtime-owned, independent of the call screen)', () => {
     }
   });
 });
+
+describe('own volume (iOS has no element volume and no earpiece switch)', () => {
+  it('full volume (the default) keeps the plain element path, no AudioContext', () => {
+    A.attachRemote(stream());
+    expect(FakeCtx.last).toBeNull();
+    expect(A.volume.value).toBe(1);
+  });
+
+  it('a lower volume routes the stream through the gain node at that level and mutes the element', () => {
+    A.attachRemote(stream());
+    A.setVolume(0.3);
+    const c = FakeCtx.last!;
+    const gain = c.nodes[1] as unknown as { gain: { value: number } };
+    expect(gain.gain.value).toBeCloseTo(0.3);
+    expect(audioEl()!.muted).toBe(true);
+    A.setVolume(0.6);
+    expect(gain.gain.value).toBeCloseTo(0.6);
+  });
+
+  it('volume and Loud multiply; back to full without Loud returns to the plain element', () => {
+    A.attachRemote(stream());
+    A.setLoud(true);
+    A.setVolume(0.5);
+    const gain = FakeCtx.last!.nodes[1] as unknown as { gain: { value: number } };
+    expect(gain.gain.value).toBeCloseTo(0.5 * A.LOUD_GAIN);
+    A.setLoud(false);
+    A.setVolume(1);
+    expect(audioEl()!.muted).toBe(false);
+  });
+
+  it('is remembered across reloads; a suspended context leaves the sound on the element (never silence)', async () => {
+    A.setVolume(0.4);
+    expect(localStorage.getItem('calls.volume')).toBe('0.4');
+    A.releaseAudio();
+    vi.resetModules();
+    FakeCtx.startState = 'suspended';
+    vi.spyOn(FakeCtx.prototype, 'resume').mockImplementation(() => Promise.resolve());
+    A = await import('./audio');
+    expect(A.volume.value).toBeCloseTo(0.4);
+    A.attachRemote(stream());
+    expect(audioEl()!.muted).toBe(false);
+  });
+
+  it('resumeAudio (page visible again) restarts a paused element', () => {
+    A.attachRemote(stream());
+    const el = audioEl()!;
+    Object.defineProperty(el, 'paused', { value: true, configurable: true });
+    (HTMLMediaElement.prototype.play as unknown as ReturnType<typeof vi.fn>).mockClear();
+    A.resumeAudio();
+    expect(HTMLMediaElement.prototype.play).toHaveBeenCalled();
+  });
+});

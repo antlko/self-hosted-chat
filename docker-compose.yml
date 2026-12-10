@@ -27,6 +27,10 @@ services:
       MAX_USERS: ${MAX_USERS:-0}
       MESSAGE_RETENTION_DAYS: ${MESSAGE_RETENTION_DAYS:-30}
       MAX_UPLOAD_MB: ${MAX_UPLOAD_MB:-100}
+      MAX_BIG_UPLOAD_MB: ${MAX_BIG_UPLOAD_MB:-5120}
+      BIG_DAILY_MB: ${BIG_DAILY_MB:-20480}
+      BIG_TTL_HOURS: ${BIG_TTL_HOURS:-24}
+      BIG_MIN_FREE_MB: ${BIG_MIN_FREE_MB:-2048}
       SEND_MB_PER_HOUR: ${SEND_MB_PER_HOUR:-32}
       SEND_BURST_MB: ${SEND_BURST_MB:-16}
       # Force update (docs/decisions/ADR-010-force-update.md): on = installed apps are told at once that a new version took over. off = the plain service-worker update flow only.

@@ -94,7 +94,9 @@ func run() error {
 		}
 	}
 	quotaMB, _ := strconv.Atoi(env("MEDIA_QUOTA_MB"))
-	mediaSvc, err := media.New(media.Options{Pool: pool, DataDir: cfg.DataDir, MaxUploadBytes: int64(cfg.MaxUploadMB) << 20, QuotaBytes: int64(quotaMB) << 20})
+	mediaSvc, err := media.New(media.Options{Pool: pool, DataDir: cfg.DataDir, MaxUploadBytes: int64(cfg.MaxUploadMB) << 20, QuotaBytes: int64(quotaMB) << 20,
+		MaxBigUploadBytes: int64(cfg.MaxBigUploadMB) << 20, BigDailyBytes: int64(cfg.BigDailyMB) << 20,
+		BigTTL: time.Duration(cfg.BigTTLHours) * time.Hour, BigMinFreeBytes: int64(cfg.BigMinFreeMB) << 20})
 	if err != nil {
 		return fmt.Errorf("media: %w", err)
 	}

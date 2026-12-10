@@ -54,6 +54,7 @@ export interface DownloadParams {
 }
 
 function statusError(status: number): MediaError {
+  if (status === 410) return new MediaError('expired'); // a big file past its storage time
   if (status === 404 || status === 403) return new MediaError('not_found', status === 404); // 404 may be "not uploaded yet": callers may retry
   if (status === 401) return new MediaError('auth', true);
   if (status === 429 || status >= 500) return new MediaError('server', true);

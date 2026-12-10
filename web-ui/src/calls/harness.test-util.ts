@@ -11,6 +11,8 @@ import type { EndReason, TurnCreds } from './types';
 export class FakeTrack {
   enabled = true;
   stopped = false;
+  readyState: 'live' | 'ended' = 'live';
+  muted = false;
   constructor(public kind: 'audio' | 'video') {}
   stop(): void {
     this.stopped = true;

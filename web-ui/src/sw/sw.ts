@@ -6,6 +6,7 @@
  */
 import { asset, cleanup, navigate, precache, shellFile, type CachesLike } from './core';
 import { showPlanned } from './callnotif';
+import { DL_OPEN, handleDownload, openDownload } from './download';
 import { FORCE_UPDATE_MSG, shouldAnnounce } from './force';
 import { kvGet, kvSet } from './kv';
 import { route } from './routes';
@@ -59,10 +60,23 @@ sw.addEventListener('message', (e: { data?: { type?: string }; ports?: { postMes
   if (e.data?.type === 'SKIP_WAITING') void sw.skipWaiting();
   // the page asks which app build this worker belongs to (pwa/checker.ts): tells "the worker already moved, reload" from "stale cache in front"
   if (e.data?.type === 'GET_BUILD') e.ports?.[0]?.postMessage({ build: __APP_BUILD__ });
+  // a page announces a streamed download (sw/download.ts)
+  const d = e.data as { type?: string; id?: string; name?: string; size?: number } | undefined;
+  if (d?.type === DL_OPEN && e.ports?.[0]) {
+    if (!openDownload(String(d.id), String(d.name ?? ''), Number(d.size), e.ports[0] as never)) e.ports[0].postMessage({ t: 'refused' });
+  }
 });
 
 sw.addEventListener('fetch', (e: FetchEventLike) => {
   const r = e.request;
+  if (r.method === 'GET') {
+    // a streamed download the page registered (never cached, never offline)
+    const u = new URL(r.url);
+    if (u.origin === sw.location.origin && u.pathname.startsWith('/_dl/')) {
+      const res = handleDownload(u);
+      if (res) return e.respondWith(res);
+    }
+  }
   const kind = route({ url: r.url, method: r.method, mode: r.mode, hasRange: r.headers.has('range'), origin: sw.location.origin, precached: PRECACHED_FILES });
   if (kind === 'bypass') return; // the browser handles it: network only
   if (kind === 'navigate') e.respondWith(navigate(cs, BUILD, f, r));

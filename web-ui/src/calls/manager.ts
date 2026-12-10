@@ -1086,6 +1086,7 @@ export class CallManager {
 
   /** The page became visible: background timers are throttled, so a credential refresh that fell due meanwhile runs now. */
   onVisible(): void {
+    void this.recoverMic();
     const s = this.sess;
     if (!s || s.done || !s.pc || s.direct) return;
     if (this.d.now() >= s.refreshDueAt) {
@@ -1121,6 +1122,55 @@ export class CallManager {
   }
 
   // ---- controls ---------------------------------------------------------------------------------------------------
+
+  private micFixing = false;
+  /**
+   * iOS (and some Android builds) pause the microphone while the page is in the background: the track goes `muted`, and after ~30 s
+   * `ended`, and it may stay that way when the user returns. Called when the page is visible again: a live, unmuted track is left alone;
+   * a muted one gets a moment to resume by itself; otherwise a fresh microphone track is captured and swapped into the sender, so the
+   * other person hears us again without a hang-up. The user's own mute choice is kept.
+   */
+  async recoverMic(): Promise<void> {
+    const s = this.sess;
+    if (!s || s.done || !s.local || !s.pc || !s.tracksAdded || this.micFixing) return;
+    const old = s.local.getAudioTracks()[0];
+    if (!old) return;
+    const healthy = (t: MediaStreamTrack) => t.readyState === 'live' && !t.muted;
+    if (healthy(old)) return;
+    this.micFixing = true;
+    try {
+      if (old.readyState === 'live') {
+        // give the system a moment to unmute it itself
+        for (let i = 0; i < 6 && !healthy(old); i++) await new Promise<void>((r) => this.d.setTimer(r, 250));
+        if (healthy(old) || s.done) return;
+      }
+      let ns: MediaStream;
+      try {
+        ns = await this.d.getMedia(false, 'user');
+      } catch {
+        return; // still denied or busy (e.g. a phone call): the next return to the page tries again
+      }
+      const nt = ns.getAudioTracks()[0];
+      if (!nt || s.done) return stopStream(ns);
+      nt.enabled = !this.state.muted;
+      const sender = s.pc.getSenders().find((x) => x.track === old || x.track?.kind === 'audio');
+      try {
+        await sender?.replaceTrack(nt);
+      } catch {
+        nt.stop();
+        return;
+      }
+      if (s.done) return nt.stop(); // the call ended while the swap was running: its teardown already stopped the old tracks
+      nt.enabled = !this.state.muted; // the user may have (un)muted during the await
+      s.local.removeTrack(old);
+      old.stop();
+      s.local.addTrack(nt);
+      for (const x of ns.getTracks()) if (x !== nt) x.stop();
+      this.set({ localStream: s.local });
+    } finally {
+      this.micFixing = false;
+    }
+  }
 
   setMuted(m: boolean): void {
     this.sess?.local?.getAudioTracks().forEach((t) => (t.enabled = !m));

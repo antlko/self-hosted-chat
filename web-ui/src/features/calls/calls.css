@@ -77,6 +77,29 @@
   align-items: center;
   gap: 18px;
 }
+.call-volume {
+  position: absolute;
+  inset-block-end: calc(var(--safe-b) + 28px + 72px + 20px);
+  inset-inline: 0;
+  margin-inline: auto;
+  inline-size: min(300px, calc(100% - 64px));
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: rgba(255, 255, 255, 0.9);
+}
+.call-volume svg {
+  inline-size: 22px;
+  block-size: 22px;
+  flex: none;
+}
+.call-volume input[type='range'] {
+  flex: 1;
+  min-inline-size: 0;
+  block-size: 36px;
+  accent-color: #fff;
+  touch-action: pan-x;
+}
 .call-bar.two {
   gap: 72px;
 }

@@ -40,6 +40,12 @@ const (
 	tagSize    = 16
 	// StaleUpload is how long an incomplete upload may sit before cleanup.
 	StaleUpload = 24 * time.Hour
+	// MaxBigConcurrent is the number of incomplete big uploads one user may have at a time.
+	MaxBigConcurrent = 3
+	// bigActiveWindow: an incomplete big upload without a segment for this long no longer counts towards MaxBigConcurrent.
+	bigActiveWindow = 30 * time.Minute
+	ledgerKeep      = 48 * time.Hour
+	budgetWindow    = 24 * time.Hour
 	// refWindow: a message referencing a blob is created within this window after the upload started (see Purge).
 	refWindow = 24 * time.Hour
 )
@@ -59,6 +65,17 @@ type Options struct {
 	SegmentIdle time.Duration
 	// WrapWriter wraps the temp-file writer (test hook for disk errors).
 	WrapWriter func(io.Writer) io.Writer
+
+	// Big files (docs/MEDIA.md): uploads whose ciphertext exceeds the MaxUploadBytes allowance but fits MaxBigUploadBytes
+	// (plaintext) are stored only for BigTTL, outside the quota, against a rolling 24 h budget of BigDailyBytes per user.
+	// MaxBigUploadBytes <= MaxUploadBytes (the zero value) disables big uploads.
+	MaxBigUploadBytes int64
+	BigDailyBytes     int64         // default 20 GiB when big uploads are enabled
+	BigTTL            time.Duration // default 24 h when big uploads are enabled
+	// BigMinFreeBytes: a big upload is refused (507) when free disk space minus its size would drop below this.
+	BigMinFreeBytes int64
+	// FreeSpace reports the free bytes of the filesystem holding a directory (test hook). Default: statfs.
+	FreeSpace func(dir string) (int64, error)
 }
 
 // Service is the media store.
@@ -90,6 +107,19 @@ func New(o Options) (*Service, error) {
 	if o.SegmentIdle <= 0 {
 		o.SegmentIdle = 15 * time.Second
 	}
+	if o.MaxBigUploadBytes > o.MaxUploadBytes {
+		if o.BigDailyBytes <= 0 {
+			o.BigDailyBytes = 20 << 30
+		}
+		if o.BigTTL <= 0 {
+			o.BigTTL = 24 * time.Hour
+		}
+	} else {
+		o.MaxBigUploadBytes = 0
+	}
+	if o.FreeSpace == nil {
+		o.FreeSpace = diskFree
+	}
 	if o.Now == nil {
 		o.Now = time.Now
 	}
@@ -106,9 +136,9 @@ type Guard func(fn func(http.ResponseWriter, *http.Request, store.Principal)) ht
 // Mount registers the media routes.
 func (s *Service) Mount(mux *http.ServeMux, guard Guard) {
 	mux.Handle("POST /api/media", guard(s.upload))
+	mux.Handle("GET /api/media/limits", guard(s.limits)) // literal path wins over {id}; "GET" patterns also match HEAD, so no separate HEAD route (it would conflict)
 	mux.Handle("GET /api/media/{id}/state", guard(s.state))
 	mux.Handle("GET /api/media/{id}", guard(s.download))
-	mux.Handle("HEAD /api/media/{id}", guard(s.download))
 	mux.Handle("DELETE /api/media/{id}", guard(s.remove))
 }
 
@@ -117,6 +147,17 @@ func (s *Service) MaxCiphertext() int64 {
 	n := s.o.MaxUploadBytes
 	return n + (n/chunkPlain+1)*tagSize
 }
+
+// MaxBigCiphertext is the largest accepted ciphertext of a big upload (0 = big uploads disabled).
+func (s *Service) MaxBigCiphertext() int64 {
+	n := s.o.MaxBigUploadBytes
+	if n <= 0 {
+		return 0
+	}
+	return n + (n/chunkPlain+1)*tagSize
+}
+
+func (s *Service) isBig(total int64) bool { return total > s.MaxCiphertext() }
 
 func (s *Service) path(id string) string {
 	h := strings.ReplaceAll(id, "-", "")
@@ -165,11 +206,13 @@ type row struct {
 	size             int64
 	complete         bool
 	completedAt      *time.Time
+	big, expired     bool
+	expiresAt        *time.Time
 }
 
 func (s *Service) get(ctx context.Context, id string) (row, bool, error) {
 	var r row
-	err := s.o.Pool.QueryRow(ctx, `SELECT chat_id::text, uploader_user_id::text, size, complete, completed_at FROM media WHERE id=$1`, id).Scan(&r.chatID, &r.uploader, &r.size, &r.complete, &r.completedAt)
+	err := s.o.Pool.QueryRow(ctx, `SELECT chat_id::text, uploader_user_id::text, size, complete, completed_at, big, expired, expires_at FROM media WHERE id=$1`, id).Scan(&r.chatID, &r.uploader, &r.size, &r.complete, &r.completedAt, &r.big, &r.expired, &r.expiresAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return r, false, nil
 	}
@@ -207,7 +250,7 @@ func (s *Service) upload(w http.ResponseWriter, r *http.Request, p store.Princip
 		writeErr(w, http.StatusRequestEntityTooLarge, "too_large")
 		return
 	}
-	if total > s.MaxCiphertext() {
+	if total > s.MaxCiphertext() && (s.o.MaxBigUploadBytes <= 0 || total > s.MaxBigCiphertext()) {
 		writeErr(w, http.StatusRequestEntityTooLarge, "too_large")
 		return
 	}
@@ -256,9 +299,23 @@ func (s *Service) upload(w http.ResponseWriter, r *http.Request, p store.Princip
 			writeErr(w, http.StatusTooManyRequests, "rate_limited")
 			return
 		}
+		var dl *dailyErr
 		switch err := s.create(ctx, id, chat, p, total); {
 		case errors.Is(err, errQuota):
 			writeErr(w, http.StatusRequestEntityTooLarge, "quota_exceeded")
+			return
+		case errors.As(err, &dl):
+			body := map[string]any{"error": "daily_limit_exceeded"}
+			if dl.resetAt != nil {
+				body["resetAt"] = dl.resetAt.UTC().Format(time.RFC3339)
+			}
+			writeJSON(w, http.StatusRequestEntityTooLarge, body)
+			return
+		case errors.Is(err, errTooManyBig):
+			writeErr(w, http.StatusTooManyRequests, "too_many_big")
+			return
+		case errors.Is(err, errNoSpace):
+			writeErr(w, http.StatusInsufficientStorage, "insufficient_storage")
 			return
 		case err != nil:
 			internal(w, err)
@@ -308,7 +365,15 @@ var (
 	errShort  = errors.New("short body")
 	errSlow   = errors.New("slow body")
 	errDisk   = errors.New("disk")
+
+	errTooManyBig = errors.New("too many big uploads")
+	errNoSpace    = errors.New("no space")
 )
+
+// dailyErr: the rolling daily budget of big uploads is used up; resetAt is when enough of it frees up (nil = never for this size).
+type dailyErr struct{ resetAt *time.Time }
+
+func (*dailyErr) Error() string { return "daily big-upload budget exceeded" }
 
 // create reserves the quota and inserts the row atomically (serialised per user).
 func (s *Service) create(ctx context.Context, id, chat string, p store.Principal, total int64) error {
@@ -320,18 +385,111 @@ func (s *Service) create(ctx context.Context, id, chat string, p store.Principal
 	if _, err := t.Exec(ctx, `SELECT pg_advisory_xact_lock(hashtext($1))`, "media-quota:"+p.UserID); err != nil {
 		return err
 	}
-	var used int64
-	if err := t.QueryRow(ctx, `SELECT COALESCE(sum(size),0) FROM media WHERE uploader_user_id=$1`, p.UserID).Scan(&used); err != nil {
-		return err
+	big := s.isBig(total)
+	now := s.o.Now()
+	if big {
+		if err := s.reserveBig(ctx, t, p.UserID, total, now); err != nil {
+			return err
+		}
+	} else {
+		var used int64
+		if err := t.QueryRow(ctx, `SELECT COALESCE(sum(size),0) FROM media WHERE uploader_user_id=$1 AND NOT big`, p.UserID).Scan(&used); err != nil {
+			return err
+		}
+		if used+total > s.o.QuotaBytes {
+			return errQuota
+		}
 	}
-	if used+total > s.o.QuotaBytes {
-		return errQuota
-	}
-	if _, err := t.Exec(ctx, `INSERT INTO media(id,chat_id,uploader_user_id,uploader_device,size,created_at) VALUES($1,$2,$3,$4,$5,$6)`,
-		id, chat, p.UserID, p.DeviceID, total, s.o.Now()); err != nil {
+	if _, err := t.Exec(ctx, `INSERT INTO media(id,chat_id,uploader_user_id,uploader_device,size,created_at,big) VALUES($1,$2,$3,$4,$5,$6,$7)`,
+		id, chat, p.UserID, p.DeviceID, total, now, big); err != nil {
 		return err
 	}
 	return t.Commit(ctx)
+}
+
+// reserveBig enforces the big-upload rules inside the per-user advisory-lock transaction and writes the ledger row.
+func (s *Service) reserveBig(ctx context.Context, t pgx.Tx, user string, total int64, now time.Time) error {
+	var open int
+	// only uploads that moved recently count: tabs closed in the middle of three big files must not lock the user out for a day
+	// (their reservation still counts against the daily budget and the disk until the 24 h stale cleanup)
+	if err := t.QueryRow(ctx, `SELECT count(*) FROM media WHERE uploader_user_id=$1 AND big AND NOT complete AND updated_at > $2`, user, now.Add(-bigActiveWindow)).Scan(&open); err != nil {
+		return err
+	}
+	if open >= MaxBigConcurrent {
+		return errTooManyBig
+	}
+	since := now.Add(-budgetWindow)
+	rows, err := t.Query(ctx, `SELECT at, bytes FROM media_big_ledger WHERE user_id=$1 AND at > $2 ORDER BY at`, user, since)
+	if err != nil {
+		return err
+	}
+	type ent struct {
+		at    time.Time
+		bytes int64
+	}
+	var es []ent
+	var used int64
+	for rows.Next() {
+		var e ent
+		if err := rows.Scan(&e.at, &e.bytes); err != nil {
+			rows.Close()
+			return err
+		}
+		es = append(es, e)
+		used += e.bytes
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if used+total > s.o.BigDailyBytes {
+		de := &dailyErr{}
+		if total <= s.o.BigDailyBytes {
+			need := used + total - s.o.BigDailyBytes
+			var freed int64
+			for _, e := range es {
+				if freed += e.bytes; freed >= need {
+					at := e.at.Add(budgetWindow)
+					de.resetAt = &at
+					break
+				}
+			}
+		}
+		return de
+	}
+	free, err := s.o.FreeSpace(s.o.DataDir)
+	if err != nil {
+		return fmt.Errorf("free space: %w", err)
+	}
+	if free-total < s.o.BigMinFreeBytes {
+		return errNoSpace
+	}
+	_, err = t.Exec(ctx, `INSERT INTO media_big_ledger(user_id,at,bytes) VALUES($1,$2,$3)`, user, now, total)
+	return err
+}
+
+// bigUsed is the user's big-upload ingress within the last 24 h.
+func (s *Service) bigUsed(ctx context.Context, user string) (int64, error) {
+	var used int64
+	err := s.o.Pool.QueryRow(ctx, `SELECT COALESCE(sum(bytes),0) FROM media_big_ledger WHERE user_id=$1 AND at > $2`, user, s.o.Now().Add(-budgetWindow)).Scan(&used)
+	return used, err
+}
+
+// limits tells the client what it may upload: GET /api/media/limits.
+func (s *Service) limits(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	used, err := s.bigUsed(r.Context(), p.UserID)
+	if err != nil {
+		internal(w, err)
+		return
+	}
+	bigMax, daily, ttl := s.o.MaxBigUploadBytes, s.o.BigDailyBytes, s.o.BigTTL
+	if bigMax <= 0 {
+		bigMax, daily, ttl = s.o.MaxUploadBytes, 0, 0
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"smallMaxBytes": s.o.MaxUploadBytes, "bigMaxBytes": bigMax, "bigDailyBytes": daily, "bigUsedBytes": used,
+		"bigTtlSeconds": int64(ttl / time.Second), "segmentMax": MaxSegment,
+	})
 }
 
 // appendSegment writes n bytes at offset to the temp file. It returns the file length after the write (or the current
@@ -426,7 +584,8 @@ func (s *Service) finish(ctx context.Context, id string) error {
 }
 
 func (s *Service) finishRow(ctx context.Context, id string) error {
-	_, err := s.o.Pool.Exec(ctx, `UPDATE media SET complete=true, completed_at=$2 WHERE id=$1`, id, s.o.Now())
+	_, err := s.o.Pool.Exec(ctx, `UPDATE media SET complete=true, completed_at=$2,
+		expires_at=CASE WHEN big THEN $2::timestamptz + make_interval(secs => $3) END WHERE id=$1`, id, s.o.Now(), s.o.BigTTL.Seconds())
 	return err
 }
 
@@ -479,12 +638,23 @@ func (s *Service) download(w http.ResponseWriter, r *http.Request, p store.Princ
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
+	if rw.big && (rw.expired || rw.expiresAt != nil && !rw.expiresAt.After(s.o.Now())) {
+		writeErr(w, http.StatusGone, "expired") // not 404: the client retries 404 as "not uploaded yet"
+		return
+	}
 	f, err := os.Open(s.path(id))
 	if err != nil {
-		writeErr(w, http.StatusNotFound, "not_found")
+		if rw.big {
+			writeErr(w, http.StatusGone, "expired")
+		} else {
+			writeErr(w, http.StatusNotFound, "not_found")
+		}
 		return
 	}
 	defer f.Close()
+	if rw.big { // multi-GB transfers must outlive any server write deadline
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Time{})
+	}
 	h := w.Header()
 	h.Set("Content-Type", "application/octet-stream")
 	h.Set("Cache-Control", "private, no-store")
@@ -535,7 +705,7 @@ func (s *Service) drop(ctx context.Context, id string) error {
 }
 
 // Result counts what Maintain removed.
-type Result struct{ Purged, Stale, Tmp int }
+type Result struct{ Purged, Stale, Tmp, Expired int }
 
 // Maintain: (1) blobs whose chat is gone, or older than the retention window with no surviving message created within
 // refWindow after the upload (a message referencing it would be that close) - i.e. referenced only by purged messages;
@@ -543,6 +713,12 @@ type Result struct{ Purged, Stale, Tmp int }
 func (s *Service) Maintain(ctx context.Context, retentionDays int) (Result, error) {
 	var res Result
 	now := s.o.Now()
+	if _, err := s.o.Pool.Exec(ctx, `DELETE FROM media_big_ledger WHERE at < $1`, now.Add(-ledgerKeep)); err != nil {
+		return res, err
+	}
+	if err := s.expireBig(ctx, now, &res); err != nil {
+		return res, err
+	}
 	cutoff := now.Add(-time.Duration(retentionDays) * 24 * time.Hour)
 	rows, err := s.o.Pool.Query(ctx, `SELECT m.id::text, m.complete FROM media m WHERE
 		(NOT EXISTS (SELECT 1 FROM chats c WHERE c.id=m.chat_id))
@@ -603,6 +779,46 @@ func (s *Service) Maintain(ctx context.Context, retentionDays int) (Result, erro
 	return res, nil
 }
 
+// expireBig deletes the files of big uploads whose TTL ran out and keeps the row as a tombstone (expired=true), so downloads
+// answer 410; the normal purge rules remove the row later.
+func (s *Service) expireBig(ctx context.Context, now time.Time, res *Result) error {
+	rows, err := s.o.Pool.Query(ctx, `SELECT id::text FROM media WHERE big AND complete AND NOT expired AND expires_at <= $1 LIMIT 5000`, now)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for _, id := range ids {
+		func() {
+			unlock := s.lock(id)
+			defer unlock()
+			for _, p := range []string{s.path(id), s.part(id)} {
+				if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) {
+					slog.Error("media expire", "err", err)
+					return
+				}
+			}
+			if _, err := s.o.Pool.Exec(ctx, `UPDATE media SET expired=true WHERE id=$1`, id); err != nil {
+				slog.Error("media expire", "err", err)
+				return
+			}
+			res.Expired++
+		}()
+	}
+	return nil
+}
+
 // Run calls Maintain every `every` until ctx ends.
 func (s *Service) Run(ctx context.Context, retentionDays int, every time.Duration) {
 	t := time.NewTicker(every)
@@ -617,7 +833,7 @@ func (s *Service) Run(ctx context.Context, retentionDays int, every time.Duratio
 				slog.Error("media maintenance", "err", err)
 				continue
 			}
-			slog.Info("media maintenance", "purged", r.Purged, "stale", r.Stale, "tmp", r.Tmp)
+			slog.Info("media maintenance", "purged", r.Purged, "stale", r.Stale, "tmp", r.Tmp, "expired", r.Expired)
 		}
 	}
 }

@@ -9,6 +9,10 @@ import { MediaError, type MediaErrorCode } from './errors';
 import { Sha256 } from './sha256';
 
 export const SEGMENT_CHUNKS = 16;
+/** Big files go in segments of ~7.5 MiB (the server caps a segment at 8 MiB): 5 GiB is then ~700 requests instead of 5000. */
+export const BIG_SEGMENT_CHUNKS = 119;
+/** Plaintext size from which a file is "big" (the server's MAX_UPLOAD_MB default); the real value comes from `GET /api/media/limits`. */
+export const DEFAULT_SMALL_MAX = 100 * 1024 * 1024;
 const TAG = 16;
 
 export type UploadState = 'queued' | 'uploading' | 'waiting' | 'failed' | 'done' | 'canceled';
@@ -49,6 +53,8 @@ export interface UploadParams {
   key: Uint8Array;
   prefix: Uint8Array;
   blob: Blob;
+  /** plaintext size above which the server treats a file as big (default 100 MiB) */
+  bigFrom?: number;
 }
 
 export interface UploadResult {
@@ -69,6 +75,8 @@ export class UploadJob {
   /** ciphertext bytes the server confirmed */
   sent = 0;
   readonly total: number;
+  /** segment length in chunks: bigger for big files (fewer requests, fewer fsyncs) */
+  private readonly segChunks: number;
   result?: UploadResult;
   error?: MediaErrorCode;
   attempts = 0;
@@ -85,6 +93,7 @@ export class UploadJob {
     private readonly d: UploadDeps,
   ) {
     this.total = ciphertextSize(p.blob.size);
+    this.segChunks = p.blob.size > (p.bigFrom ?? DEFAULT_SMALL_MAX) ? BIG_SEGMENT_CHUNKS : SEGMENT_CHUNKS;
   }
 
   get progress(): number {
@@ -196,7 +205,10 @@ export class UploadJob {
   }
 
   private mapStatus(status: number, code: string): MediaError {
-    if (status === 413) return new MediaError(code === 'quota_exceeded' ? 'quota' : 'too_large');
+    if (status === 413) return new MediaError(code === 'quota_exceeded' ? 'quota' : code === 'daily_limit_exceeded' ? 'daily' : 'too_large');
+    if (status === 507 || code === 'insufficient_storage') return new MediaError('storage');
+    if (status === 429 && code === 'too_many_big') return new MediaError('busy');
+    if (status === 410) return new MediaError('expired');
     if (status === 404 || status === 403) return new MediaError('not_found');
     if (status === 429) return new MediaError('rate', true);
     if (status === 401) return new MediaError('auth', true);
@@ -224,7 +236,7 @@ export class UploadJob {
       seg.push(ct);
       segBytes += ct.length;
       off += ct.length;
-      if (seg.length === SEGMENT_CHUNKS || i === nChunks - 1) {
+      if (seg.length === this.segChunks || i === nChunks - 1) {
         // skip only what the server fully has; a part file that ends mid-segment gets the tail from `received`
         if (off > received) await this.post(Math.max(segStart, received), seg, segBytes, Math.max(0, received - segStart));
         seg = [];

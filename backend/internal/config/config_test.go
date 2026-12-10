@@ -23,18 +23,33 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+func TestBigDefaultsAndOverrides(t *testing.T) {
+	c, err := FromLookup(lookup(map[string]string{"DATABASE_URL": "x"}))
+	if err != nil || c.MaxBigUploadMB != 5120 || c.BigDailyMB != 20480 || c.BigTTLHours != 24 || c.BigMinFreeMB != 2048 {
+		t.Fatalf("%+v %v", c, err)
+	}
+	c, err = FromLookup(lookup(map[string]string{"DATABASE_URL": "x", "MAX_UPLOAD_MB": "50", "MAX_BIG_UPLOAD_MB": "50", "BIG_DAILY_MB": "1", "BIG_TTL_HOURS": "2", "BIG_MIN_FREE_MB": "0"}))
+	if err != nil || c.MaxBigUploadMB != 50 || c.BigDailyMB != 1 || c.BigTTLHours != 2 || c.BigMinFreeMB != 0 {
+		t.Fatalf("%+v %v", c, err)
+	}
+}
+
 func TestInvalid(t *testing.T) {
 	cases := map[string]map[string]string{
-		"missing db":    {},
-		"bad mode":      {"DATABASE_URL": "x", "REGISTRATION_MODE": "nope"},
-		"bad force":     {"DATABASE_URL": "x", "FORCE_UPDATE": "maybe"},
-		"bad retention": {"DATABASE_URL": "x", "MESSAGE_RETENTION_DAYS": "0"},
-		"bad upload":    {"DATABASE_URL": "x", "MAX_UPLOAD_MB": "abc"},
-		"bad log ips":   {"DATABASE_URL": "x", "LOG_IPS": "maybe"},
-		"bad max users": {"DATABASE_URL": "x", "MAX_USERS": "-1"},
-		"bad level":     {"DATABASE_URL": "x", "LOG_LEVEL": "loud"},
-		"bad send mb":   {"DATABASE_URL": "x", "SEND_MB_PER_HOUR": "0"},
-		"bad burst mb":  {"DATABASE_URL": "x", "SEND_BURST_MB": "lots"},
+		"missing db":      {},
+		"bad mode":        {"DATABASE_URL": "x", "REGISTRATION_MODE": "nope"},
+		"bad force":       {"DATABASE_URL": "x", "FORCE_UPDATE": "maybe"},
+		"bad retention":   {"DATABASE_URL": "x", "MESSAGE_RETENTION_DAYS": "0"},
+		"bad upload":      {"DATABASE_URL": "x", "MAX_UPLOAD_MB": "abc"},
+		"bad log ips":     {"DATABASE_URL": "x", "LOG_IPS": "maybe"},
+		"bad max users":   {"DATABASE_URL": "x", "MAX_USERS": "-1"},
+		"bad level":       {"DATABASE_URL": "x", "LOG_LEVEL": "loud"},
+		"bad send mb":     {"DATABASE_URL": "x", "SEND_MB_PER_HOUR": "0"},
+		"bad burst mb":    {"DATABASE_URL": "x", "SEND_BURST_MB": "lots"},
+		"big below small": {"DATABASE_URL": "x", "MAX_UPLOAD_MB": "200", "MAX_BIG_UPLOAD_MB": "100"},
+		"bad big daily":   {"DATABASE_URL": "x", "BIG_DAILY_MB": "0"},
+		"bad big ttl":     {"DATABASE_URL": "x", "BIG_TTL_HOURS": "0"},
+		"bad big free":    {"DATABASE_URL": "x", "BIG_MIN_FREE_MB": "-1"},
 	}
 	for name, env := range cases {
 		t.Run(name, func(t *testing.T) {

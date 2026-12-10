@@ -4,7 +4,7 @@ import { CallChannel } from '../crypto/calls';
 import { fromBase64Url, toBase64Url } from '../crypto/bytes';
 import { sign } from '../crypto/identity';
 import { CallLog } from './calllog';
-import { type Side, type Net, pairOfSides } from './harness.test-util';
+import { type Side, type Net, type FakeTrack, connect, pairOfSides } from './harness.test-util';
 import { type Signal, decodeSignal, encodeSignal } from './signals';
 
 const tick = (ms = 20): Promise<void> => new Promise((r) => setTimeout(r, ms));
@@ -699,5 +699,62 @@ describe('review fixes: stale answers, oversize resends, token hardening', () =>
     const text = log.formatDiagnostics();
     expect(text).not.toMatch(/1\.2\.3\.4|10\.0\.0\.1|::1|2001|fe80/);
     expect(text).toContain('ice checking');
+  });
+});
+
+describe('microphone paused by the phone while the page was in the background', () => {
+  const micOf = (s: Side) => s.media[0]!.getAudioTracks()[0]!;
+
+  it('a healthy microphone is left alone', async () => {
+    const { net, A, B } = await pairOfSides();
+    await connect(net, A, B);
+    const before = A.media.length;
+    await A.mgr.recoverMic();
+    expect(A.media).toHaveLength(before);
+  });
+
+  it('an ENDED track is replaced by a fresh capture that is swapped into the sender; the old one is stopped', async () => {
+    const { net, A, B } = await pairOfSides();
+    await connect(net, A, B);
+    const old = micOf(A);
+    (old as unknown as FakeTrack).readyState = 'ended';
+    const before = A.media.length;
+    A.mgr.onVisible();
+    await tick(50);
+    expect(A.media).toHaveLength(before + 1);
+    const fresh = A.media[before]!.getAudioTracks()[0]!;
+    expect(A.peers[0]!.senders.find((x) => (x.track as unknown) === fresh)).toBeTruthy();
+    expect((old as unknown as FakeTrack).stopped).toBe(true);
+    expect(A.mgr.state.localStream?.getAudioTracks()).toContain(fresh);
+  });
+
+  it('a track that stays muted is replaced after a short wait, and the user mute choice survives', async () => {
+    const { net, A, B } = await pairOfSides();
+    await connect(net, A, B);
+    A.mgr.setMuted(true);
+    (micOf(A) as unknown as FakeTrack).muted = true;
+    const before = A.media.length;
+    const p = A.mgr.recoverMic();
+    for (let i = 0; i < 8; i++) {
+      await tick(5);
+      A.clock.advance(250); // the wait is on the harness clock
+    }
+    await p;
+    await tick(30);
+    expect(A.media.length).toBe(before + 1);
+    expect(A.media[before]!.getAudioTracks()[0]!.enabled).toBe(false);
+  });
+
+  it('getUserMedia refused on return (phone call): nothing breaks, the next return tries again', async () => {
+    const { net, A, B } = await pairOfSides();
+    await connect(net, A, B);
+    (micOf(A) as unknown as FakeTrack).readyState = 'ended';
+    A.mediaError = Object.assign(new Error('busy'), { name: 'NotReadableError' });
+    await A.mgr.recoverMic();
+    expect(A.mgr.state.phase).toBe('active');
+    A.mediaError = null;
+    const before = A.media.length;
+    await A.mgr.recoverMic();
+    expect(A.media.length).toBe(before + 1);
   });
 });

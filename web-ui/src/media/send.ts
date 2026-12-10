@@ -9,6 +9,7 @@ import { randomBytes } from '../crypto';
 import { toB64u } from './b64';
 import { MediaCache } from './cache';
 import { sanitizeFileName } from './filename';
+import { classify } from './limits';
 import { sendViews, type SendView } from './sendstate';
 import { UploadJob, type UploadParams } from './upload';
 
@@ -153,6 +154,8 @@ export class Record {
       name: this.o.name,
       progress: this.progress,
       state: this.state,
+      error: this.state === 'failed' || this.state === 'waiting' ? this.items.find((i) => i.job.error)?.job.error : undefined,
+      big: this.items.some((i) => classify(i.blob.size) !== 'small'),
       cancel: () => this.cancel(),
       retry: () => this.retry(),
     };

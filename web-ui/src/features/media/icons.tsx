@@ -9,6 +9,12 @@ export const IconAttach = (p: P) => (
     <path d="M20.5 11.5l-8 8a5 5 0 01-7-7l8.5-8.5a3.3 3.3 0 014.7 4.7L10.2 17.2a1.7 1.7 0 01-2.4-2.4l7.6-7.6" />
   </svg>
 );
+export const IconTransfer = (p: P) => (
+  <svg {...base} {...p} class="icon">
+    <path d="M4 8h13M13.5 4.5L17 8l-3.5 3.5" />
+    <path d="M20 16H7M10.5 12.5L7 16l3.5 3.5" />
+  </svg>
+);
 export const IconMic = (p: P) => (
   <svg {...base} {...p} class="icon">
     <rect x="9" y="3" width="6" height="11" rx="3" />

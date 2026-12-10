@@ -238,3 +238,22 @@ describe('profile body app version (ADR-011)', () => {
     expect(parse({ ...prof, future: { x: 1 } })).toMatchObject({ name: 'Ann' });
   });
 });
+
+describe('xfer body (direct transfer offer)', () => {
+  const good = { v: 1, t: 'xfer', xferId: 'abcdefgh12345678', key: 'A'.repeat(43), name: 'big.iso', size: 5 * 1024 ** 3 };
+  const dec = (o: unknown) => decodeBody(new TextEncoder().encode(JSON.stringify(o)));
+  it('round trips and keeps only the known keys', () => {
+    expect(dec({ ...good, extra: 'x' })).toEqual(good);
+    expect(decodeBody(encodeBody(good as never))).toEqual(good);
+  });
+  it('malformed offers decode as unknown (never as a half-valid card)', () => {
+    for (const bad of [{ ...good, xferId: 'short' }, { ...good, xferId: 'has space 1234' }, { ...good, key: 'x' }, { ...good, name: '' }, { ...good, name: 'n'.repeat(256) }, { ...good, size: -1 }, { ...good, size: 1.5 }, { ...good, size: 2 ** 60 }, { ...good, size: '5' }]) {
+      expect(dec(bad)).toEqual({ v: 1, t: 'unknown' });
+    }
+  });
+  it('previews with the file name, counts as a message, can be deleted', () => {
+    expect(previewOf(good as never)).toBe('big.iso');
+    expect(PREVIEWABLE.has('xfer')).toBe(true);
+    expect(DELETABLE.has('xfer')).toBe(true);
+  });
+});

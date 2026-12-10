@@ -2,5 +2,6 @@
 import './calls';
 import './search';
 import './media';
+import './transfer';
 import './notifications';
 import './wallpaper';
