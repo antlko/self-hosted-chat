@@ -10,9 +10,9 @@ import { saveCallInfo } from './infoinstance';
 import { hasOutcome, recordOutcome } from './log';
 
 /** getUserMedia with the audio-session hint set first (feature-detected, never throws). */
-const getMedia: GetMedia = (video, facing) => {
+const getMedia: GetMedia = (video, facing, audio) => {
   hintAudioSession();
-  return rawGetMedia(video, facing);
+  return rawGetMedia(video, facing, audio);
 };
 
 /** Reactive view of the manager state for the call screen. */

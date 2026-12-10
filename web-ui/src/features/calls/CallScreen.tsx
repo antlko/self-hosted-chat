@@ -79,7 +79,8 @@ export function CallScreen() {
   else if (s.phase === 'active') status = s.startedAt ? fmtDuration(Math.max(0, Math.floor((now - s.startedAt) / 1000))) : '';
   else if (ending) status = s.endReason === 'denied' ? ct(s.video ? 'cam' : 'mic') : ct(s.endReason === 'failed' && s.directFailed ? 'directFailed' : (END_TEXT[s.endReason ?? 'hangup'] ?? 'ended'));
 
-  const showVideo = s.video && !!s.remoteStream && (s.phase === 'active' || s.phase === 'reconnecting');
+  // the other side's picture, not just "this is a video call": an audio-only peer in a call we upgraded sends no video
+  const showVideo = s.video && !!s.remoteStream && s.remoteStream.getVideoTracks().length > 0 && (s.phase === 'active' || s.phase === 'reconnecting');
   const retryPlay = () => {
     if (blocked) retryAudio();
   };
@@ -99,6 +100,11 @@ export function CallScreen() {
         <div class="call-status" role="status" aria-live="polite" data-reconnecting={s.phase === 'reconnecting' ? '' : undefined}>
           {status}
         </div>
+        {s.camNotice && (
+          <div class="call-hint" role="status">
+            {ct(s.camNotice === 'failed' ? 'camFailed' : 'camNoPeer')}
+          </div>
+        )}
         {s.tryingDirect && s.phase === 'connecting' ? <div class="call-hint">{ctl('tryingDirect')}</div> : s.slow && s.phase === 'connecting' && <div class="call-hint">{ctl('slow')}</div>}
       </div>
       {s.callId && (s.phase === 'connecting' || s.phase === 'active' || s.phase === 'reconnecting') && (
@@ -113,7 +119,7 @@ export function CallScreen() {
       )}
       {blocked && <div class="call-tap">{ct('tapSound')}</div>}
       {(s.phase === 'connecting' || s.phase === 'active' || s.phase === 'reconnecting') && <VolumeSlider />}
-      {s.video && s.localStream && !ending && <LocalPreview video={local} mirrored={s.facing === 'user'} off={s.cameraOff} />}
+      {s.video && s.localStream && s.localStream.getVideoTracks().length > 0 && !ending && <LocalPreview video={local} mirrored={s.facing === 'user'} off={s.cameraOff} />}
       {s.phase === 'incoming' ? (
         <div class="call-bar two">
           <RoundButton cls="red" label={ct('decline')} onClick={() => mgr.decline()}>
@@ -128,6 +134,11 @@ export function CallScreen() {
           {s.phase !== 'outgoing' && (
             <RoundButton cls={`small${s.muted ? ' on' : ''}`} label={ct(s.muted ? 'unmute' : 'mute')} pressed={s.muted} onClick={() => mgr.setMuted(!s.muted)}>
               {s.muted ? <IconMicOff /> : <IconMic />}
+            </RoundButton>
+          )}
+          {!s.video && (s.phase === 'active' || s.phase === 'reconnecting') && (
+            <RoundButton cls="small" label={ct('camOn')} onClick={() => void mgr.enableCamera()}>
+              <IconVideo />
             </RoundButton>
           )}
           {s.video && s.phase !== 'outgoing' && (

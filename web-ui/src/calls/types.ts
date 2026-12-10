@@ -34,6 +34,8 @@ export interface CallState {
   slow: boolean;
   /** A direct-connection fallback is running (agreed by both sides): the screen says so calmly. */
   tryingDirect: boolean;
+  /** A calm one-line note about the camera that was just switched on mid-call (cleared after a few seconds). */
+  camNotice: null | 'failed' | 'nopeer';
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
 }
@@ -54,6 +56,7 @@ export const IDLE: CallState = {
   ringing: false,
   slow: false,
   tryingDirect: false,
+  camNotice: null,
   localStream: null,
   remoteStream: null,
 };

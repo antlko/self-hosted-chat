@@ -23,6 +23,9 @@ export interface PeerLike {
   setRemoteDescription(d: { type: string; sdp: string }): Promise<void>;
   addIceCandidate(c: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }): Promise<void>;
   setConfiguration(c: RTCConfiguration): void;
+  /** Optional (a fake may lack them): used to give the answerer a video section when the camera is switched on mid-call. */
+  addTransceiver?(kind: 'video', init?: { direction?: 'recvonly' | 'sendrecv' }): unknown;
+  getTransceivers?(): { receiver: { track: { kind: string } | null } }[];
   getSenders(): { track: MediaStreamTrack | null; replaceTrack(t: MediaStreamTrack | null): Promise<void>; setParameters?(p: unknown): Promise<void>; getParameters?(): unknown }[];
   getStats(): Promise<{ forEach(cb: (v: Record<string, unknown>) => void): void }>;
   close(): void;
@@ -99,15 +102,16 @@ export function rtcSupported(): boolean {
 // ---- media ----------------------------------------------------------------------------------------------------------
 
 /** Conservative constraints: only `ideal` (never `exact`, which fails on old Android) and a modest size/rate for weak phones. */
-export function mediaConstraints(video: boolean, facing: 'user' | 'environment' = 'user'): MediaStreamConstraints {
+export function mediaConstraints(video: boolean, facing: 'user' | 'environment' = 'user', audio = true): MediaStreamConstraints {
   return {
-    audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    audio: audio ? { echoCancellation: true, noiseSuppression: true, autoGainControl: true } : false,
     video: video ? { facingMode: { ideal: facing }, width: { ideal: 640 }, height: { ideal: 480 }, frameRate: { ideal: 24, max: 30 } } : false,
   };
 }
 
-export type GetMedia = (video: boolean, facing?: 'user' | 'environment') => Promise<MediaStream>;
-export const getMedia: GetMedia = (video, facing) => navigator.mediaDevices.getUserMedia(mediaConstraints(video, facing));
+/** `audio: false` asks for the camera alone (a second microphone capture would mute the first one on iOS). */
+export type GetMedia = (video: boolean, facing?: 'user' | 'environment', audio?: boolean) => Promise<MediaStream>;
+export const getMedia: GetMedia = (video, facing, audio) => navigator.mediaDevices.getUserMedia(mediaConstraints(video, facing, audio));
 
 export function stopStream(s: MediaStream | null | undefined): void {
   s?.getTracks().forEach((t) => t.stop());

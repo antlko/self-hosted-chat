@@ -116,6 +116,12 @@ interface Sess {
   remoteAt: number;
   /** The agreed fallback restart was requested while another negotiation was running: run it right after. */
   fbPending: boolean;
+  /** The camera was switched on mid-call while another negotiation was running: offer again right after it. */
+  upgradePending: boolean;
+  /** Callee: we asked the caller to renegotiate with video and wait for its offer (rolled back when none comes). */
+  vidReq: boolean;
+  /** Caller: when the last `video` request was acted on (a resent frame inside a few seconds is a duplicate). */
+  lastVideoReq: number;
   /** The configuration was widened to `all` + STUN by the fallback (credential refreshes must keep it). */
   widened: boolean;
   /** The first configuration was relay-only (not STUN-only, not the saved Direct setting): only then can the fallback widen it. */
@@ -145,7 +151,7 @@ interface Sess {
   pendingIce: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }[];
   iceBatch: { candidate: string; sdpMid: string | null; sdpMLineIndex: number | null }[];
   timers: Record<
-    'ring' | 'connect' | 'iceFlush' | 'grace' | 'budget' | 'attempt' | 'refresh' | 'hb' | 'alive' | 'accept' | 'answerWd' | 'restart1' | 'restart2' | 'dtls' | 'slow' | 'stats' | 'agg' | 'fb' | 'fbRs' | 'fbWait',
+    'ring' | 'connect' | 'iceFlush' | 'grace' | 'budget' | 'attempt' | 'refresh' | 'hb' | 'alive' | 'accept' | 'answerWd' | 'restart1' | 'restart2' | 'dtls' | 'slow' | 'stats' | 'agg' | 'fb' | 'fbRs' | 'fbWait' | 'vidWait' | 'camNote',
     unknown
   >;
   negotiating: boolean;
@@ -156,6 +162,8 @@ interface Sess {
   done: boolean;
 }
 
+/** The callee waits this long for the caller's offer after asking for video; then the camera is switched off again. */
+const VIDEO_REQ_MS = 10_000;
 const MAX_EARLY_CALLS = 4;
 const MAX_EARLY_PER_PEER = 2;
 /** Ring spam: at most this many incoming call messages per peer per minute are looked at; the rest are ignored silently. */
@@ -243,6 +251,9 @@ export class CallManager {
       fbReplies: 0,
       remoteAt: Infinity,
       fbPending: false,
+      upgradePending: false,
+      vidReq: false,
+      lastVideoReq: -Infinity,
       widened: false,
       relayOnly: false,
       stun: [],
@@ -286,6 +297,8 @@ export class CallManager {
         fb: null,
         fbRs: null,
         fbWait: null,
+        vidWait: null,
+        camNote: null,
       },
       negotiating: false,
       direct: false,
@@ -607,6 +620,14 @@ export class CallManager {
       case 'restart':
         if (s.outgoing && s.pc && s.accepted) await this.negotiate(s, true);
         return;
+      case 'video':
+        // the callee switched its camera on: the caller makes the offer that carries the new video section
+        if (s.outgoing && s.pc && s.accepted && s.tracksAdded && this.d.now() - s.lastVideoReq > 3000) {
+          s.lastVideoReq = this.d.now();
+          this.ensureVideoSection(s);
+          await this.negotiate(s, true, true);
+        }
+        return;
       case 'direct':
         // only the caller asks; a request before our answer to the offer exists, or from a stranger's replay, changes nothing
         if (!s.outgoing && s.accepted && s.pc && s.remoteSet) this.onDirect(s);
@@ -671,6 +692,12 @@ export class CallManager {
     }
     const restart = s.remoteSet;
     if (restart) s.restarts++;
+    if (s.vidReq) {
+      // the caller answered our camera request with a new offer
+      s.vidReq = false;
+      this.d.clearTimer(s.timers.vidWait);
+      s.timers.vidWait = null;
+    }
     await pc.setRemoteDescription({ type: 'offer', sdp });
     s.remoteUfrag = u;
     if (!s.remoteSet) s.remoteAt = this.d.now();
@@ -679,6 +706,7 @@ export class CallManager {
     const ans = await pc.createAnswer();
     if (restart) s.localCands = []; // a new ICE generation
     await pc.setLocalDescription(ans);
+    void capVideo(pc);
     void this.send(s, { t: 'answer', sdp: ans.sdp ?? '', v: 2 });
   }
 
@@ -892,6 +920,11 @@ export class CallManager {
       if (!r) return;
       if (!r.getTracks().includes(e.track)) r.addTrack?.(e.track);
       s.remote = r;
+      if (e.track.kind === 'video' && !s.video) {
+        // the peer switched its camera on during an audio call: from now on this is a video call for us too
+        s.video = true;
+        this.set({ video: true, cameraOff: !s.local?.getVideoTracks().length });
+      }
       this.set({ remoteStream: r });
     };
     pc.oniceconnectionstatechange = () => this.onIce(s, pc.iceConnectionState);
@@ -920,9 +953,10 @@ export class CallManager {
     }
   }
 
-  private async negotiate(s: Sess, restart: boolean): Promise<void> {
+  private async negotiate(s: Sess, restart: boolean, upgrade = false): Promise<void> {
     if (!s.pc) return;
     if (s.negotiating) {
+      if (upgrade) s.upgradePending = true; // the offer in flight does not carry the new video section: one more right after it
       if (restart && s.fb === 'agreed') s.fbPending = true; // the agreed direct restart must happen with the new configuration, exactly once
       return;
     }
@@ -940,6 +974,10 @@ export class CallManager {
       if (s.fbPending && !s.done) {
         s.fbPending = false;
         void this.negotiate(s, true);
+      }
+      if (s.upgradePending && !s.done) {
+        s.upgradePending = false;
+        void this.negotiate(s, true, true);
       }
     }
   }
@@ -1177,8 +1215,95 @@ export class CallManager {
     this.set({ muted: m });
   }
   setCameraOff(off: boolean): void {
-    this.sess?.local?.getVideoTracks().forEach((t) => (t.enabled = !off));
+    const s = this.sess;
+    // switching ON without any local video yet (the camera was never used in this call): open it now
+    if (!off && s && !s.done && s.local && !s.local.getVideoTracks().length) {
+      void this.enableCamera();
+      return;
+    }
+    s?.local?.getVideoTracks().forEach((t) => (t.enabled = !off));
     this.set({ cameraOff: off });
+  }
+
+  private camNote(s: Sess, n: 'failed' | 'nopeer'): void {
+    this.set({ camNotice: n });
+    this.d.clearTimer(s.timers.camNote);
+    s.timers.camNote = this.d.setTimer(() => this.set({ camNotice: null }), 6000);
+  }
+
+  /** The caller needs a video section in its offer even when it has no camera of its own: a receive-only one. */
+  private ensureVideoSection(s: Sess): void {
+    const pc = s.pc;
+    if (!pc?.addTransceiver) return;
+    const has = pc.getTransceivers?.().some((t) => t.receiver.track?.kind === 'video');
+    if (!has) pc.addTransceiver('video', { direction: 'recvonly' });
+  }
+
+  /**
+   * Switch the camera on during a call that began as audio (or a video call whose camera was never opened here). The camera alone is
+   * requested (a second microphone capture would mute the first on iOS); its track joins the same peer connection and the caller's next
+   * offer, an ICE-restart-style offer the existing machinery already answers, carries the new video section. The callee asks the caller
+   * for that offer with a `video` frame. Returns false when nothing was started.
+   */
+  async enableCamera(): Promise<boolean> {
+    const s = this.sess;
+    if (!s || s.done || !s.pc || !s.local || !s.tracksAdded || !s.accepted || this.camBusy) return false;
+    if (this.state.phase !== 'active' && this.state.phase !== 'reconnecting') return false;
+    const live = s.local.getVideoTracks().find((t) => t.readyState !== 'ended');
+    if (live) {
+      live.enabled = true;
+      this.set({ cameraOff: false });
+      return true;
+    }
+    this.camBusy = true;
+    try {
+      let ns: MediaStream;
+      try {
+        ns = await this.d.getMedia(true, this.state.facing, false);
+      } catch {
+        this.camNote(s, 'failed');
+        return false;
+      }
+      const vt = ns.getVideoTracks()[0];
+      if (!vt || s.done || !s.pc) {
+        stopStream(ns);
+        if (!s.done) this.camNote(s, 'failed');
+        return false;
+      }
+      for (const x of ns.getTracks()) if (x !== vt) x.stop();
+      vt.enabled = true;
+      s.local.addTrack(vt);
+      s.pc.addTrack(vt, s.local);
+      s.video = true;
+      this.set({ video: true, cameraOff: false, localStream: s.local });
+      if (s.outgoing) await this.negotiate(s, true, true);
+      else {
+        s.vidReq = true;
+        void this.send(s, { t: 'video' });
+        // an old peer ignores the frame: no offer ever comes, so switch the camera off again instead of lighting it for nothing
+        this.d.clearTimer(s.timers.vidWait);
+        s.timers.vidWait = this.d.setTimer(() => this.rollbackCamera(s), VIDEO_REQ_MS);
+      }
+      return true;
+    } finally {
+      this.camBusy = false;
+    }
+  }
+  private camBusy = false;
+
+  private rollbackCamera(s: Sess): void {
+    s.timers.vidWait = null;
+    if (!s.vidReq || s.done || !s.local) return;
+    s.vidReq = false;
+    for (const t of s.local.getVideoTracks()) {
+      void s.pc?.getSenders().find((x) => x.track === t)?.replaceTrack(null).catch(() => undefined);
+      t.stop();
+      s.local.removeTrack(t);
+    }
+    const remoteVideo = !!s.remote?.getVideoTracks().length;
+    if (!remoteVideo) s.video = false;
+    this.set({ video: remoteVideo, cameraOff: true, localStream: s.local });
+    this.camNote(s, 'nopeer');
   }
   async flipCamera(): Promise<void> {
     const s = this.sess;
@@ -1186,7 +1311,7 @@ export class CallManager {
     const next = this.state.facing === 'user' ? 'environment' : 'user';
     let ns: MediaStream;
     try {
-      ns = await this.d.getMedia(true, next);
+      ns = await this.d.getMedia(true, next, false);
     } catch {
       return;
     }

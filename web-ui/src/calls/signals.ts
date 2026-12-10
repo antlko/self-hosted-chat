@@ -20,6 +20,8 @@ export type Signal =
   /** Callee -> caller: yes (its IP may be exposed to the caller) / no. Only meaningful as the answer to our own `direct`. */
   | { t: 'directok' }
   | { t: 'directno' }
+  /** Callee -> caller: "I switched my camera on, please renegotiate with a video section" (the caller always makes the offers). Old clients drop it. */
+  | { t: 'video' }
   | { t: 'offer'; sdp: string; v?: 2 }
   | { t: 'answer'; sdp: string; v?: 2 }
   /** `end:true` marks the end of gathering: the sender has just resent all its candidates of the current generation. */
@@ -57,6 +59,7 @@ export function decodeSignal(b: Uint8Array): Signal | null {
     case 'direct':
     case 'directok':
     case 'directno':
+    case 'video':
       return { t: r.t };
     case 'offer':
     case 'answer':

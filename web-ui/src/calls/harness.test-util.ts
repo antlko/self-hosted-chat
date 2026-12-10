@@ -60,7 +60,17 @@ export class FakePeer implements PeerLike {
     public cfg: RTCConfiguration,
     public fingerprint = 'AA:BB',
   ) {}
+  /** video sections this connection knows about (addTrack of a video track or addTransceiver) */
+  transceivers: { kind: string; direction: string }[] = [];
+  addTransceiver(kind: 'video', init?: { direction?: string }) {
+    this.transceivers.push({ kind, direction: init?.direction ?? 'sendrecv' });
+    return {};
+  }
+  getTransceivers() {
+    return this.transceivers.map((t) => ({ receiver: { track: { kind: t.kind } } }));
+  }
   addTrack(track: MediaStreamTrack) {
+    if ((track as unknown as { kind: string }).kind === 'video') this.transceivers.push({ kind: 'video', direction: 'sendrecv' });
     const s = {
       track,
       replaceTrack: async (t: MediaStreamTrack | null) => {
@@ -181,6 +191,8 @@ export interface Side {
   /** Call ids the history already has an outcome for. */
   knownIds: Set<string>;
   mediaError: unknown;
+  /** every getUserMedia request made by this side */
+  mediaAsks: { video: boolean; audio: boolean }[];
   /** When set, getUserMedia waits for it (the permission prompt is still open). */
   mediaGate: Promise<void> | null;
   turnFetches: number;
@@ -217,6 +229,7 @@ export class Net {
       infos: [],
       sentMessages: [],
       mediaError: null,
+      mediaAsks: [],
       mediaGate: null,
       serverOffset: 0,
       knownIds: new Set(),
@@ -247,10 +260,11 @@ export class Net {
       },
       makeChannel: ({ callId, callKey, role }) =>
         new CallChannel({ callId, callKey, role, sign: (d) => sign(ident.privateKey, d), peerIdentityPub: peerIdentity().publicRaw, selfDeviceId: `dev-${id}`, peerDeviceId: `dev-${id === 'A' ? 'B' : 'A'}` }),
-      getMedia: async (video) => {
+      getMedia: async (video, _facing, audio) => {
         if (side.mediaGate) await side.mediaGate;
         if (side.mediaError) throw side.mediaError;
-        const m = new FakeStream([new FakeTrack('audio'), ...(video ? [new FakeTrack('video')] : [])]);
+        side.mediaAsks.push({ video, audio: audio !== false });
+        const m = new FakeStream([...(audio !== false ? [new FakeTrack('audio')] : []), ...(video ? [new FakeTrack('video')] : [])]);
         side.media.push(m);
         return m as unknown as MediaStream;
       },
