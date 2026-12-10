@@ -144,6 +144,38 @@ describe('receiving the version', () => {
     await e.stop();
   });
 
+  it('a contact whose version is news to us gets our version back once (their old build may have dropped our first announcement), and only once', async () => {
+    const be = new FakeBackend();
+    const e = await mk(new MemoryStore(), be, new TestTimers(), { tag: 'v1.7.1', build: 'a1b2c3d4e5f60718' });
+    await e.onboard({ setupToken: 't' });
+    const id = await e.createChat('direct');
+    const peer = await addPeer(e, id);
+    await peer.installChain();
+    await e.start();
+    await online(e);
+    const queued: ProfileBody[] = [];
+    const orig = ctxOf(e).msgs.enqueueInternal.bind(ctxOf(e).msgs);
+    vi.spyOn(ctxOf(e).msgs, 'enqueueInternal').mockImplementation((chatId, body, opts) => {
+      if (body.t === 'profile') queued.push(body);
+      return orig(chatId, body, opts);
+    });
+    await e.setProfile({ name: 'Me' });
+    await until('first announcement', () => queued.length === 1);
+    // the peer's message is injected with a high seq: the fake server numbers our own items from 1
+    const p1 = await peer.seal({ v: 1, t: 'profile', name: 'Bob', app: 'v1.8.0', b: '11223344' } as never, 100);
+    p1.ts = 1000;
+    await ctxOf(e).msgs.ingest(id, [p1]);
+    await until('answered', () => queued.length === 2);
+    for (const b of queued) expect(b).toMatchObject({ app: 'v1.7.1', b: 'a1b2c3d4' });
+    // the same version again is not news: no third profile
+    const p2 = await peer.seal({ v: 1, t: 'profile', name: 'Bob', app: 'v1.8.0', b: '11223344' } as never, 101);
+    p2.ts = 2000;
+    await ctxOf(e).msgs.ingest(id, [p2]);
+    await sleep(300);
+    expect(queued.length).toBe(2);
+    await e.stop();
+  });
+
   it('a hostile value never reaches the contact; the name still applies', async () => {
     const be = new FakeBackend();
     const e = await mk(new MemoryStore(), be, new TestTimers(), undefined);

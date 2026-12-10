@@ -65,7 +65,7 @@ export function NotificationsRow() {
       <h4 class="section">{nt('title')}</h4>
       <div class="notif-row">
         <span id="notif-label">{nt('title')}</span>
-        <button type="button" role="switch" class="switch" aria-labelledby="notif-label" aria-checked={on} disabled={disabled} data-state={state} onClick={toggle}>
+        <button type="button" role="switch" class="notif-switch" aria-labelledby="notif-label" aria-checked={on} disabled={disabled} data-state={state} onClick={toggle}>
           <span class="knob" />
         </button>
       </div>

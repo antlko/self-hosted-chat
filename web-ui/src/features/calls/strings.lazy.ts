@@ -3,7 +3,7 @@ import { lang } from '../../i18n';
 /** Strings only the call screen needs. Kept apart from strings.ts because that file is part of the initial bundle (budget). */
 const L = {
   en: { ringing: 'Ringing…', slow: 'Slow network, still trying…', tryingDirect: 'Trying a direct connection…',
-    fallback: 'Direct connection fallback', fallbackHint: 'If the relay does not connect within about 12 seconds, try a direct connection. The other person will see your IP address.', fFallback: 'Direct fallback',
+    fFallback: 'Direct fallback',
     diagTitle: 'Call diagnostics', diagIntro: 'The last calls of this session. Kept in memory only, never saved or sent; no addresses, names or ids.',
     diagEmpty: 'No calls in this session; data is kept in memory only and never sent.', diagCopy: 'Copy', diagCopied: 'Copied', diagCalls: 'Recent calls',
     outgoing: 'Outgoing', incoming: 'Incoming', audio: 'audio', video: 'video', running: 'in progress', never: 'never', na: 'unknown',
@@ -17,7 +17,7 @@ const L = {
     hint_noanswer: 'Nobody answered in 45 seconds.', hint_missed: 'Not answered, or the caller gave up.', hint_failed: 'The connection was lost.',
     hint_denied: 'Microphone or camera permission was refused.', hint_unavailable: 'Calls are not available (no TURN server or not supported).', hint_glare: 'Both of you called at once; one call was dropped.', hint_other: 'Unknown reason.' },
   ru: { ringing: 'Звонит…', slow: 'Медленная сеть, всё ещё пробуем…', tryingDirect: 'Пробуем прямое соединение…',
-    fallback: 'Запасное прямое соединение', fallbackHint: 'Если через релей соединиться не удалось примерно за 12 секунд, попробовать прямое соединение. Собеседник увидит ваш IP-адрес.', fFallback: 'Прямое соединение',
+    fFallback: 'Прямое соединение',
     diagTitle: 'Диагностика звонков', diagIntro: 'Последние звонки этой сессии. Хранятся только в памяти, не сохраняются и не отправляются; без адресов, имён и идентификаторов.',
     diagEmpty: 'В этой сессии звонков не было; данные хранятся только в памяти и никуда не отправляются.', diagCopy: 'Копировать', diagCopied: 'Скопировано', diagCalls: 'Последние звонки',
     outgoing: 'Исходящий', incoming: 'Входящий', audio: 'аудио', video: 'видео', running: 'идёт', never: 'никогда', na: 'неизвестно',
@@ -31,7 +31,7 @@ const L = {
     hint_noanswer: 'Никто не ответил за 45 секунд.', hint_missed: 'Без ответа или звонящий сбросил.', hint_failed: 'Соединение потеряно.',
     hint_denied: 'Доступ к микрофону или камере не разрешён.', hint_unavailable: 'Звонки недоступны (нет TURN-сервера или не поддерживаются).', hint_glare: 'Вы позвонили друг другу одновременно; один звонок отброшен.', hint_other: 'Причина неизвестна.' },
   uk: { ringing: 'Дзвонить…', slow: 'Повільна мережа, ще пробуємо…', tryingDirect: 'Пробуємо пряме з’єднання…',
-    fallback: 'Запасне пряме з’єднання', fallbackHint: 'Якщо через реле з’єднатися не вдалося приблизно за 12 секунд, спробувати пряме з’єднання. Співрозмовник побачить вашу IP-адресу.', fFallback: 'Пряме з’єднання',
+    fFallback: 'Пряме з’єднання',
     diagTitle: 'Діагностика дзвінків', diagIntro: 'Останні дзвінки цієї сесії. Зберігаються лише в пам’яті, не записуються й не надсилаються; без адрес, імен та ідентифікаторів.',
     diagEmpty: 'У цій сесії дзвінків не було; дані зберігаються лише в пам’яті й нікуди не надсилаються.', diagCopy: 'Копіювати', diagCopied: 'Скопійовано', diagCalls: 'Останні дзвінки',
     outgoing: 'Вихідний', incoming: 'Вхідний', audio: 'аудіо', video: 'відео', running: 'триває', never: 'ніколи', na: 'невідомо',

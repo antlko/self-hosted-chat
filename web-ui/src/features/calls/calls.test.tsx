@@ -26,7 +26,7 @@ import { iceMode } from '../../calls/rtc';
 import { recordOutcome, resetLogCache } from './log';
 import { setDict } from '../../i18n';
 import { loud } from './audio';
-import { HOLD_MS, IDLE_MS, screenOff } from './screenoff';
+import { HOLD_MS, screenOff } from './screenoff';
 
 const chat = (over: Partial<ChatSummary> = {}): ChatSummary =>
   ({
@@ -157,9 +157,9 @@ describe('direct connection setting', () => {
   it('toggles relay-only off and on, and hides without calls support', () => {
     const r = render(<DirectToggle />);
     expect(iceMode()).toBe('relay');
-    fireEvent.click(screen.getByLabelText('Direct connection'));
+    fireEvent.click(screen.getByLabelText(/Directly right away/));
     expect(iceMode()).toBe('all');
-    fireEvent.click(screen.getByLabelText('Direct connection'));
+    fireEvent.click(screen.getByLabelText(/Through the server, then directly/));
     expect(iceMode()).toBe('relay');
     r.unmount();
     callsAvailable.value = false;
@@ -255,55 +255,15 @@ describe('loudness and screen-off controls', () => {
     expect(screenOff.value).toBe(false);
   });
 
-  describe('automatic entry after ~6 s idle', () => {
-    const coarse = (on: boolean) => vi.stubGlobal('matchMedia', (q: string) => ({ matches: on && q.includes('coarse'), media: q, addEventListener: () => undefined, removeEventListener: () => undefined }));
-    const idle = (): boolean => {
-      act(() => void vi.advanceTimersByTime(IDLE_MS + 100));
-      return !!document.querySelector('.call-screenoff');
-    };
-    beforeEach(() => vi.useFakeTimers());
-
-    it('audio call, active, touch device, Loud off: enters; a tap postpones it', () => {
-      coarse(true);
-      active();
-      render(<CallScreen />);
-      act(() => void vi.advanceTimersByTime(IDLE_MS - 1000));
-      fireEvent.pointerDown(screen.getByLabelText('Mute'));
-      act(() => void vi.advanceTimersByTime(IDLE_MS - 1000));
-      expect(document.querySelector('.call-screenoff')).toBeNull();
-      expect(idle()).toBe(true);
-    });
-    it('never in a video call, with Loud on, on a mouse device, or while connecting / ringing / reconnecting', () => {
-      coarse(true);
-      active({ video: true });
-      let r = render(<CallScreen />);
-      expect(idle()).toBe(false);
-      r.unmount();
-      active();
-      loud.value = true;
-      r = render(<CallScreen />);
-      expect(idle()).toBe(false);
-      r.unmount();
-      loud.value = false;
-      coarse(false);
-      r = render(<CallScreen />);
-      expect(idle()).toBe(false);
-      r.unmount();
-      coarse(true);
-      for (const phase of ['connecting', 'incoming', 'outgoing', 'reconnecting'] as const) {
-        st({ phase, callId: 'x', chatId: 'c1', peerUserId: 'peer', outgoing: phase === 'outgoing' });
-        r = render(<CallScreen />);
-        expect(idle()).toBe(false);
-        r.unmount();
-      }
-    });
-    it('turning Loud on cancels the pending automatic entry', () => {
-      coarse(true);
-      active();
-      render(<CallScreen />);
-      act(() => void vi.advanceTimersByTime(IDLE_MS - 1000));
-      fireEvent.click(screen.getByLabelText('Loud'));
-      expect(idle()).toBe(false);
-    });
+  it('never goes dark by itself: only the Screen off button does it', () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('coarse'), media: q, addEventListener: () => undefined, removeEventListener: () => undefined }));
+    active();
+    const r = render(<CallScreen />);
+    act(() => void vi.advanceTimersByTime(10 * 60_000));
+    expect(r.container.querySelector('.call-screenoff')).toBeNull();
+    expect(screenOff.value).toBe(false);
+    fireEvent.click(screen.getByLabelText('Screen off'));
+    expect(r.container.querySelector('.call-screenoff')).toBeTruthy();
   });
 });

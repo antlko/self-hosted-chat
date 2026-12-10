@@ -910,6 +910,12 @@ export class ChatService {
     await this.setContact(next);
     this.c.emitChats(...this.chatsWithUser(userId));
     if (ct.avatar !== nextAvatar) this.c.events.emit('profile', { userIds: [userId] });
+    // The contact's app version is new to us (an update, or the first time we hear it). Our own announcement may have reached them while they ran a build
+    // that ignores the field, and `profSent` would never resend it: answer once with a light profile. It ends there: the other side only answers
+    // when OUR version was news to it (see ADR-011).
+    if (appChanged && this.c.o.appVersion) {
+      for (const id of this.chatsWithUser(userId)) if (this.c.chats.get(id)?.kind === 'direct') void this.c.profsync.sendTo(id, { force: true, heavy: false });
+    }
   }
 
   /** Accept the announced key: it becomes the pinned key at level 'unverified'; our sender keys rotate and are redistributed. */

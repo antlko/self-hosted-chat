@@ -6,7 +6,7 @@ import { Avatar } from '../../ui/Avatar';
 import { callState, manager } from './core';
 import { audioBlocked, canPickSink, loud, prepareAudio, retryAudio, setLoud, setSink } from './audio';
 import { IconCamOff, IconFlip, IconHangup, IconLoud, IconMic, IconMicOff, IconMoon, IconPhone, IconSpeaker, IconVideo } from './icons';
-import { ScreenOffLayer, coarsePointer, screenOff, useAutoScreenOff } from './screenoff';
+import { ScreenOffLayer, screenOff } from './screenoff';
 import { openCallInfo } from './CallInfo';
 import { IconInfo } from './infoIcons';
 import { fmtDuration } from './log';
@@ -65,8 +65,6 @@ export function CallScreen() {
   useEffect(() => {
     if (screenOff.value && !canOff) screenOff.value = false;
   }, [canOff]);
-  // idle -> screen-off: audio call, connected, touch device, Loud off (the phone is not at the ear when Loud is on)
-  useAutoScreenOff(root, canOff && s.phase === 'active' && !loud.value && coarsePointer() && !screenOff.value);
 
   const chat = chats.value.find((c) => c.chatId === s.chatId);
   const name = chat?.members.find((m) => !m.self)?.name ?? chat?.title ?? '';

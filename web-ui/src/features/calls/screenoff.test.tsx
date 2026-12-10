@@ -1,8 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setDict } from '../../i18n';
-import { HOLD_MS, IDLE_MS, IdleTimer, ScreenOffLayer, screenOff, useAutoScreenOff } from './screenoff';
-import { useRef } from 'preact/hooks';
+import { HOLD_MS, ScreenOffLayer, screenOff } from './screenoff';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -10,71 +9,6 @@ beforeEach(() => {
   screenOff.value = false;
 });
 afterEach(() => vi.useRealTimers());
-
-describe('IdleTimer', () => {
-  it('fires once after the delay; poke restarts; stop cancels', () => {
-    const fire = vi.fn();
-    const t = new IdleTimer(6000, fire);
-    t.poke();
-    vi.advanceTimersByTime(5000);
-    t.poke();
-    vi.advanceTimersByTime(5000);
-    expect(fire).not.toHaveBeenCalled();
-    vi.advanceTimersByTime(1000);
-    expect(fire).toHaveBeenCalledTimes(1);
-    vi.advanceTimersByTime(60_000);
-    expect(fire).toHaveBeenCalledTimes(1);
-    t.poke();
-    t.stop();
-    vi.advanceTimersByTime(60_000);
-    expect(fire).toHaveBeenCalledTimes(1);
-  });
-});
-
-function Probe({ enabled }: { enabled: boolean }) {
-  const r = useRef<HTMLDivElement>(null);
-  useAutoScreenOff(r, enabled);
-  return (
-    <div ref={r} data-testid="root">
-      <button type="button">b</button>
-    </div>
-  );
-}
-
-describe('automatic screen-off', () => {
-  it('enters after ~6 s without interaction while enabled', () => {
-    render(<Probe enabled />);
-    act(() => void vi.advanceTimersByTime(IDLE_MS - 1));
-    expect(screenOff.value).toBe(false);
-    act(() => void vi.advanceTimersByTime(2));
-    expect(screenOff.value).toBe(true);
-  });
-  it('any interaction restarts the countdown', () => {
-    render(<Probe enabled />);
-    act(() => void vi.advanceTimersByTime(IDLE_MS - 500));
-    fireEvent.pointerDown(screen.getByRole('button'));
-    act(() => void vi.advanceTimersByTime(IDLE_MS - 500));
-    expect(screenOff.value).toBe(false);
-    act(() => void vi.advanceTimersByTime(600));
-    expect(screenOff.value).toBe(true);
-  });
-  it('never when disabled (video call, ringing, connecting, Loud on, mouse) and cancelled when disabled later', () => {
-    const r = render(<Probe enabled={false} />);
-    act(() => void vi.advanceTimersByTime(IDLE_MS * 3));
-    expect(screenOff.value).toBe(false);
-    r.rerender(<Probe enabled />);
-    act(() => void vi.advanceTimersByTime(IDLE_MS - 1000));
-    r.rerender(<Probe enabled={false} />);
-    act(() => void vi.advanceTimersByTime(IDLE_MS * 3));
-    expect(screenOff.value).toBe(false);
-  });
-  it('unmounting cancels the timer', () => {
-    const r = render(<Probe enabled />);
-    r.unmount();
-    act(() => void vi.advanceTimersByTime(IDLE_MS * 3));
-    expect(screenOff.value).toBe(false);
-  });
-});
 
 describe('screen-off layer', () => {
   const pd = (el: Element, x = 10, y = 10, id = 1) => fireEvent.pointerDown(el, { clientX: x, clientY: y, pointerId: id });
@@ -130,9 +64,9 @@ describe('screen-off layer', () => {
     expect(win).not.toHaveBeenCalled();
     removeEventListener('keydown', win);
   });
-  it('shows a tiny hint and is black and focused', () => {
+  it('shows a clear hint and is black and focused', () => {
     render(<ScreenOffLayer onWake={() => undefined} />);
-    expect(screen.getByText('Hold to wake')).toBeTruthy();
+    expect(screen.getByText('Hold to unlock')).toBeTruthy();
     expect(document.activeElement).toBe(screen.getByRole('button'));
   });
 });

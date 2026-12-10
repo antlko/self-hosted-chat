@@ -13,7 +13,8 @@
   vertical-align: -3px;
   margin-inline: 2px;
 }
-.switch {
+.notif-switch {
+  flex: none;
   position: relative;
   inline-size: 46px;
   block-size: 28px;
@@ -23,7 +24,7 @@
   padding: 0;
   transition: background-color var(--dur-fast);
 }
-.switch .knob {
+.notif-switch .knob {
   position: absolute;
   inset-block-start: 3px;
   inset-inline-start: 3px;
@@ -34,16 +35,16 @@
   box-shadow: var(--shadow);
   transition: transform var(--dur-fast);
 }
-.switch[aria-checked='true'] {
+.notif-switch[aria-checked='true'] {
   background: var(--accent);
 }
-.switch[aria-checked='true'] .knob {
+.notif-switch[aria-checked='true'] .knob {
   transform: translateX(18px);
 }
-[dir='rtl'] .switch[aria-checked='true'] .knob {
+[dir='rtl'] .notif-switch[aria-checked='true'] .knob {
   transform: translateX(-18px);
 }
-.switch:disabled {
+.notif-switch:disabled {
   opacity: 0.5;
 }
 .update-bar .btn {
