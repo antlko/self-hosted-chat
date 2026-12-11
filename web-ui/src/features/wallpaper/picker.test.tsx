@@ -189,6 +189,17 @@ describe('WallpaperPicker (draft)', () => {
     enqueue.mockImplementation(async () => (order.push('enqueue'), 'cm1'));
   });
 
+  it('choosing a preset after a photo starts from a clean gradient: no blur, no dim, pattern on', async () => {
+    render(<WallpaperPicker chatId="a" />);
+    await ready();
+    await pickPhoto();
+    fireEvent.input(screen.getAllByRole('slider')[0]!, { target: { value: '60' } });
+    fireEvent.click(tile('Sky'));
+    const [blur, dim] = screen.getAllByRole('slider') as HTMLInputElement[];
+    expect(blur!.value).toBe('0');
+    expect(dim!.value).toBe('0');
+    expect((screen.getByRole('checkbox', { name: /pattern/i }) as HTMLInputElement).checked).toBe(true);
+  });
   it('a photo can be sent for both in a direct chat: the switch stays available, the hint explains it, Apply uploads FIRST and then queues the message once', async () => {
     const { processPhoto } = await import('./image');
     const { AvatarError } = await import('../profile/avatarImage');

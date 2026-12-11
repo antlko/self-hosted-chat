@@ -50,7 +50,8 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
     setErr('');
     setW(next);
   };
-  const pickPreset = (id: string): void => edit({ ...w, kind: 'preset', id, blur: w.kind === 'none' ? 0 : w.blur, dim: w.kind === 'none' ? 0 : w.dim });
+  // coming from a photo or the default: the photo's blur / dim / no-pattern must not carry over to the gradient
+  const pickPreset = (id: string): void => edit(w.kind === 'preset' ? { ...w, id } : { ...NONE, kind: 'preset', id });
   const pickNone = (): void => edit({ ...NONE });
   const onFile = async (f: File): Promise<void> => {
     setErr('');
