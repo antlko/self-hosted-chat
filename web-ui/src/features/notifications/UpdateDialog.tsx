@@ -5,9 +5,9 @@ import { applyUpdate, updateReady, updateStale } from '../../pwa/register';
 import { openOverlay } from '../../ui/overlays';
 
 const S = {
-  en: ['Update available', 'A new version is ready. Reload now?', 'Update and reload', 'Later'],
-  ru: ['Доступно обновление', 'Новая версия готова. Перезагрузить сейчас?', 'Обновить и перезагрузить', 'Позже'],
-  uk: ['Доступне оновлення', 'Нова версія готова. Перезавантажити зараз?', 'Оновити й перезавантажити', 'Пізніше'],
+  en: ['Update available', 'A new version is ready.', 'Update now', 'Cancel'],
+  ru: ['Доступно обновление', 'Доступна новая версия.', 'Обновить сейчас', 'Отмена'],
+  uk: ['Доступне оновлення', 'Доступна нова версія.', 'Оновити зараз', 'Скасувати'],
 } as const;
 
 /** After "Later" the card does not come back sooner than this (the bar stays). */

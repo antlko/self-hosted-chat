@@ -99,11 +99,11 @@ describe('menu: check for updates', () => {
     serverBuild.value = 'bbbbbbbb22222222';
     m.check.mockResolvedValue('stale');
     render(<UpdateRow />);
-    expect(screen.getByRole('button', { name: /Your app is older than the server \(build aaaaaaaa vs bbbbbbbb\)/ })).toBeTruthy();
-    expect(screen.getByText('Tap to update')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: /older than the server/ }));
+    expect(screen.getByRole('button', { name: /Update and reload/ })).toBeTruthy(); // no build ids in the text
+    expect(screen.queryByText(/aaaaaaaa|bbbbbbbb|build/)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Update and reload/ }));
     await waitFor(() => expect(m.check).toHaveBeenCalledOnce());
-    expect(screen.getByRole('button', { name: /older than the server/ })).toBeTruthy(); // still the precise state: the tap now applies
+    expect(screen.getByRole('button', { name: /Update and reload/ })).toBeTruthy(); // the tap now applies
   });
 
   it('an announced build equal to ours says nothing', () => {

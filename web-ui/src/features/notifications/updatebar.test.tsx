@@ -52,13 +52,13 @@ const tick = (ms: number) => act(async () => {
 });
 
 describe('update card', () => {
-  it('shows "Update and reload / Later" when a version waits at a calm moment; the primary button applies it', async () => {
+  it('shows "Update now / Cancel" when a version waits at a calm moment; the primary button applies it', async () => {
     render(<OverlayHost />);
     await ready();
     expect(screen.getByRole('dialog', { name: 'Update available' })).toBeTruthy();
-    expect(screen.getByText('A new version is ready. Reload now?')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Later' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Update and reload' }));
+    expect(screen.getByText('A new version is ready.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Update now' }));
     expect(applied).toHaveBeenCalledOnce();
   });
 
@@ -69,7 +69,7 @@ describe('update card', () => {
       await vi.dynamicImportSettled();
     });
     expect(screen.getByRole('dialog', { name: 'Update available' })).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Update and reload' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Update now' }));
     expect(applied).toHaveBeenCalledOnce();
   });
 
@@ -84,10 +84,10 @@ describe('update card', () => {
     expect(screen.getByRole('dialog', { name: 'Update available' })).toBeTruthy();
   });
 
-  it('"Later" closes it and it does not nag before REMIND_MS, then asks again', async () => {
+  it('"Cancel" closes it and it does not nag before REMIND_MS, then asks again', async () => {
     render(<OverlayHost />);
     await ready();
-    fireEvent.click(screen.getByRole('button', { name: 'Later' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
     await vi.waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.queryByRole('dialog')).toBeNull();
     await tick(((REMIND_MS - 5_000)));
@@ -140,7 +140,7 @@ describe('update card', () => {
     setDict({}, 'ru');
     render(<OverlayHost />);
     await ready();
-    expect(screen.getByRole('button', { name: 'Обновить и перезагрузить' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Позже' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Обновить сейчас' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Отмена' })).toBeTruthy();
   });
 });

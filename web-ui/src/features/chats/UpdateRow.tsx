@@ -41,8 +41,9 @@ export function UpdateRow() {
     setSt(r === 'current' ? 'current' : r === 'offline' ? 'offline' : 'found');
   };
 
-  const title = older ? us('older').replace('{a}', APP_BUILD.slice(0, 8)).replace('{b}', (ann ?? '').slice(0, 8)) : st === 'found' ? us('apply') : st === 'checking' ? us('checking') : st === 'current' ? us('latest') : st === 'offline' ? us('offline') : us('check');
-  const sub = older ? us('tap') : st === 'found' ? us('found') : st === 'call' ? us('call') : st === 'guarded' ? us('guarded') : '';
+  // no build ids / hashes in the text: just offer the update
+  const title = older || st === 'found' ? us('apply') : st === 'checking' ? us('checking') : st === 'current' ? us('latest') : st === 'offline' ? us('offline') : us('check');
+  const sub = older ? '' : st === 'found' ? us('found') : st === 'call' ? us('call') : st === 'guarded' ? us('guarded') : '';
   return (
     <li>
       <button type="button" class="drawer-item" aria-busy={st === 'checking'} onClick={() => void run()}>
