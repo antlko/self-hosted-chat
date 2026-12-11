@@ -11,7 +11,7 @@ describe.skipIf(!!skipReason())('S28: shared wallpaper body, direct chat', () =>
     await server?.stop();
   });
 
-  it('A sends wallpaper bodies; B receives them through `stored` in order; each counts as a new message in the chat list; the sender is the envelope sender', async () => {
+  it('A sends wallpaper bodies (and a photo reference); B receives them through `stored` in order; each counts as a new message in the chat list; the sender is the envelope sender', async () => {
     const a = await makeClient(server, { name: 'A' });
     const b = await makeClient(server, { name: 'B' });
     const chatId = await pair(server, a, b);
@@ -62,6 +62,18 @@ describe.skipIf(!!skipReason())('S28: shared wallpaper body, direct chat', () =>
     expect(await b.engine.deleteMessagesForEveryone(chatId, [id1])).toMatchObject([{ outcome: 'not-deletable' }]);
     expect(await b.engine.setReaction(chatId, id1, '\u{1F44D}')).toBe('not-reactable');
 
+    // kind photo (2026-12-10): the body is a media reference, no pixels; an oversized or non-JPEG reference arrives as unknown
+    const photo = { v: 1, t: 'wallpaper', kind: 'photo', id: '', blur: 10, dim: 20, pattern: false, at: Date.now(), mediaId: '123e4567-e89b-42d3-a456-426614174000', key: 'A'.repeat(43), noncePrefix: 'B'.repeat(11), ctSha256: 'C'.repeat(43), mime: 'image/jpeg', size: 250_000, w: 1280, h: 720 } as const;
+    const idOk = await a.engine.enqueueBody(chatId, { ...photo });
+    const idBig = await a.engine.enqueueBody(chatId, { ...photo, at: photo.at + 1, size: 400_001 } as never);
+    const idPng = await a.engine.enqueueBody(chatId, { ...photo, at: photo.at + 2, mime: 'image/png' } as never);
+    const photoRows = async () => (await b.messages(chatId)).filter((m) => [idOk, idBig, idPng].includes(m.clientMsgId));
+    await waitFor('B has all three rows with a seq', async () => (await photoRows()).length === 3 && (await photoRows()).every((m) => m.seq != null), 30_000);
+    const rows = await photoRows();
+    expect(rows.find((m) => m.clientMsgId === idOk)).toMatchObject({ kind: 'wallpaper', body: photo, state: 'ok' });
+    expect(rows.find((m) => m.clientMsgId === idBig)!.kind).toBe('unknown');
+    expect(rows.find((m) => m.clientMsgId === idPng)!.kind).toBe('unknown');
     for (const c of [a, b]) await c.engine.stop();
   });
+
 });

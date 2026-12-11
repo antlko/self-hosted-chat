@@ -80,7 +80,7 @@ export function CallScreen() {
   else if (ending) status = s.endReason === 'denied' ? ct(s.video ? 'cam' : 'mic') : ct(s.endReason === 'failed' && s.directFailed ? 'directFailed' : (END_TEXT[s.endReason ?? 'hangup'] ?? 'ended'));
 
   // the other side's picture, not just "this is a video call": an audio-only peer in a call we upgraded sends no video
-  const showVideo = s.video && !!s.remoteStream && s.remoteStream.getVideoTracks().length > 0 && (s.phase === 'active' || s.phase === 'reconnecting');
+  const showVideo = s.video && !s.remoteCamOff && !!s.remoteStream && s.remoteStream.getVideoTracks().length > 0 && (s.phase === 'active' || s.phase === 'reconnecting');
   const retryPlay = () => {
     if (blocked) retryAudio();
   };

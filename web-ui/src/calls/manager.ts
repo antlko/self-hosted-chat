@@ -628,6 +628,9 @@ export class CallManager {
           await this.negotiate(s, true, true);
         }
         return;
+      case 'cam':
+        if (s.accepted) this.set({ remoteCamOff: sig.off });
+        return;
       case 'direct':
         // only the caller asks; a request before our answer to the offer exists, or from a stranger's replay, changes nothing
         if (!s.outgoing && s.accepted && s.pc && s.remoteSet) this.onDirect(s);
@@ -925,6 +928,7 @@ export class CallManager {
         s.video = true;
         this.set({ video: true, cameraOff: !s.local?.getVideoTracks().length });
       }
+      if (e.track.kind === 'video') this.set({ remoteCamOff: false });
       this.set({ remoteStream: r });
     };
     pc.oniceconnectionstatechange = () => this.onIce(s, pc.iceConnectionState);
@@ -1223,6 +1227,7 @@ export class CallManager {
     }
     s?.local?.getVideoTracks().forEach((t) => (t.enabled = !off));
     this.set({ cameraOff: off });
+    if (s && !s.done && s.accepted && s.local?.getVideoTracks().length) void this.send(s, { t: 'cam', off });
   }
 
   private camNote(s: Sess, n: 'failed' | 'nopeer'): void {
@@ -1253,6 +1258,7 @@ export class CallManager {
     if (live) {
       live.enabled = true;
       this.set({ cameraOff: false });
+      void this.send(s, { t: 'cam', off: false });
       return true;
     }
     this.camBusy = true;

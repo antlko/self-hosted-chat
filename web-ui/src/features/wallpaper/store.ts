@@ -3,12 +3,14 @@
  * Row `{s?, p?, h?}`, every part SEALED at rest under the account key through the engine's public facade (`sealForFeature`; AAD = feature +
  * label, the label carries the chat id, so a part cannot be moved to another chat or slot):
  *  - `s` (+ `p`, the photo): the LOCAL OVERRIDE ("for me", device-local, never sent). Rows written before ADR-007 hold only these and stay local.
- *  - `h`: the SHARED slot of a direct chat (ADR-007): `{wp, seq, upTo, lastAt, sentAt, pending?}`, written only by `updateShared` (sync.ts).
+ *  - `h`: the SHARED slot of a direct chat (ADR-007): `{wp, ref?, seq, upTo, lastAt, sentAt, pending?, qid?, prev?}`, written only by `updateShared` (sync.ts).
+ *  - `q`: the sealed JPEG of a shared PHOTO (label `q:<chatId>`), downloaded ONCE and kept here (never fetched again); `h.qid` names the media id
+ *    the bytes belong to. It is freed as soon as neither the shared slot nor my pending Apply refers to that media id.
  * Effective value (`load`): local override, else my pending (queued, unconfirmed) Apply, else shared, else none; `source` says which.
  * Nothing here ever touches the network. The sealer and the IDBFactory are injected, so tests run without an engine.
  */
 import { signal } from '@preact/signals';
-import { EMPTY_SLOT, NONE, parse, sanitize, sanitizeSlot, serialize, type Slot, type Wallpaper } from './model';
+import { EMPTY_SLOT, NONE, isMediaId, parse, sanitize, sanitizePair, sanitizeSlot, serialize, type PhotoRef, type Slot, type Wallpaper } from './model';
 export const DB_NAME = 'wallpaper';
 export const FEATURE = 'wallpaper';
 const STORE = 'w';
@@ -25,13 +27,19 @@ interface Row {
   p?: Uint8Array;
   /** sealed shared slot */
   h?: Uint8Array;
+  /** sealed bytes of the shared photo (JPEG) */
+  q?: Uint8Array;
 }
 
 /** The shared slot as stored. `pending`: my Apply that is queued / not yet seen as a stored row. */
 export interface Shared extends Slot {
   /** `at` of the last body this device sent for the chat (the next one is max(now, sentAt + 1)). */
   sentAt: number;
-  pending?: { wp: Wallpaper; at: number; cmid: string };
+  pending?: { wp: Wallpaper; at: number; cmid: string; ref?: PhotoRef };
+  /** media id of the bytes held in the row's `q` part */
+  qid?: string;
+  /** What the chat shows while the shared photo is not downloaded yet: the preset / none that was shared before it. */
+  prev?: Wallpaper;
 }
 export const EMPTY_SHARED: Shared = { ...EMPTY_SLOT, sentAt: 0 };
 
@@ -40,7 +48,7 @@ export type Source = 'local' | 'pending' | 'shared' | 'none';
 export interface Loaded {
   /** The effective wallpaper. */
   wp: Wallpaper;
-  /** Object URL of the custom photo (source 'local' only; revoked on replace / forget / lock). */
+  /** Object URL of a photo (source 'local', or a shared / pending photo whose bytes are on this device; revoked on replace / forget / lock). */
   url?: string;
   source: Source;
   /** My Apply that is not confirmed yet; `failed`: the outbox refused it ("Not sent, tap to retry"). Present whenever one exists. */
@@ -57,10 +65,22 @@ const dec = (b: Uint8Array): string => new TextDecoder().decode(b);
 const sLabel = (chatId: string): string => `s:${chatId}`.slice(0, 64);
 const pLabel = (chatId: string): string => `p:${chatId}`.slice(0, 64);
 const hLabel = (chatId: string): string => `h:${chatId}`.slice(0, 64);
+const qLabel = (chatId: string): string => `q:${chatId}`.slice(0, 64);
 
 const wpJson = (w: Wallpaper) => ({ kind: w.kind, id: w.id, blur: w.blur, dim: w.dim, pattern: w.pattern });
 function serializeShared(h: Shared): string {
-  return JSON.stringify({ v: 1, wp: wpJson(h.wp), seq: h.seq, upTo: h.upTo, lastAt: h.lastAt, sentAt: h.sentAt, ...(h.pending ? { pending: { wp: wpJson(h.pending.wp), at: h.pending.at, cmid: h.pending.cmid } } : {}) });
+  return JSON.stringify({
+    v: 1,
+    wp: wpJson(h.wp),
+    ...(h.ref ? { ref: h.ref } : {}),
+    seq: h.seq,
+    upTo: h.upTo,
+    lastAt: h.lastAt,
+    sentAt: h.sentAt,
+    ...(h.qid ? { qid: h.qid } : {}),
+    ...(h.prev ? { prev: wpJson(h.prev) } : {}),
+    ...(h.pending ? { pending: { wp: wpJson(h.pending.wp), at: h.pending.at, cmid: h.pending.cmid, ...(h.pending.ref ? { ref: h.pending.ref } : {}) } } : {}),
+  });
 }
 function parseShared(text: string): Shared {
   try {
@@ -68,9 +88,16 @@ function parseShared(text: string): Shared {
     const slot = sanitizeSlot(o);
     const sentAt = typeof o.sentAt === 'number' && Number.isSafeInteger(o.sentAt) && o.sentAt > 0 ? o.sentAt : 0;
     const p = (o.pending && typeof o.pending === 'object' ? o.pending : null) as Record<string, unknown> | null;
-    const pw = p ? sanitize(p.wp, false) : NONE; // preset, or none (an Apply of the default)
+    const pair = p ? sanitizePair(p.wp, p.ref) : { wp: NONE, ref: undefined }; // preset, photo (with its ref) or none (an Apply of the default)
     const ok = !!p && typeof p.cmid === 'string' && p.cmid !== '' && p.cmid.length <= 64 && typeof p.at === 'number' && Number.isSafeInteger(p.at);
-    return { ...slot, sentAt, ...(ok ? { pending: { wp: pw, at: p.at as number, cmid: p.cmid as string } } : {}) };
+    const prev = o.prev ? sanitize(o.prev, false) : undefined;
+    return {
+      ...slot,
+      sentAt,
+      ...(isMediaId(o.qid) ? { qid: o.qid } : {}),
+      ...(prev && prev.kind === 'preset' ? { prev } : {}),
+      ...(ok ? { pending: { wp: pair.wp, at: p.at as number, cmid: p.cmid as string, ...(pair.ref ? { ref: pair.ref } : {}) } } : {}),
+    };
   } catch {
     return EMPTY_SHARED;
   }
@@ -151,14 +178,33 @@ export class WallpaperStore {
     else this.pendingIds.delete(chatId);
     const pending = h.pending ? { cmid: h.pending.cmid, failed: false } : undefined;
     const extra = pending ? { pending } : {};
+    /** Object URL of the shared photo bytes when they belong to `id` (else undefined: not downloaded yet). */
+    const sharedUrl = async (id: string | undefined): Promise<string | undefined> => {
+      if (!id || !row.q || h.qid !== id) return undefined;
+      const bytes = await this.sealer.open(qLabel(chatId), row.q).catch(() => undefined);
+      if (!bytes || gen !== this.gen) return undefined;
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: 'image/jpeg' }));
+      this.urls.add(url);
+      return url;
+    };
     if (local.kind === 'photo' && photo) {
       const url = URL.createObjectURL(new Blob([photo as BlobPart], { type: 'image/jpeg' }));
       this.urls.add(url);
       return { wp: local, url, source: 'local', ...extra };
     }
     if (local.kind !== 'none') return { wp: local, source: 'local', ...extra };
-    if (h.pending) return { wp: h.pending.wp, source: 'pending', ...extra };
-    if (h.seq >= 0) return { wp: h.wp, source: 'shared' };
+    if (h.pending) {
+      if (h.pending.wp.kind !== 'photo') return { wp: h.pending.wp, source: 'pending', ...extra };
+      const url = await sharedUrl(h.pending.ref?.mediaId);
+      if (url) return { wp: h.pending.wp, url, source: 'pending', ...extra };
+      // the photo of my Apply is not readable: show what was there before (shared value), never a broken layer
+    }
+    if (h.seq >= 0) {
+      if (h.wp.kind !== 'photo') return { wp: h.wp, source: 'shared', ...extra };
+      const url = await sharedUrl(h.ref?.mediaId);
+      if (url) return { wp: h.wp, url, source: 'shared', ...extra };
+      return { wp: h.prev ?? { ...NONE }, source: 'shared', ...extra }; // not downloaded yet: the previous background stays
+    }
     return { ...none, ...extra };
   }
 
@@ -171,6 +217,17 @@ export class WallpaperStore {
     }
     const l = await p;
     return l.pending && this.failed.has(chatId) ? { ...l, pending: { ...l.pending, failed: true } } : l;
+  }
+
+  /** JPEG bytes of the photo the chat shows (my local photo, else the shared / pending photo held on this device). undefined: none. */
+  async photoBytes(chatId: string): Promise<Uint8Array | undefined> {
+    const row = await this.getRow(chatId);
+    if (row?.p) {
+      const p = await this.sealer.open(pLabel(chatId), row.p).catch(() => undefined);
+      if (p) return p;
+    }
+    if (!row?.q) return undefined;
+    return this.sealer.open(qLabel(chatId), row.q).catch(() => undefined);
   }
 
   /** The shared slot (incl. my pending Apply) as stored. Never throws; an unreadable slot is empty. */
@@ -215,24 +272,31 @@ export class WallpaperStore {
    * Read-modify-write of the shared slot. `fn` gets the current slot and returns the next one (or null = no change, nothing written).
    * `clearLocal`: the local override and its photo are deleted in the same write (a newer shared row was accepted). Resolves with the slot as stored.
    */
-  updateShared(chatId: string, fn: (h: Shared) => { h: Shared; clearLocal?: boolean } | null): Promise<Shared> {
+  updateShared(chatId: string, fn: (h: Shared) => { h: Shared; clearLocal?: boolean; photo?: { mediaId: string; bytes: Uint8Array } } | null): Promise<Shared> {
     return this.serial(chatId, async () => {
       const row = await this.getRow(chatId);
       const cur = await this.openShared(chatId, row).catch(() => EMPTY_SHARED);
       const r = fn(cur);
       if (!r) return cur;
-      const next: Row = { ...row, h: await this.sealer.seal(hLabel(chatId), enc(serializeShared(r.h))) };
+      // the photo bytes live exactly as long as something refers to their media id (shared slot or my pending Apply)
+      const h: Shared = { ...r.h };
+      const q: Uint8Array | undefined = r.photo ? await this.sealer.seal(qLabel(chatId), r.photo.bytes) : row?.q;
+      if (r.photo) h.qid = r.photo.mediaId;
+      if (h.qid && h.qid !== h.ref?.mediaId && h.qid !== h.pending?.ref?.mediaId) delete h.qid;
+      const next: Row = { ...row, h: await this.sealer.seal(hLabel(chatId), enc(serializeShared(h))) };
+      if (h.qid && q) next.q = q;
+      else delete next.q;
       if (r.clearLocal) {
         delete next.s;
         delete next.p;
       }
       await this.put(chatId, next);
-      if (r.h.pending) this.pendingIds.set(chatId, r.h.pending.cmid);
+      if (h.pending) this.pendingIds.set(chatId, h.pending.cmid);
       else {
         this.pendingIds.delete(chatId);
         this.failed.delete(chatId);
       }
-      return r.h;
+      return h;
     });
   }
 
@@ -243,6 +307,7 @@ export class WallpaperStore {
       const old = await this.getRow(chatId);
       const row: Row = { s: await this.sealer.seal(sLabel(chatId), enc(serialize(wp))) };
       if (old?.h) row.h = old.h;
+      if (old?.q) row.q = old.q;
       if (wp.kind === 'photo') {
         if (photo) row.p = await this.sealer.seal(pLabel(chatId), photo);
         else if (old?.p) row.p = old.p;
@@ -257,7 +322,7 @@ export class WallpaperStore {
     return this.serial(chatId, async () => {
       const old = await this.getRow(chatId);
       if (!old || (!old.s && !old.p)) return;
-      await this.put(chatId, old.h ? { h: old.h } : null);
+      await this.put(chatId, old.h ? { h: old.h, ...(old.q ? { q: old.q } : {}) } : null);
     });
   }
 

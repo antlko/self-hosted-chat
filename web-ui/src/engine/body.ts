@@ -170,12 +170,14 @@ export interface ReactionBody {
   e: string;
   at: number;
 }
-/** Shared chat background (ADR-007): chat-wide, no target, no `from` (the author is the envelope's senderUserId). Weight 0: see PROTOCOL.md 5e. */
-export interface WallpaperBody {
+/** Largest shared wallpaper photo on the wire (bytes of the JPEG; the app itself produces <= 300 KB) and the largest w/h it may declare. */
+export const WALLPAPER_PHOTO_MAX_BYTES = 400_000;
+export const WALLPAPER_PHOTO_MAX_SIDE = 4096;
+/** Shared chat background (ADR-007): chat-wide, no target, no `from` (the author is the envelope's senderUserId). See PROTOCOL.md 5e. */
+export interface WallpaperBase {
   v: 1;
   t: 'wallpaper';
-  kind: 'preset' | 'none';
-  /** Preset id (<= 16 chars, '' for none). A well-formed but unknown id is kept: the feature maps it to none. */
+  /** Preset id (<= 16 chars, '' for none and photo). A well-formed but unknown id is kept: the feature maps it to none. */
   id: string;
   blur: number;
   dim: number;
@@ -183,6 +185,8 @@ export interface WallpaperBody {
   /** Sender clock (ms): orders the sender's OWN changes only. */
   at: number;
 }
+/** `kind:"photo"` (2026-12-10): an encrypted JPEG in the media pipeline; `mime` is exactly image/jpeg, `size` <= WALLPAPER_PHOTO_MAX_BYTES, no `thumb`. */
+export type WallpaperBody = (WallpaperBase & { kind: 'preset' | 'none' }) | (WallpaperBase & Omit<MediaCommon, 'thumb'> & { kind: 'photo'; w: number; h: number });
 export interface UnknownBody {
   v: 1;
   t: 'unknown';
@@ -323,6 +327,16 @@ function decodeCommon(o: Record<string, unknown>): MediaCommon | null {
   return out;
 }
 
+function decodeWallpaper(o: Record<string, unknown>): WallpaperBody | null {
+  if (!isStr(o.id) || o.id.length > 16 || !isInt(o.blur, 0, 100) || !isInt(o.dim, 0, 100) || typeof o.pattern !== 'boolean' || !isInt(o.at, 0, Number.MAX_SAFE_INTEGER)) return null;
+  const base = { v: 1 as const, t: 'wallpaper' as const, id: o.id, blur: o.blur, dim: o.dim, pattern: o.pattern, at: o.at };
+  if (o.kind === 'preset' || o.kind === 'none') return { ...base, kind: o.kind };
+  if (o.kind !== 'photo' || o.id !== '' || o.mime !== 'image/jpeg' || o.thumb !== undefined) return null;
+  const c = decodeCommon(o);
+  if (!c || c.size > WALLPAPER_PHOTO_MAX_BYTES || !isInt(o.w, 1, WALLPAPER_PHOTO_MAX_SIDE) || !isInt(o.h, 1, WALLPAPER_PHOTO_MAX_SIDE)) return null;
+  return { ...base, kind: 'photo', mediaId: c.mediaId, key: c.key, noncePrefix: c.noncePrefix, ctSha256: c.ctSha256, mime: c.mime, size: c.size, w: o.w, h: o.h };
+}
+
 function decodePhotoItem(o: Record<string, unknown>): PhotoItem | null {
   const c = decodeCommon(o);
   if (!c || !isInt(o.w, 1, 30000) || !isInt(o.h, 1, 30000)) return null;
@@ -417,10 +431,8 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
       const e = o.e === '\u2764' ? '\u2764\uFE0F' : o.e;
       return { v: 1, t: 'reaction', id: o.id, from: o.from, e: REACTIONS_KNOWN.has(e) ? e : '', at: o.at };
     }
-    case 'wallpaper': // only the seven known keys are read; anything malformed = unknown
-      return (o.kind === 'preset' || o.kind === 'none') && isStr(o.id) && o.id.length <= 16 && isInt(o.blur, 0, 100) && isInt(o.dim, 0, 100) && typeof o.pattern === 'boolean' && isInt(o.at, 0, Number.MAX_SAFE_INTEGER)
-        ? { v: 1, t: 'wallpaper', kind: o.kind, id: o.id, blur: o.blur, dim: o.dim, pattern: o.pattern, at: o.at }
-        : { v: 1, t: 'unknown' };
+    case 'wallpaper': // only the known keys are read; anything malformed = unknown
+      return decodeWallpaper(o) ?? { v: 1, t: 'unknown' };
     case 'photo':
       return decodePhoto(o);
     case 'file':

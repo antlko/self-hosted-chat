@@ -3,10 +3,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runLockCleanup } from '../../app/lockCleanup';
 import { setEngineForTests } from '../../app/state';
 import { EngineError, type Engine } from '../../engine';
+import { MediaError } from '../../media/errors';
+import type { UploadJob, UploadParams } from '../../media/upload';
+import { MEDIA_ID, fakeJpeg, photoWire, refOf } from './jpeg.testutil';
 import { NONE, type Wallpaper } from './model';
 import { WallpaperStore, type Sealer } from './store';
 
-const h = vi.hoisted(() => ({ store: null as unknown as WallpaperStore }));
+const h = vi.hoisted(() => ({ store: null as unknown as WallpaperStore, fetchBlob: null as unknown as ReturnType<typeof vi.fn> }));
+vi.mock('../media/net', () => ({ fetchMediaBlob: (...a: unknown[]) => (h.fetchBlob as unknown as (...x: unknown[]) => unknown)(...a), limited: <T,>(f: () => Promise<T>) => f() }));
 vi.mock('./instance', () => ({
   get wallpapers() {
     return h.store;
@@ -42,6 +46,7 @@ const sky: Wallpaper = { kind: 'preset', id: 'sky', blur: 10, dim: 20, pattern: 
 const mint: Wallpaper = { kind: 'preset', id: 'mint', blur: 0, dim: 0, pattern: true };
 const photo: Wallpaper = { kind: 'photo', id: '', blur: 0, dim: 0, pattern: false };
 
+let idb: IDBFactory;
 let hist: Row[];
 let outbox: Row[];
 let listener: ((t: string, p: unknown) => void) | undefined;
@@ -52,7 +57,9 @@ let loadBeforeCalls: number;
 let nextCm: number;
 
 beforeEach(() => {
-  const idb = new IDBFactory();
+  idb = new IDBFactory();
+  h.fetchBlob = vi.fn();
+  sync.resetPhotoState();
   h.store = new WallpaperStore(xor, () => idb);
   hist = [];
   outbox = [];
@@ -379,5 +386,251 @@ describe('catchUp (Layer mount)', () => {
     const spy = vi.spyOn((await import('../../app/state')).engine as unknown as { loadLatest: () => Promise<unknown> }, 'loadLatest');
     await Promise.all([sync.catchUp('d'), sync.catchUp('d')]);
     expect(spy).toHaveBeenCalledTimes(1);
+  });
+});
+
+// ---- shared photo (ADR-007 update 2026-12-10) -------------------------------------------------------------------------------
+
+const prow = (seq: number, sender: string, at: number, o: Record<string, unknown> = {}, cm = `c${seq}`): Row => ({ seq, clientMsgId: cm, senderUserId: sender, kind: 'wallpaper', state: 'ok', body: photoWire(at, o) });
+const asBlob = (b: Uint8Array): Blob => new Blob([b as BlobPart], { type: 'image/jpeg' });
+const jpg = fakeJpeg(800, 600, 60);
+const ref = refOf({ size: jpg.length });
+const photoRow = (seq: number, sender = 'peer', at = 100 + seq, o: Record<string, unknown> = {}): Row => prow(seq, sender, at, { size: jpg.length, ...o });
+
+describe('receiving a shared photo', () => {
+  it('downloads once, verifies, stores it sealed and shows it; later mounts / reloads / repeated batches never fetch again', async () => {
+    h.fetchBlob.mockResolvedValue(asBlob(jpg));
+    await sync.applyBatch('d', [photoRow(5)]);
+    expect(h.fetchBlob).toHaveBeenCalledTimes(1);
+    expect(h.fetchBlob.mock.calls[0]![0]).toMatchObject({ mediaId: MEDIA_ID, key: ref.key, noncePrefix: ref.noncePrefix, ctSha256: ref.ctSha256, mime: 'image/jpeg', size: jpg.length });
+    const l = await sync.load('d');
+    expect(l).toMatchObject({ source: 'shared', wp: { kind: 'photo' } });
+    expect(l.url).toBeTruthy();
+    hist = [photoRow(5)];
+    await sync.applyBatch('d', [photoRow(5)]);
+    await sync.catchUp('d');
+    h.store = new WallpaperStore(xor, () => idb); // a reload: new store instance over the same database
+    await sync.catchUp('d');
+    expect((await sync.load('d')).url).toBeTruthy();
+    expect(h.fetchBlob).toHaveBeenCalledTimes(1);
+  });
+  it('the size is checked BEFORE downloading: a reference above the cap (or malformed) never reaches the network', async () => {
+    await sync.applyBatch('d', [photoRow(5, 'peer', 100, { size: 400_001 })]);
+    await sync.applyBatch('d', [photoRow(6, 'peer', 101, { mediaId: '../../x' })]);
+    expect(h.fetchBlob).not.toHaveBeenCalled();
+    expect((await sync.load('d')).wp.kind).toBe('none');
+  });
+  it('bad bytes are rejected and never shown: not a JPEG, wrong length, truncated', async () => {
+    const png = new Uint8Array(jpg.length).fill(7);
+    png.set([0x89, 0x50, 0x4e, 0x47]);
+    for (const bad of [png, jpg.subarray(0, jpg.length - 3), new Uint8Array([...jpg, 1, 2])]) {
+      sync.resetPhotoState();
+      h.store = new WallpaperStore(xor, () => new IDBFactory());
+      h.fetchBlob.mockResolvedValueOnce(asBlob(bad));
+      await sync.applyBatch('d', [photoRow(5)]);
+      expect(await h.store.photoBytes('d')).toBeUndefined();
+      expect((await sync.load('d')).url).toBeUndefined();
+    }
+  });
+  it.each([
+    ['digest / tag failure', new MediaError('corrupt')],
+    ['404 not uploaded / purged', new MediaError('not_found', true)],
+    ['410 expired', new MediaError('expired')],
+    ['network', new MediaError('network', true)],
+  ])('%s: nothing changes, the previous background stays, and it is retried later with backoff', async (_n, err) => {
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    await sync.applyBatch('d', [wrow(2, 'peer', 'mint', 50)]);
+    h.fetchBlob.mockRejectedValueOnce(err);
+    await sync.applyBatch('d', [photoRow(5)]);
+    expect(h.fetchBlob).toHaveBeenCalledTimes(1);
+    expect(await sync.load('d')).toMatchObject({ source: 'shared', wp: { kind: 'preset', id: 'mint' } }); // previous stays
+    await sync.catchUp('d'); // too early: no new request
+    expect(h.fetchBlob).toHaveBeenCalledTimes(1);
+    now += sync.BACKOFF_BASE_MS + 1;
+    h.fetchBlob.mockResolvedValueOnce(asBlob(jpg));
+    await sync.catchUp('d');
+    expect(h.fetchBlob).toHaveBeenCalledTimes(2);
+    expect(await sync.load('d')).toMatchObject({ wp: { kind: 'photo' } });
+    expect((await sync.load('d')).url).toBeTruthy();
+  });
+  it('the backoff grows with every failure and is capped', async () => {
+    let now = 1;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    h.fetchBlob.mockRejectedValue(new MediaError('not_found', true));
+    await sync.applyBatch('d', [photoRow(5)]);
+    now += sync.BACKOFF_BASE_MS + 1;
+    await sync.catchUp('d');
+    expect(h.fetchBlob).toHaveBeenCalledTimes(2);
+    now += sync.BACKOFF_BASE_MS + 1; // the second wait is twice as long
+    await sync.catchUp('d');
+    expect(h.fetchBlob).toHaveBeenCalledTimes(2);
+    now += sync.BACKOFF_BASE_MS;
+    await sync.catchUp('d');
+    expect(h.fetchBlob).toHaveBeenCalledTimes(3);
+  });
+  it('group chat photo rows are ignored: no download, no state', async () => {
+    await sync.applyBatch('g', [photoRow(5)]);
+    expect(h.fetchBlob).not.toHaveBeenCalled();
+    expect((await sync.load('g')).source).toBe('none');
+  });
+  it('a newer shared photo clears my local override and photo, like a preset', async () => {
+    await h.store.save('d', { kind: 'photo', id: '', blur: 0, dim: 0, pattern: false }, new Uint8Array([0xff, 0xd8, 1, 0xff, 0xd9]));
+    h.fetchBlob.mockResolvedValue(asBlob(jpg));
+    await sync.applyBatch('d', [photoRow(5)]);
+    expect(await sync.load('d')).toMatchObject({ source: 'shared', wp: { kind: 'photo' } });
+    expect(Array.from((await h.store.photoBytes('d'))!)).toEqual(Array.from(jpg)); // the shared one, not my old local photo
+  });
+  it('a newer preset / none replaces the shared photo and frees its bytes; a stale photo row does not come back', async () => {
+    h.fetchBlob.mockResolvedValue(asBlob(jpg));
+    await sync.applyBatch('d', [photoRow(5)]);
+    await sync.applyBatch('d', [wrow(6, 'peer', 'sky', 500)]);
+    expect(await h.store.photoBytes('d')).toBeUndefined();
+    expect(await sync.load('d')).toMatchObject({ wp: { kind: 'preset', id: 'sky' } });
+    await sync.applyBatch('d', [photoRow(5)]);
+    expect(h.fetchBlob).toHaveBeenCalledTimes(1);
+  });
+  it('a second photo replaces the first: new download, old bytes gone', async () => {
+    const jpg2 = fakeJpeg(640, 480, 90);
+    h.fetchBlob.mockResolvedValueOnce(asBlob(jpg)).mockResolvedValueOnce(asBlob(jpg2));
+    await sync.applyBatch('d', [photoRow(5)]);
+    await sync.applyBatch('d', [photoRow(6, 'peer', 200, { mediaId: '223e4567-e89b-42d3-a456-426614174000', size: jpg2.length })]);
+    expect(h.fetchBlob).toHaveBeenCalledTimes(2);
+    expect(Array.from((await h.store.photoBytes('d'))!)).toEqual(Array.from(jpg2));
+  });
+  it('a lock during the download keeps nothing; the slot moving on during the download drops the bytes', async () => {
+    let release!: () => void;
+    h.fetchBlob.mockImplementationOnce(() => new Promise<Blob>((r) => (release = () => r(asBlob(jpg)))));
+    const p = sync.applyBatch('d', [photoRow(5)]);
+    await vi.waitFor(() => expect(h.fetchBlob).toHaveBeenCalledTimes(1));
+    runLockCleanup();
+    release();
+    await p;
+    expect(await h.store.photoBytes('d')).toBeUndefined();
+
+    sync.resetPhotoState();
+    h.fetchBlob.mockImplementationOnce(() => new Promise<Blob>((r) => (release = () => r(asBlob(jpg)))));
+    const p2 = sync.applyBatch('d', [photoRow(7, 'peer', 300)]);
+    await vi.waitFor(() => expect(h.fetchBlob).toHaveBeenCalledTimes(2));
+    await h.store.updateShared('d', (cur) => ({ h: { ...cur, wp: { kind: 'none', id: '', blur: 0, dim: 0, pattern: false }, ref: undefined, seq: 9 } })); // a preset / none won meanwhile
+    release();
+    await p2;
+    expect(await h.store.photoBytes('d')).toBeUndefined();
+  });
+});
+
+describe('sharing a photo for both', () => {
+  const ud = { mediaId: '', calls: [] as UploadParams[], order: [] as string[] };
+  const job = (o: { end?: 'done' | 'failed'; error?: string; hold?: Promise<void> } = {}) => (p: UploadParams): UploadJob => {
+    ud.calls.push(p);
+    const subs = new Set<() => void>();
+    let finish!: () => void;
+    const j = {
+      state: 'queued',
+      progress: 0,
+      result: undefined as undefined | { ctSha256: string; ctSize: number },
+      error: undefined as string | undefined,
+      subscribe: (cb: () => void) => (subs.add(cb), () => subs.delete(cb)),
+      start: async () => {
+        ud.order.push('upload');
+        j.state = 'uploading';
+        await Promise.race([o.hold ?? Promise.resolve(), new Promise<void>((r) => (finish = r))]);
+        if (j.state === 'canceled') return 'canceled';
+        j.state = o.end ?? 'done';
+        if (j.state === 'done') {
+          j.result = { ctSha256: 'D'.repeat(43), ctSize: p.blob.size + 32 };
+          j.progress = 1;
+        } else j.error = o.error ?? 'server';
+        subs.forEach((f) => f());
+        return j.state;
+      },
+      cancel: () => {
+        j.state = 'canceled';
+        finish?.();
+      },
+    };
+    return j as unknown as UploadJob;
+  };
+  const wp: Wallpaper = { kind: 'photo', id: '', blur: 10, dim: 20, pattern: false };
+  beforeEach(() => {
+    ud.calls = [];
+    ud.order = [];
+    enqueue.mockImplementation(async (_c: string, body: unknown) => {
+      ud.order.push('enqueue');
+      const cm = `cm${nextCm++}`;
+      outbox.push({ seq: null, clientMsgId: cm, senderUserId: 'me', kind: 'wallpaper', state: 'ok', body, status: 'pending' });
+      return cm;
+    });
+  });
+
+  it('uploads FIRST, then enqueues the photo body exactly once; my own bytes are kept without a download', async () => {
+    const progress: number[] = [];
+    const r = await sync.sharePhoto('d', wp, jpg, { makeJob: job(), onProgress: (f) => progress.push(f) });
+    expect(r).toEqual({ ok: true });
+    expect(ud.order).toEqual(['upload', 'enqueue']);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    const up = ud.calls[0]!;
+    expect(up.chatId).toBe('d');
+    expect(up.key).toHaveLength(32);
+    expect(up.prefix).toHaveLength(8);
+    expect(up.blob.size).toBe(jpg.length);
+    expect(up.mediaId).toMatch(/^[0-9a-f-]{36}$/);
+    const body = enqueue.mock.calls[0]![1] as Record<string, unknown>;
+    expect(body).toMatchObject({ v: 1, t: 'wallpaper', kind: 'photo', id: '', blur: 10, dim: 20, pattern: false, mime: 'image/jpeg', size: jpg.length, w: 800, h: 600, mediaId: up.mediaId, ctSha256: 'D'.repeat(43) });
+    expect(progress.at(-1)).toBe(1);
+    expect(await sync.load('d')).toMatchObject({ source: 'pending', wp: { kind: 'photo' }, pending: { cmid: 'cm1' } });
+    expect((await sync.load('d')).url).toBeTruthy();
+    // the row comes back through `stored`: folded, pending cleared, bytes stay, nothing is downloaded
+    const own: Row = { seq: 8, clientMsgId: 'cm1', senderUserId: 'me', kind: 'wallpaper', state: 'ok', body };
+    hist.push(own);
+    outbox.length = 0;
+    await sync.applyBatch('d', [own]);
+    expect(await sync.load('d')).toMatchObject({ source: 'shared', wp: { kind: 'photo' } });
+    expect((await sync.load('d')).pending).toBeUndefined();
+    expect((await sync.load('d')).url).toBeTruthy();
+    expect(h.fetchBlob).not.toHaveBeenCalled();
+  });
+  it('a failed upload sends nothing and changes nothing (also keeps my local override)', async () => {
+    await h.store.save('d', { kind: 'preset', id: 'mint', blur: 0, dim: 0, pattern: true });
+    const r = await sync.sharePhoto('d', wp, jpg, { makeJob: job({ end: 'failed', error: 'quota' }) });
+    expect(r).toEqual({ ok: false, error: 'UPLOAD_quota' });
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(await sync.load('d')).toMatchObject({ source: 'local', wp: { id: 'mint' } });
+    expect((await h.store.getShared('d')).pending).toBeUndefined();
+    expect(await h.store.photoBytes('d')).toBeUndefined();
+    // retry (a fresh Apply) works and uses a fresh media id
+    const again = await sync.sharePhoto('d', wp, jpg, { makeJob: job() });
+    expect(again).toEqual({ ok: true });
+    expect(ud.calls[1]!.mediaId).not.toBe(ud.calls[0]!.mediaId);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+  });
+  it('canceling (abort signal) stops the upload and sends nothing', async () => {
+    const ctl = new AbortController();
+    const p = sync.sharePhoto('d', wp, jpg, { makeJob: job({ hold: new Promise(() => undefined) }), signal: ctl.signal });
+    await vi.waitFor(() => expect(ud.order).toEqual(['upload']));
+    ctl.abort();
+    expect(await p).toEqual({ ok: false, error: 'CANCELED' });
+    expect(enqueue).not.toHaveBeenCalled();
+    expect((await sync.load('d')).source).toBe('none');
+    expect(await sync.sharePhoto('d', wp, jpg, { makeJob: job(), signal: ctl.signal })).toEqual({ ok: false, error: 'CANCELED' }); // already aborted: not even started
+  });
+  it('refuses groups, non-JPEG, oversized and huge-dimension input before uploading anything', async () => {
+    expect(await sync.sharePhoto('g', wp, jpg, { makeJob: job() })).toEqual({ ok: false, error: 'NOT_DIRECT' });
+    const png = new Uint8Array(100);
+    png.set([0x89, 0x50, 0x4e, 0x47]);
+    expect(await sync.sharePhoto('d', wp, png, { makeJob: job() })).toEqual({ ok: false, error: 'BAD_PHOTO' });
+    expect(await sync.sharePhoto('d', wp, fakeJpeg(800, 600, 400_000), { makeJob: job() })).toEqual({ ok: false, error: 'BAD_PHOTO' });
+    expect(await sync.sharePhoto('d', wp, fakeJpeg(9000, 600), { makeJob: job() })).toEqual({ ok: false, error: 'BAD_PHOTO' });
+    expect(ud.calls).toHaveLength(0);
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+  it('an engine refusal after the upload (passive tab) reports the code and leaves no pending state or bytes', async () => {
+    enqueue.mockRejectedValueOnce(new EngineError('PASSIVE_TAB'));
+    expect(await sync.sharePhoto('d', wp, jpg, { makeJob: job() })).toEqual({ ok: false, error: 'PASSIVE_TAB' });
+    expect((await h.store.getShared('d')).pending).toBeUndefined();
+    expect(await h.store.photoBytes('d')).toBeUndefined();
+  });
+  it('the old `share` still refuses photos (they go through sharePhoto)', async () => {
+    expect(await sync.share('d', wp)).toEqual({ ok: false, error: 'PHOTO_NOT_SHARED' });
   });
 });

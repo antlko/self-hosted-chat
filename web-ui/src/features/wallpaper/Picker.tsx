@@ -8,14 +8,15 @@ import { WallpaperArt } from './Layer';
 import { processPhoto } from './image';
 import { MAX_DIM, NONE, PRESETS, sameWallpaper, type Wallpaper } from './model';
 import type { Loaded } from './store';
-import { clearLocal, isShareable, load, setLocal, share, subscribe } from './sync';
+import { clearLocal, isShareable, load, photoBytes, setLocal, share, sharePhoto, subscribe } from './sync';
 import { wp, type WpKey } from './strings';
 
-const shareError = (code: string): string => wp(code === 'PASSIVE_TAB' ? 'errPassive' : code === 'NOT_DIRECT' ? 'errNotDirect' : 'errSend');
+const shareError = (code: string): string => wp(code === 'PASSIVE_TAB' ? 'errPassive' : code === 'NOT_DIRECT' ? 'errNotDirect' : code.startsWith('UPLOAD_') ? 'errUpload' : code === 'BAD_PHOTO' ? 'failed' : 'errSend');
 
 /**
  * Chat background screen (ADR-007): edits a DRAFT with a live preview. Nothing is sent or saved until "Apply"; closing the screen discards the
- * draft. In a direct chat "For both" (default) sends the sealed wallpaper message; otherwise (or with a photo) it is saved for this device only.
+ * draft. In a direct chat "For both" (default) sends the sealed wallpaper message (a photo is uploaded first, the message follows only when the
+ * upload is complete); otherwise it is saved for this device only.
  */
 export function WallpaperPicker({ chatId }: { chatId: string }) {
   const back = `${chatPath(chatId)}/info`;
@@ -26,6 +27,8 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
   const [pref, setPref] = useState(true); // the "For both" switch
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
+  const [sent, setSent] = useState<number | null>(null); // upload progress 0..1 while a photo is being sent for both
+  const sending = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const touched = useRef(false);
   const own = useRef<string | undefined>(undefined); // object URL made here (the store's own URL is not ours to revoke)
@@ -37,6 +40,7 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
     });
     return () => {
       off();
+      sending.current?.abort(); // leaving the screen cancels an upload that is still running: nothing is sent
       if (own.current) URL.revokeObjectURL(own.current);
     };
   }, [chatId]);
@@ -62,7 +66,7 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
   };
 
   const photoUrl = fresh?.url ?? eff?.url;
-  const both = direct && pref && w.kind !== 'photo';
+  const both = direct && pref;
   const dirty = !!eff && ((w.kind === 'photo' && !!fresh) || !sameWallpaper(w, eff.wp) || (both && eff.source === 'local'));
   const apply = async (): Promise<void> => {
     if (!eff || busy || !dirty) return;
@@ -71,16 +75,31 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
     let done = false;
     try {
       if (both) {
-        const r = await share(chatId, w);
+        let r: { ok: true } | { ok: false; error: string };
+        if (w.kind === 'photo') {
+          const bytes = fresh?.bytes ?? (await photoBytes(chatId));
+          if (!bytes) r = { ok: false, error: 'BAD_PHOTO' };
+          else {
+            const ctl = new AbortController();
+            sending.current = ctl;
+            setSent(0);
+            r = await sharePhoto(chatId, w, bytes, { signal: ctl.signal, onProgress: setSent });
+            sending.current = null;
+            setSent(null);
+          }
+        } else r = await share(chatId, w);
         if (r.ok) {
           // queued: the state layer drops my override when the shared row is accepted (a refused Apply must not cost me my photo).
           // Nothing queued (the shared value already equals the draft): no row will come, so drop the override now.
           if (eff.source === 'local' && !(await load(chatId)).pending) await clearLocal(chatId);
           done = true;
-        } else toast(shareError(r.error));
+        } else if (r.error === 'CANCELED') {
+          /* the user canceled: nothing sent, nothing changed */
+        } else if (w.kind === 'photo') setErr(shareError(r.error));
+        else toast(shareError(r.error));
       } else {
         if (w.kind === 'none') await clearLocal(chatId);
-        else await setLocal(chatId, w, w.kind === 'photo' ? fresh?.bytes : undefined);
+        else await setLocal(chatId, w, w.kind === 'photo' ? (fresh?.bytes ?? (await photoBytes(chatId))) : undefined);
         done = true;
       }
     } catch {
@@ -185,14 +204,22 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
       {direct && (
         <div class="wp-ctl">
           <label class="wp-check">
-            <input type="checkbox" role="switch" checked={both} disabled={!ready || w.kind === 'photo'} onChange={(e) => setPref((e.target as HTMLInputElement).checked)} />
+            <input type="checkbox" role="switch" checked={both} disabled={!ready || busy} onChange={(e) => setPref((e.target as HTMLInputElement).checked)} />
             <span>{wp('both')}</span>
           </label>
         </div>
       )}
       <p class="wp-note muted" data-testid="wp-hint">
-        {!direct || (!both && w.kind !== 'photo' && !pref) ? wp('rowHint') : w.kind === 'photo' ? wp('photoOnly') : wp('bothHint')}
+        {!direct ? wp(w.kind === 'photo' ? 'photoOnly' : 'rowHint') : !both ? wp('rowHint') : w.kind === 'photo' ? wp('bothPhotoHint') : wp('bothHint')}
       </p>
+      {sent !== null && (
+        <p class="wp-note" role="status" data-testid="wp-sending">
+          {wp('sending')} {Math.round(sent * 100)}%{' '}
+          <button type="button" class="btn text" onClick={() => sending.current?.abort()}>
+            {wp('cancelSend')}
+          </button>
+        </p>
+      )}
       <p class="wp-err" role="status">
         {err}
       </p>

@@ -180,8 +180,8 @@
   block-size: 100%;
   object-fit: cover;
 }
-.call-local.off video {
-  visibility: hidden;
+.call-local.off {
+  display: none;
 }
 .call-tap {
   position: absolute;

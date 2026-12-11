@@ -23,7 +23,7 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const row = (over: Partial<MessageView> & { bk?: 'preset' | 'none' } = {}): MessageView =>
+const row = (over: Partial<MessageView> & { bk?: 'preset' | 'none' | 'photo' } = {}): MessageView =>
   ({
     key: 'c:5',
     chatId: 'c',
@@ -34,7 +34,7 @@ const row = (over: Partial<MessageView> & { bk?: 'preset' | 'none' } = {}): Mess
     ts: 1,
     kind: 'wallpaper',
     state: 'ok',
-    body: { v: 1, t: 'wallpaper', kind: over.bk ?? 'preset', id: over.bk === 'none' ? '' : 'sky', blur: 0, dim: 0, pattern: true, at: 1 },
+    body: { v: 1, t: 'wallpaper', kind: over.bk ?? 'preset', id: over.bk === 'none' || over.bk === 'photo' ? '' : 'sky', blur: 0, dim: 0, pattern: true, at: 1 },
     ...over,
   }) as MessageView;
 const text = (m: MessageView) => render(<WallpaperNote msg={m} />).container.textContent;
@@ -101,5 +101,13 @@ describe('WallpaperNote', () => {
     }
     expect(seen.filter((s) => s.endsWith('!'))).toEqual([]);
     expect(line.getAttribute('role')).toBeNull();
+  });
+});
+
+describe('WallpaperNote for a photo change', () => {
+  it('reads like any background change (same wording, my own or the contact\'s)', () => {
+    expect(text(row({ bk: 'photo' }))).toBe('Pat changed the chat background');
+    cleanup();
+    expect(text(row({ bk: 'photo', senderUserId: 'me', outgoing: true }))).toBe('You changed the chat background');
   });
 });

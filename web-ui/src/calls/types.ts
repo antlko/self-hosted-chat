@@ -36,6 +36,8 @@ export interface CallState {
   tryingDirect: boolean;
   /** A calm one-line note about the camera that was just switched on mid-call (cleared after a few seconds). */
   camNotice: null | 'failed' | 'nopeer';
+  /** The other person switched their camera off (their frames are black): the screen shows their avatar instead. */
+  remoteCamOff: boolean;
   localStream: MediaStream | null;
   remoteStream: MediaStream | null;
 }
@@ -57,6 +59,7 @@ export const IDLE: CallState = {
   slow: false,
   tryingDirect: false,
   camNotice: null,
+  remoteCamOff: false,
   localStream: null,
   remoteStream: null,
 };

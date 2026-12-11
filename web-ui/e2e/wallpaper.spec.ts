@@ -192,8 +192,9 @@ test('chat background: pick, blur/dim, persist, per-chat, reset, custom photo, s
   await expect(a.page.getByRole('radio', { name: 'Your photo' })).toHaveAttribute('aria-checked', 'true');
   await a.page.getByLabel('Blur').fill('30');
   await a.page.getByLabel('Dim').fill('35');
-  await expect(forBoth).toBeDisabled(); // a photo is only shown to me
-  await expect(a.page.getByText('Photos are only shown to you.')).toBeVisible();
+  await expect(forBoth).toBeEnabled(); // a photo can be shared too (shared-photo spec); here it is kept for me only
+  await forBoth.uncheck();
+  await expect(a.page.getByText('Only on this device')).toBeVisible();
   await snap(a.page, '07-picker-photo');
   await applyAndClose(a.page);
   await expect(a.page.locator('.chat-body .wp[data-wp="photo"]')).toBeVisible();

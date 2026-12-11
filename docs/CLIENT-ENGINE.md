@@ -352,7 +352,7 @@ The picture is processed in `features/profile/avatarImage.ts` (lazy chunk with t
 ### Shared wallpaper row (ADR-007)
 | Method | Semantics |
 |---|---|
-| `enqueueBody(chatId, {v:1, t:'wallpaper', kind, id, blur, dim, pattern, at})` -> `clientMsgId` | Sends a `WallpaperBody` (type exported from `engine/index.ts`; wire rules and bounds: PROTOCOL.md 5e). No whitelist: any `MessageBody` is queued; the caller must build a valid one (the receiver rejects the rest as `unknown`). Same outbox rules as text: persisted before sending, resent byte-for-byte, `PASSIVE_TAB` / `CHAT_CLOSED` / `KEY_CHANGE_BLOCKED` thrown. |
+| `enqueueBody(chatId, {v:1, t:'wallpaper', kind, id, blur, dim, pattern, at})` -> `clientMsgId` | Sends a `WallpaperBody` (type exported from `engine/index.ts`; wire rules and bounds: PROTOCOL.md 5e; `kind:'photo'` carries a media reference whose blob the caller must have uploaded already, features/wallpaper/sync.ts `sharePhoto`). No whitelist: any `MessageBody` is queued; the caller must build a valid one (the receiver rejects the rest as `unknown`). Same outbox rules as text: persisted before sending, resent byte-for-byte, `PASSIVE_TAB` / `CHAT_CLOSED` / `KEY_CHANGE_BLOCKED` thrown. |
 | `retrySend(clientMsgId)` / `discardFailed(clientMsgId)` | A refused wallpaper item becomes `status: 'failed'` with `failure` (as for text); retry re-queues the same sealed item. |
 | `stored` event, `loadLatest` / `loadBefore` | Incoming and own rows arrive as `MessageView` / `StoredBatch` entries with `kind: 'wallpaper'`, `body` the decoded `WallpaperBody`, `senderUserId` the author (decrypted, ascending by seq; own rows once sequenced). A queued own row is also listed (`status: 'pending'`, `seq: null`). Malformed bodies arrive as `kind: 'unknown'`. |
 

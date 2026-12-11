@@ -124,12 +124,13 @@ test('shared chat background: Apply for both -> service line + same layer on bot
   await expect(lines(a)).toHaveCount(2);
   expect(await look(b)).toEqual(sky);
 
-  // a photo is never sent: the switch is forced off with a hint, no upload, no row on the peer
+  // a photo with "For both" switched off stays on this device: no upload, no row on the peer
   await openBackground(a);
   await a.page.getByTestId('wp-file').setInputFiles({ name: 'p.jpg', mimeType: 'image/jpeg', buffer: await makeJpeg(a.page) });
   await expect(a.page.getByRole('radio', { name: 'Your photo' })).toHaveAttribute('aria-checked', 'true');
-  await expect(a.page.getByRole('switch', { name: 'For both' })).toBeDisabled();
-  await expect(a.page.getByText('Photos are only shown to you.')).toBeVisible();
+  await expect(a.page.getByRole('switch', { name: 'For both' })).toBeChecked(); // a photo can be shared now (default on)
+  await a.page.getByRole('switch', { name: 'For both' }).uncheck();
+  await expect(a.page.getByTestId('wp-hint')).toHaveText('Only on this device');
   await applyAndLeave(a);
   await expect(layer(a)).toHaveAttribute('data-wp', 'photo');
   await send(a, 'marker 2');
@@ -178,6 +179,75 @@ test('shared chat background: Apply for both -> service line + same layer on bot
   await expect(line.locator('.sel-check')).toHaveCount(0);
   await a.page.keyboard.press('Escape');
   await expect(a.page.locator('.sel-check')).toHaveCount(0);
+});
+
+test('shared photo background: A applies a photo for both, B downloads it once and sees it; a reload of B shows it with no /api/media request', async ({ browser, stack }) => {
+  test.setTimeout(170_000);
+  const { a, b } = await pair(browser, stack);
+  const mediaGets = (u: User): string[] => {
+    const urls: string[] = [];
+    u.page.on('request', (r) => {
+      if (r.method() === 'GET' && /\/api\/media\/[0-9a-f-]{36}$/.test(new URL(r.url()).pathname)) urls.push(r.url());
+    });
+    return urls;
+  };
+  const uploads: string[] = [];
+  let uploadedBytes = 0;
+  a.page.on('request', (r) => {
+    if (r.method() === 'POST' && /\/api\/media/.test(r.url())) {
+      uploads.push(r.url());
+      uploadedBytes += r.postDataBuffer()?.length ?? 0;
+    }
+  });
+  const aGets = mediaGets(a);
+  const bGets = mediaGets(b);
+
+  await send(a, 'Hello Bob');
+  await expect(msgOf(b, 'Hello Bob')).toBeVisible();
+  await openBackground(a);
+  await a.page.getByTestId('wp-file').setInputFiles({ name: 'p.jpg', mimeType: 'image/jpeg', buffer: await makeJpeg(a.page) });
+  await expect(a.page.getByRole('radio', { name: 'Your photo' })).toHaveAttribute('aria-checked', 'true');
+  await expect(a.page.getByRole('switch', { name: 'For both' })).toBeChecked();
+  await expect(a.page.getByRole('switch', { name: 'For both' })).toBeEnabled();
+  await a.page.getByLabel('Dim').fill('20');
+  await snap(a.page, 'a-picker-photo-both');
+  await applyAndLeave(a);
+
+  // A: the photo is shown at once from the bytes this device already has (nothing is downloaded); one upload happened
+  await expect(layer(a)).toHaveAttribute('data-wp', 'photo', { timeout: 15_000 });
+  await expect(lines(a)).toHaveText(['You changed the chat background']);
+  expect(uploads.length).toBeGreaterThan(0);
+  // B: the line, then the photo (downloaded once, decrypted, kept)
+  await expect(lines(b)).toHaveText(['Alice changed the chat background'], { timeout: 15_000 });
+  await expect(layer(b)).toHaveAttribute('data-wp', 'photo', { timeout: 30_000 });
+  const art = (u: User) => layer(u).locator('.wp-art').evaluate((el) => getComputedStyle(el).backgroundImage);
+  await expect.poll(() => art(b), { timeout: 15_000 }).toMatch(/^url\("blob:/);
+  expect(await art(a)).toMatch(/^url\("blob:/);
+  expect(bGets.length).toBe(1);
+  expect(aGets).toEqual([]);
+  expect(uploadedBytes).toBeGreaterThan(1000); // the photo itself went up encrypted, and it is small (blob: pages cannot fetch() their own object URLs under the CSP)
+  expect(uploadedBytes).toBeLessThanOrEqual(300_000 + 4096);
+  await snap(b.page, 'b-peer-photo');
+
+  // a reload of B: the photo comes from the on-device cache, no request for any media at all
+  const before = bGets.length;
+  const media: string[] = [];
+  b.page.on('request', (r) => {
+    if (/\/api\/media/.test(new URL(r.url()).pathname)) media.push(`${r.method()} ${r.url()}`);
+  });
+  await b.page.reload();
+  await expect(msgOf(b, 'Hello Bob')).toBeVisible({ timeout: 20_000 });
+  await expect(layer(b)).toHaveAttribute('data-wp', 'photo', { timeout: 20_000 });
+  await expect.poll(() => art(b)).toMatch(/^url\("blob:/);
+  await b.page.waitForTimeout(1500); // a late catch-up would have fetched by now
+  expect(media).toEqual([]);
+  expect(bGets.length).toBe(before);
+
+  // a later shared preset replaces the photo on both sides
+  await choose(b, 'Sky');
+  await applyAndLeave(b);
+  await expect(layer(a)).toHaveAttribute('data-wp', 'preset', { timeout: 15_000 });
+  await expect(layer(b)).toHaveAttribute('data-wp', 'preset');
 });
 
 test('shared background on a phone, dark and light: line, picker with Apply and For both, peer view', async ({ browser, stack }) => {

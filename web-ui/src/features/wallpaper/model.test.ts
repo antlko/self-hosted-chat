@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY_SLOT, MAX_BLUR_PX, MAX_DIM, NONE, PRESETS, fold, sanitizeSlot, toBody, type Slot, PHOTO_MAX_BYTES, bleedPx, blurPx, dimOpacity, encodeUnder, fitLongSide, parse, presetLook, sameWallpaper, sanitize, serialize, type Wallpaper } from './model';
+import { MEDIA_ID, fakeJpeg, photoWire, refOf } from './jpeg.testutil';
+import { EMPTY_SLOT, isJpeg, sanitizeRef, toPhotoBody, MAX_BLUR_PX, MAX_DIM, NONE, PRESETS, fold, sanitizeSlot, toBody, type Slot, PHOTO_MAX_BYTES, bleedPx, blurPx, dimOpacity, encodeUnder, fitLongSide, parse, presetLook, sameWallpaper, sanitize, serialize, type Wallpaper } from './model';
 import { wpStrings } from './strings';
 
 const w = (o: Partial<Wallpaper>): Wallpaper => ({ kind: 'preset', id: 'sky', blur: 10, dim: 20, pattern: true, ...o });
@@ -162,5 +163,60 @@ describe('shared wallpaper reducer (ADR-007)', () => {
     const s = sanitizeSlot({ wp: { kind: 'photo', id: 'x' }, seq: 1.5, upTo: -3, lastAt: { a: 'x', b: 5 } });
     expect(s).toMatchObject({ seq: -1, upTo: 0, lastAt: { a: -1, b: 5 } });
     expect(s.wp.kind).toBe('none');
+  });
+});
+
+describe('shared photo wallpaper (ADR-007 update 2026-12-10)', () => {
+  const row = (seq: number, sender: string, body: unknown) => ({ seq, sender, body });
+  const preset = (at: number) => ({ v: 1, t: 'wallpaper', kind: 'preset', id: 'sky', blur: 0, dim: 0, pattern: true, at });
+  it('a valid photo row sets wp kind photo + ref and orders by seq like presets', () => {
+    const r = fold(EMPTY_SLOT, row(1, 'a', photoWire(100)));
+    expect(r.applied).toBe(true);
+    expect(r.slot.wp).toEqual({ kind: 'photo', id: '', blur: 10, dim: 20, pattern: false });
+    expect(r.slot.ref).toEqual(refOf());
+    expect(fold(r.slot, row(1, 'b', photoWire(5, { mediaId: '223e4567-e89b-42d3-a456-426614174000' }))).applied).toBe(false); // equal seq
+    const p = fold(r.slot, row(2, 'b', preset(1)));
+    expect(p.slot.wp.kind).toBe('preset');
+    expect(p.slot.ref).toBeUndefined(); // the reference does not outlive the photo
+    const again = fold(p.slot, row(3, 'a', photoWire(200, { mediaId: '223e4567-e89b-42d3-a456-426614174000' })));
+    expect(again.slot.ref?.mediaId).toBe('223e4567-e89b-42d3-a456-426614174000');
+  });
+  it('a stale retry of my own older photo (older at, later seq) is ignored', () => {
+    const s = fold(EMPTY_SLOT, row(1, 'a', photoWire(100, { dim: 5 }))).slot;
+    expect(fold(s, row(2, 'a', photoWire(50))).applied).toBe(false);
+  });
+  it('a photo row with an invalid reference sets the default background (never a half photo)', () => {
+    for (const bad of [{ mediaId: '../x' }, { size: 400_001 }, { key: 'short' }, { w: 0 }, { ctSha256: undefined }]) {
+      const r = fold(EMPTY_SLOT, row(1, 'a', photoWire(1, bad as never)));
+      expect(r.slot.wp.kind, JSON.stringify(bad)).toBe('none');
+      expect(r.slot.ref).toBeUndefined();
+    }
+  });
+  it('sanitizeRef: the same bounds as the decoder; extra keys are not copied', () => {
+    expect(sanitizeRef({ ...refOf(), evil: 'x', mime: 'text/html' })).toEqual(refOf());
+    expect(sanitizeRef({ ...refOf(), size: 0 })).toBeNull();
+    expect(sanitizeRef({ ...refOf(), h: 5000 })).toBeNull();
+    expect(sanitizeRef(null)).toBeNull();
+    expect(sanitizeRef({ ...refOf(), mediaId: MEDIA_ID.toUpperCase() })).toBeNull();
+  });
+  it('sanitizeSlot keeps a valid photo slot and repairs a photo without a reference', () => {
+    const ok = sanitizeSlot({ wp: { kind: 'photo', blur: 4, dim: 5 }, ref: refOf(), seq: 3, upTo: 3, lastAt: {} });
+    expect(ok.wp.kind).toBe('photo');
+    expect(ok.ref).toEqual(refOf());
+    const bad = sanitizeSlot({ wp: { kind: 'photo' }, ref: { ...refOf(), key: 1 }, seq: 3 });
+    expect(bad.wp.kind).toBe('none');
+    expect(bad.ref).toBeUndefined();
+  });
+  it('toPhotoBody builds exactly the wire shape (jpeg, id empty, no pattern) and keeps `at` rising', () => {
+    const b = toPhotoBody({ kind: 'photo', id: 'x', blur: 3, dim: 90, pattern: true }, refOf(), 5000, 1000);
+    expect(b).toEqual({ ...photoWire(5001, { blur: 3, dim: 70 }), pattern: false });
+    expect(b.size).toBeLessThanOrEqual(400_000);
+  });
+  it('isJpeg: markers, cap and truncation', () => {
+    expect(isJpeg(fakeJpeg())).toBe(true);
+    expect(isJpeg(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0xff, 0xd9]))).toBe(false);
+    expect(isJpeg(fakeJpeg().subarray(0, 20))).toBe(false);
+    expect(isJpeg(fakeJpeg(8, 8, 500), 100)).toBe(false);
+    expect(isJpeg(new Uint8Array(0))).toBe(false);
   });
 });

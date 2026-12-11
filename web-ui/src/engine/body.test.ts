@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DELETABLE, decodeBody, encodeBody, MAX_FWD_NAME, normalizeExtras, PREVIEWABLE, previewOf, REACTABLE, sanitizeFwdName, type TextBody } from './body';
+import { DELETABLE, WALLPAPER_PHOTO_MAX_BYTES, decodeBody, encodeBody, MAX_FWD_NAME, normalizeExtras, PREVIEWABLE, previewOf, REACTABLE, sanitizeFwdName, type TextBody } from './body';
 import { enc } from './text';
 
 const ID = '123e4567-e89b-42d3-a456-426614174000';
@@ -204,6 +204,41 @@ describe('wallpaper body (ADR-007, PROTOCOL 5e)', () => {
     expect(DELETABLE.has('wallpaper')).toBe(false);
     expect(REACTABLE.has('wallpaper')).toBe(false);
     expect(previewOf(parse(ok))).toBe('');
+  });
+});
+
+describe('wallpaper body kind photo (ADR-007 update 2026-12-10, PROTOCOL 5e)', () => {
+  const ok = { v: 1, t: 'wallpaper', kind: 'photo', id: '', blur: 10, dim: 30, pattern: false, at: 1_700_000_000_000, mediaId: ID, key: 'A'.repeat(43), noncePrefix: 'B'.repeat(11), ctSha256: 'C'.repeat(43), mime: 'image/jpeg', size: 250_000, w: 1280, h: 720 };
+  const unknown = { v: 1, t: 'unknown' };
+  it('decodes a valid photo body exactly and round-trips through encodeBody', () => {
+    expect(parse(ok)).toEqual(ok);
+    expect(decodeBody(encodeBody(ok as never))).toEqual(ok);
+  });
+  it('accepts the boundaries: size 1 and the 400 000 byte cap, w/h 1 and 4096', () => {
+    expect(parse({ ...ok, size: 1, w: 1, h: 1 })).toMatchObject({ kind: 'photo', size: 1 });
+    expect(parse({ ...ok, size: WALLPAPER_PHOTO_MAX_BYTES, w: 4096, h: 4096 })).toMatchObject({ kind: 'photo', size: 400_000 });
+  });
+  it('every malformed field is unknown: oversize, wrong mime, bad ids / keys / digests, bad dimensions, non-empty id, thumb', () => {
+    const bad: Record<string, unknown>[] = [
+      { size: WALLPAPER_PHOTO_MAX_BYTES + 1 }, { size: 512 * 1024 * 1024 }, { size: 0 }, { size: -1 }, { size: 1.5 }, { size: '10' }, { size: undefined },
+      { mime: 'image/png' }, { mime: 'image/jpeg; charset=x' }, { mime: 'IMAGE/JPEG' }, { mime: 'application/pdf' }, { mime: undefined },
+      { mediaId: 'nope' }, { mediaId: ID.toUpperCase() }, { mediaId: `${ID}/../x` }, { mediaId: undefined },
+      { key: 'A'.repeat(42) }, { key: 'A'.repeat(43) + '=' }, { key: '!'.repeat(43) }, { key: undefined },
+      { noncePrefix: 'B'.repeat(10) }, { noncePrefix: undefined },
+      { ctSha256: 'C'.repeat(44) }, { ctSha256: undefined },
+      { w: 0 }, { w: 4097 }, { w: 1.5 }, { w: '5' }, { w: undefined }, { h: 0 }, { h: 4097 }, { h: undefined },
+      { id: 'sky' }, { thumb: 'AAAA' }, { blur: 101 }, { dim: -1 }, { pattern: 'no' }, { at: -1 },
+    ];
+    for (const b of bad) expect(parse({ ...ok, ...b }), JSON.stringify(b)).toEqual(unknown);
+  });
+  it('extra keys are dropped (also __proto__, bg, caption, reply)', () => {
+    const raw = JSON.stringify(ok).replace('{', '{"__proto__":{"polluted":1},"caption":"x","bg":"ffffff","reply":{"id":"x"},"url":"javascript:1",');
+    const got = parse(raw) as unknown as Record<string, unknown>;
+    expect(got).toEqual(ok);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+  it('a preset or none body does not carry media keys even when they are sent', () => {
+    expect(parse({ ...ok, kind: 'preset', id: 'sky' })).toEqual({ v: 1, t: 'wallpaper', kind: 'preset', id: 'sky', blur: 10, dim: 30, pattern: false, at: ok.at });
   });
 });
 

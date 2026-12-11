@@ -3,7 +3,7 @@ export * from './types';
 export * from './errors';
 export type { LockKind, LockStatus } from '../session/session';
 export { pinProblem, PIN_LEN, type PinProblem } from '../session/pin';
-export { type MessageBody, type MessageKind, type TextBody, type MetaBody, type ProfileBody, type MemberAddBody, type CallBody, type PhotoBody, type FileBody, type VoiceBody, type DeleteBody, type ReactionBody, type WallpaperBody, type ReplyRef, type FwdInfo, PREVIEWABLE, DELETABLE, REACTABLE, REACTIONS, REACTIONS_KNOWN, mediaIdsOf, sanitizeFwdName, MAX_FWD_NAME, isValidAvatar, AVATAR_MAX_B64 } from './body';
+export { type MessageBody, type MessageKind, type TextBody, type MetaBody, type ProfileBody, type MemberAddBody, type CallBody, type PhotoBody, type FileBody, type VoiceBody, type DeleteBody, type ReactionBody, type WallpaperBody, WALLPAPER_PHOTO_MAX_BYTES, WALLPAPER_PHOTO_MAX_SIDE, type ReplyRef, type FwdInfo, PREVIEWABLE, DELETABLE, REACTABLE, REACTIONS, REACTIONS_KNOWN, mediaIdsOf, sanitizeFwdName, MAX_FWD_NAME, isValidAvatar, AVATAR_MAX_B64 } from './body';
 export { ManualEnv, browserEnv, type EnvSources } from '../api/env';
 export { type FetchLike } from '../api/http';
 export { type WebSocketFactory, type WebSocketLike } from '../api/ws';

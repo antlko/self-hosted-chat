@@ -1,8 +1,10 @@
 /**
- * Chat background (wallpaper): data model and pure functions. A custom photo is device-local and never sent anywhere (the server is blind);
- * a PRESET may be shared with the other person of a direct chat (ADR-007): `fold` / `toBody` below are the ordering rule.
+ * Chat background (wallpaper): data model and pure functions. A custom photo may stay on this device ("for me") or, in a direct chat, be shared
+ * as an encrypted JPEG through the media pipeline (ADR-007, update 2026-12-10); a PRESET is shared as plain values: `fold` / `toBody` below are
+ * the ordering rule.
  * Built-in wallpapers are GENERATED (CSS gradients + tiny inline SVG patterns): no binary assets.
  */
+import { WALLPAPER_PHOTO_MAX_BYTES, WALLPAPER_PHOTO_MAX_SIDE } from '../../engine/body';
 
 export type WpKind = 'none' | 'preset' | 'photo';
 
@@ -145,10 +147,46 @@ export async function encodeUnder(encode: (quality: number, scale: number) => Pr
 
 // ---- shared wallpaper (ADR-007): ordering ---------------------------------------------------------------------------
 
+/** Reference to a shared photo in the media store. The mime is always image/jpeg; no wire string other than the validated ones is kept. */
+export interface PhotoRef {
+  mediaId: string;
+  /** base64url, 32 B */
+  key: string;
+  /** base64url, 8 B */
+  noncePrefix: string;
+  ctSha256: string;
+  /** plaintext JPEG bytes, 1..WALLPAPER_PHOTO_MAX_BYTES */
+  size: number;
+  w: number;
+  h: number;
+}
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const B64U = /^[A-Za-z0-9_-]+$/;
+export const isMediaId = (x: unknown): x is string => typeof x === 'string' && UUID.test(x);
+const intIn = (x: unknown, lo: number, hi: number): x is number => typeof x === 'number' && Number.isInteger(x) && x >= lo && x <= hi;
+/** Anything -> a valid PhotoRef or null (wire body, stored slot). Same bounds as the decoder in engine/body.ts. */
+export function sanitizeRef(v: unknown): PhotoRef | null {
+  if (!v || typeof v !== 'object') return null;
+  const o = v as Record<string, unknown>;
+  const b64 = (x: unknown, n: number): x is string => typeof x === 'string' && x.length === n && B64U.test(x);
+  if (!isMediaId(o.mediaId) || !b64(o.key, 43) || !b64(o.noncePrefix, 11) || !b64(o.ctSha256, 43)) return null;
+  if (!intIn(o.size, 1, WALLPAPER_PHOTO_MAX_BYTES) || !intIn(o.w, 1, WALLPAPER_PHOTO_MAX_SIDE) || !intIn(o.h, 1, WALLPAPER_PHOTO_MAX_SIDE)) return null;
+  return { mediaId: o.mediaId, key: o.key, noncePrefix: o.noncePrefix, ctSha256: o.ctSha256, size: o.size, w: o.w, h: o.h };
+}
+/** Wallpaper + ref pair from storage or the wire: a photo needs a valid ref (else none); a non-photo never has one. */
+export function sanitizePair(wpRaw: unknown, refRaw: unknown): { wp: Wallpaper; ref?: PhotoRef } {
+  const wp = sanitize(wpRaw, true);
+  if (wp.kind !== 'photo') return { wp };
+  const ref = sanitizeRef(refRaw);
+  return ref ? { wp: { ...wp, id: '', pattern: false }, ref } : { wp: { ...NONE } };
+}
+
 /** The shared value of one direct chat plus what decides which later rows may replace it. */
 export interface Slot {
-  /** Always a sanitised kind 'none' | 'preset'. */
+  /** A sanitised wallpaper: kind 'photo' only together with `ref`. */
   wp: Wallpaper;
+  /** The encrypted photo of a shared kind 'photo' (media reference, re-validated). */
+  ref?: PhotoRef;
   /** Seq of the row that set `wp` (-1 = no shared row yet). Rows with a lower or equal seq never apply. */
   seq: number;
   /** Highest `at` accepted from each sender. A liar's huge `at` only blocks that sender's own later changes. */
@@ -159,7 +197,7 @@ export interface Slot {
 export const EMPTY_SLOT: Slot = { wp: NONE, seq: -1, lastAt: {}, upTo: 0 };
 
 /** The decoded wire body (engine/body.ts WallpaperBody) - every field is re-validated here, nothing is trusted. */
-export interface WireWallpaper {
+export interface WireWallpaper extends Partial<Record<keyof PhotoRef, unknown>> {
   kind?: unknown;
   id?: unknown;
   blur?: unknown;
@@ -172,6 +210,11 @@ export interface WallpaperRow {
   sender: string;
   /** The decoded `wallpaper` body (or anything: non-objects are ignored). */
   body: unknown;
+}
+
+/** A byte string that is a plausible JPEG within the cap: SOI + a marker at the start, EOI at the end. (Not a decoder; the browser still decodes it.) */
+export function isJpeg(b: Uint8Array, max: number = WALLPAPER_PHOTO_MAX_BYTES): boolean {
+  return b.length >= 4 && b.length <= max && b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff && b[b.length - 2] === 0xff && b[b.length - 1] === 0xd9;
 }
 
 /** Wire value -> Wallpaper that may be displayed: only 'preset' with an id from PRESETS, else 'none'. Never 'photo'. */
@@ -189,13 +232,26 @@ export function fold<S extends Slot>(slot: S, row: WallpaperRow): { slot: S; app
   const at = b.at;
   if (typeof at !== 'number' || !Number.isSafeInteger(at) || at < 0) return { slot, applied: false };
   if (row.seq <= slot.seq || at <= (slot.lastAt[row.sender] ?? -1)) return { slot, applied: false };
-  return { slot: { ...slot, wp: fromWire(b), seq: row.seq, lastAt: { ...slot.lastAt, [row.sender]: at } }, applied: true };
+  const next: S = { ...slot, wp: fromWire(b), seq: row.seq, lastAt: { ...slot.lastAt, [row.sender]: at } };
+  delete next.ref;
+  if (b.kind === 'photo') {
+    const p = sanitizePair({ ...b, kind: 'photo' }, b); // a photo row without a valid reference sets the default background
+    next.wp = p.wp;
+    if (p.ref) next.ref = p.ref;
+  }
+  return { slot: next, applied: true };
 }
 
 /** The `wallpaper` message body of an Apply. `at` rises strictly per sender (`lastSentAt` = the last `at` this device sent for the chat). */
 export function toBody(wp: Wallpaper, lastSentAt: number, now: number = Date.now()) {
   const w = wp.kind === 'preset' ? sanitize(wp, false) : { ...NONE, pattern: false };
   return { v: 1 as const, t: 'wallpaper' as const, kind: w.kind as 'preset' | 'none', id: w.id, blur: w.kind === 'none' ? 0 : w.blur, dim: w.kind === 'none' ? 0 : w.dim, pattern: w.kind === 'none' ? false : w.pattern, at: Math.max(now, lastSentAt + 1) };
+}
+
+/** The `wallpaper` body of an Apply with a photo already uploaded (`ref` from the upload result). */
+export function toPhotoBody(wp: Wallpaper, ref: PhotoRef, lastSentAt: number, now: number = Date.now()) {
+  const w = sanitize({ ...wp, kind: 'photo' }, true);
+  return { v: 1 as const, t: 'wallpaper' as const, kind: 'photo' as const, id: '' as const, blur: w.blur, dim: w.dim, pattern: false, at: Math.max(now, lastSentAt + 1), mediaId: ref.mediaId, key: ref.key, noncePrefix: ref.noncePrefix, ctSha256: ref.ctSha256, mime: 'image/jpeg' as const, size: ref.size, w: ref.w, h: ref.h };
 }
 
 /** Shared-slot value from storage (or anything): every field re-validated. */
@@ -207,6 +263,6 @@ export function sanitizeSlot(v: unknown): Slot {
   if (o.lastAt && typeof o.lastAt === 'object') {
     for (const [k, x] of Object.entries(o.lastAt as Record<string, unknown>).slice(0, 8)) lastAt[k.slice(0, 64)] = int(x, -1);
   }
-  const wp = sanitize(o.wp, false);
-  return { wp: wp.kind === 'preset' ? wp : { ...NONE }, seq: Math.max(-1, int(o.seq, -1)), lastAt, upTo: Math.max(0, int(o.upTo, 0)) };
+  const { wp, ref } = sanitizePair(o.wp, o.ref);
+  return { wp, ...(ref ? { ref } : {}), seq: Math.max(-1, int(o.seq, -1)), lastAt, upTo: Math.max(0, int(o.upTo, 0)) };
 }

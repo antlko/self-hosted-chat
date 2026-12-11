@@ -22,6 +22,8 @@ export type Signal =
   | { t: 'directno' }
   /** Callee -> caller: "I switched my camera on, please renegotiate with a video section" (the caller always makes the offers). Old clients drop it. */
   | { t: 'video' }
+  /** Either side: "my camera is switched off / on" (the picture is black frames while off). Old clients drop it (unknown type). */
+  | { t: 'cam'; off: boolean }
   | { t: 'offer'; sdp: string; v?: 2 }
   | { t: 'answer'; sdp: string; v?: 2 }
   /** `end:true` marks the end of gathering: the sender has just resent all its candidates of the current generation. */
@@ -61,6 +63,8 @@ export function decodeSignal(b: Uint8Array): Signal | null {
     case 'directno':
     case 'video':
       return { t: r.t };
+    case 'cam':
+      return typeof r.off === 'boolean' ? { t: 'cam', off: r.off } : null;
     case 'offer':
     case 'answer':
       if (typeof r.sdp !== 'string' || r.sdp.length === 0 || r.sdp.length > MAX_SDP) return null;

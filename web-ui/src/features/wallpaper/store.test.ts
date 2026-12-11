@@ -1,5 +1,6 @@
 import { IDBFactory } from 'fake-indexeddb';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MEDIA_ID, fakeJpeg, refOf } from './jpeg.testutil';
 import { NONE, type Wallpaper } from './model';
 import { DB_NAME, EMPTY_SHARED, WallpaperStore, wallpaperVersion, type Sealer, type Shared } from './store';
 
@@ -287,7 +288,7 @@ describe('WallpaperStore: shared slot, local override (ADR-007)', () => {
   });
 });
 
-function rawRow(key: string): Promise<{ s?: Uint8Array; p?: Uint8Array; h?: Uint8Array }> {
+function rawRow(key: string): Promise<{ s?: Uint8Array; p?: Uint8Array; h?: Uint8Array; q?: Uint8Array }> {
   return new Promise((res, rej) => {
     const r = idb.open(DB_NAME, 1);
     r.onsuccess = () => {
@@ -308,3 +309,117 @@ function put(key: string, row: unknown): Promise<void> {
     };
   });
 }
+
+describe('WallpaperStore: shared photo (ADR-007 update 2026-12-10)', () => {
+  const ID2 = '223e4567-e89b-42d3-a456-426614174000';
+  const pw: Wallpaper = { kind: 'photo', id: '', blur: 5, dim: 10, pattern: false };
+  const slotWith = (id = MEDIA_ID, o: Partial<Shared> = {}): Shared => ({ ...shared({ wp: pw, ref: refOf({ mediaId: id }) }), ...o });
+  const jpg = fakeJpeg();
+
+  it('a shared photo without bytes shows the previous preset (or the default); with bytes it shows the photo from the cache', async () => {
+    const s = mk();
+    await s.updateShared('a', set(slotWith(MEDIA_ID, { prev: mint })));
+    expect(await s.load('a')).toMatchObject({ source: 'shared', wp: { kind: 'preset', id: 'mint' } });
+    await s.updateShared('b', set(slotWith()));
+    expect(await s.load('b')).toMatchObject({ source: 'shared', wp: { kind: 'none' } });
+    await s.updateShared('a', (h) => ({ h, photo: { mediaId: MEDIA_ID, bytes: jpg } }));
+    const l = await mk().load('a'); // a fresh store instance = a reload: bytes come from IndexedDB
+    expect(l).toMatchObject({ source: 'shared', wp: { kind: 'photo', blur: 5 } });
+    expect(l.url).toBeTruthy();
+    expect(Array.from((await s.photoBytes('a'))!)).toEqual(Array.from(jpg));
+  });
+  it('the photo is sealed at rest under its own label q:<chat>: no plaintext, not readable as another part or chat', async () => {
+    const s = mk();
+    await s.updateShared('a', set(slotWith()));
+    await s.updateShared('a', (h) => ({ h, photo: { mediaId: MEDIA_ID, bytes: jpg } }));
+    const raw = await rawRow('a');
+    expect(raw.q).toBeDefined();
+    expect(new TextDecoder('latin1').decode(raw.q!)).not.toContain(String.fromCharCode(...jpg.subarray(8, 20)));
+    await put('b', { h: (await rawRow('a')).h, q: raw.q });
+    expect((await mk().load('b')).url).toBeUndefined(); // q:a does not open as q:b
+    await put('c', { s: raw.q });
+    expect((await mk().load('c')).wp.kind).toBe('none');
+  });
+  it('bytes of another media id are never shown for the current photo', async () => {
+    const s = mk();
+    await s.updateShared('a', set(slotWith(MEDIA_ID, { prev: mint })));
+    await s.updateShared('a', (h) => ({ h, photo: { mediaId: MEDIA_ID, bytes: jpg } }));
+    await s.updateShared('a', (h) => ({ h: { ...h, ref: refOf({ mediaId: ID2 }) } })); // the slot moved to a new photo: old bytes freed
+    const raw = await rawRow('a');
+    expect(raw.q).toBeUndefined();
+    expect(await s.load('a')).toMatchObject({ wp: { id: 'mint' } });
+    expect((await s.load('a')).url).toBeUndefined();
+  });
+  it('a newer shared preset / none replaces a shared photo and frees the cached bytes', async () => {
+    const s = mk();
+    await s.updateShared('a', set(slotWith()));
+    await s.updateShared('a', (h) => ({ h, photo: { mediaId: MEDIA_ID, bytes: jpg } }));
+    const url = (await s.load('a')).url!;
+    await s.updateShared('a', (h) => ({ h: { ...h, wp: mint, ref: undefined, seq: 9 } }));
+    expect((await rawRow('a')).q).toBeUndefined();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(url);
+    expect(await s.photoBytes('a')).toBeUndefined();
+    expect(await mk().load('a')).toMatchObject({ wp: { id: 'mint' } });
+  });
+  it('my pending photo: bytes are kept while pending, shown as pending, and freed when the Apply is discarded', async () => {
+    const s = mk();
+    const ref = refOf({ mediaId: ID2 });
+    await s.updateShared('a', (h) => ({ h: { ...h, pending: { wp: pw, at: 5, cmid: 'm1', ref } }, photo: { mediaId: ID2, bytes: jpg } }));
+    const l = await s.load('a');
+    expect(l).toMatchObject({ source: 'pending', wp: { kind: 'photo' }, pending: { cmid: 'm1' } });
+    expect(l.url).toBeTruthy();
+    expect(await mk().getShared('a')).toMatchObject({ qid: ID2, pending: { ref } });
+    await s.updateShared('a', (h) => ({ h: { ...h, pending: undefined } }));
+    expect((await rawRow('a')).q).toBeUndefined();
+    expect((await mk().getShared('a')).qid).toBeUndefined();
+  });
+  it('local save / clearLocal keep the shared photo; accepting a shared row keeps it too', async () => {
+    const s = mk();
+    await s.updateShared('a', set(slotWith()));
+    await s.updateShared('a', (h) => ({ h, photo: { mediaId: MEDIA_ID, bytes: jpg } }));
+    await s.save('a', sky);
+    expect((await rawRow('a')).q).toBeDefined();
+    await s.clearLocal('a');
+    expect((await rawRow('a')).q).toBeDefined();
+    expect((await s.load('a')).url).toBeTruthy();
+    await s.save('a', photo, JPEG);
+    expect(Array.from((await s.photoBytes('a'))!)).toEqual(Array.from(JPEG)); // my own photo first
+  });
+  it('forget (chat deleted) wipes the cached photo; dropAll deletes the database; clearMemory (lock) revokes the object URL', async () => {
+    const s = mk();
+    await s.updateShared('a', set(slotWith()));
+    await s.updateShared('a', (h) => ({ h, photo: { mediaId: MEDIA_ID, bytes: jpg } }));
+    const url = (await s.load('a')).url!;
+    s.clearMemory();
+    expect(URL.revokeObjectURL).toHaveBeenCalledWith(url);
+    await s.forget('a');
+    expect(await s.photoBytes('a')).toBeUndefined();
+    await s.updateShared('b', set(slotWith()));
+    await s.updateShared('b', (h) => ({ h, photo: { mediaId: MEDIA_ID, bytes: jpg } }));
+    expect(await s.photoBytes('b')).toBeDefined();
+    await s.dropAll();
+    expect((await idb.databases()).some((d) => d.name === DB_NAME)).toBe(false);
+    expect(await mk().photoBytes('b')).toBeUndefined();
+  });
+  it('a damaged photo part or a hostile reference in storage never produces a photo layer', async () => {
+    const s = mk();
+    await s.updateShared('a', set(slotWith()));
+    await s.updateShared('a', (h) => ({ h, photo: { mediaId: MEDIA_ID, bytes: jpg } }));
+    const raw = await rawRow('a');
+    await put('a', { h: raw.h, q: new Uint8Array([1, 2, 3]) });
+    const l = await mk().load('a');
+    expect(l.url).toBeUndefined();
+    expect(l.wp.kind).toBe('none');
+  });
+  it('a read of a shared photo that finishes after clearMemory (lock mid-load) creates no object URL', async () => {
+    const s0 = mk();
+    await s0.updateShared('a', set(slotWith()));
+    await s0.updateShared('a', (h) => ({ h, photo: { mediaId: MEDIA_ID, bytes: jpg } }));
+    const s = mk();
+    const made = (URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls.length;
+    const p = s.load('a');
+    s.clearMemory();
+    await p;
+    expect((URL.createObjectURL as ReturnType<typeof vi.fn>).mock.calls.length).toBe(made);
+  });
+});

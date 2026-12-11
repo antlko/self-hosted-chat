@@ -17,6 +17,20 @@ async function audioCall() {
 const offersOf = (s: Side) => s.peers[0]!.offers;
 
 describe('camera switched on during an audio call', () => {
+  it('camera off/on is announced: the peer drops the black picture and shows the avatar again', async () => {
+    const { net, A, B } = await audioCall();
+    expect(await A.mgr.enableCamera()).toBe(true);
+    await net.pump();
+    remoteVideoArrives(B.peers[0]!);
+    expect(B.mgr.state.remoteCamOff).toBe(false);
+    A.mgr.setCameraOff(true);
+    await net.pump();
+    expect(B.mgr.state.remoteCamOff).toBe(true);
+    A.mgr.setCameraOff(false);
+    await net.pump();
+    expect(B.mgr.state.remoteCamOff).toBe(false);
+  });
+
   it('caller: asks for the camera ALONE (no second microphone), adds the track and sends an offer that restarts ICE', async () => {
     const { net, A, B } = await audioCall();
     const before = offersOf(A).length;

@@ -16,7 +16,7 @@ vi.mock('./instance', () => ({
     return holder.store;
   },
 }));
-vi.mock('./image', () => ({ processPhoto: vi.fn(async () => new Uint8Array([0xff, 0xd8, 1, 0xff, 0xd9])) }));
+vi.mock('./image', () => ({ processPhoto: vi.fn(async () => (await import('./jpeg.testutil')).fakeJpeg(800, 600)) }));
 
 import { WallpaperPicker } from './Picker';
 import { WallpaperLayer } from './Layer';
@@ -157,30 +157,144 @@ describe('WallpaperPicker (draft)', () => {
     expect(applyBtn().disabled).toBe(false);
     expect(await written('a')).toBe('none');
   });
-  it('a photo is for me only: the switch is forced off with a hint, Apply saves it locally and sends nothing', async () => {
+  const pickPhoto = async (): Promise<void> => {
+    const input = screen.getByTestId('wp-file') as HTMLInputElement;
+    fireEvent.change(input, { target: { files: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] } });
+    await waitFor(() => expect(tile('Your photo').getAttribute('aria-checked')).toBe('true'));
+  };
+  /** A request that never answers, but rejects when aborted (also when it already was, like a real fetch). */
+  const hang = (signal?: AbortSignal | null): Promise<Response> =>
+    new Promise<Response>((_r, rej) => {
+      const stop = (): void => rej(new DOMException('aborted', 'AbortError'));
+      if (signal?.aborted) stop();
+      else signal?.addEventListener('abort', stop);
+    });
+  const net = (o: { post?: (signal?: AbortSignal | null) => Promise<Response> } = {}) => {
+    const posts: string[] = [];
+    const f = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        posts.push(url);
+        order.push('post');
+        return o.post ? o.post(init.signal) : new Response('{}', { status: 200 });
+      }
+      if (/\/state$/.test(url)) return new Response('{}', { status: 404 });
+      return new Response('{}', { status: 404 });
+    });
+    vi.stubGlobal('fetch', f);
+    return { posts, f };
+  };
+  let order: string[];
+  beforeEach(() => {
+    order = [];
+    enqueue.mockImplementation(async () => (order.push('enqueue'), 'cm1'));
+  });
+
+  it('a photo can be sent for both in a direct chat: the switch stays available, the hint explains it, Apply uploads FIRST and then queues the message once', async () => {
     const { processPhoto } = await import('./image');
     const { AvatarError } = await import('../profile/avatarImage');
+    const n = net();
     render(<WallpaperPicker chatId="a" />);
     await ready();
     const input = screen.getByTestId('wp-file') as HTMLInputElement;
     vi.mocked(processPhoto).mockRejectedValueOnce(new AvatarError('not-image'));
     fireEvent.change(input, { target: { files: [new File(['x'], 'a.txt', { type: 'text/plain' })] } });
     await waitFor(() => expect(screen.getByRole('status').textContent).toBe('That file is not a picture we can use.'));
-    fireEvent.change(input, { target: { files: [new File(['x'], 'a.jpg', { type: 'image/jpeg' })] } });
-    await waitFor(() => expect(tile('Your photo').getAttribute('aria-checked')).toBe('true'));
+    await pickPhoto();
     expect(screen.getByRole('status').textContent).toBe('');
-    expect(both().checked).toBe(false);
-    expect(both().disabled).toBe(true);
-    expect(screen.getByTestId('wp-hint').textContent).toBe('Photos are only shown to you.');
-    expect(await written('a')).toBe('none'); // draft only
-    fireEvent.click(tile('Sky')); // back to a preset: the switch is available again, still on
     expect(both().checked).toBe(true);
-    fireEvent.click(tile('Your photo'));
+    expect(both().disabled).toBe(false);
+    expect(screen.getByTestId('wp-hint').textContent).toMatch(/made smaller and sent once/);
+    expect(await written('a')).toBe('none'); // draft only
     fireEvent.click(applyBtn());
     await waitFor(() => expect(path.value).toBe('/c/a/info'));
-    expect(enqueue).not.toHaveBeenCalled();
-    expect((await store.load('a')).wp.kind).toBe('photo');
+    expect(n.posts.length).toBeGreaterThan(0);
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(order[0]).toBe('post');
+    expect(order.at(-1)).toBe('enqueue'); // the message only after the last upload request
+    expect(enqueue.mock.calls[0]![1]).toMatchObject({ t: 'wallpaper', kind: 'photo', mime: 'image/jpeg', w: 800, h: 600 });
+    expect(await store.load('a')).toMatchObject({ source: 'pending', wp: { kind: 'photo' } });
     expect((await store.load('b')).wp.kind).toBe('none');
+  });
+  it('Apply is disabled and progress with Cancel is shown while the photo is sent; Cancel sends nothing and changes nothing', async () => {
+    net({ post: hang });
+    render(<WallpaperPicker chatId="a" />);
+    await ready();
+    await pickPhoto();
+    fireEvent.click(applyBtn());
+    await waitFor(() => expect(screen.getByTestId('wp-sending').textContent).toMatch(/Sending… \d+%/));
+    expect(applyBtn().disabled).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByTestId('wp-sending')).toBeNull());
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(path.value).toBe('/c/a/background');
+    expect(applyBtn().disabled).toBe(false);
+    expect(await written('a')).toBe('none');
+    expect(screen.getByRole('status').textContent).toBe(''); // a cancel is not an error
+  });
+  it('a failed upload shows a clear error, sends nothing, changes nothing, and Apply works again (retry)', async () => {
+    let fail = true;
+    net({ post: async () => new Response('{"error":"insufficient_storage"}', { status: fail ? 507 : 200 }) });
+    render(<WallpaperPicker chatId="a" />);
+    await ready();
+    await pickPhoto();
+    fireEvent.click(applyBtn());
+    await waitFor(() => expect(screen.getByRole('status').textContent).toMatch(/Could not send the photo/));
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(path.value).toBe('/c/a/background');
+    expect(await written('a')).toBe('none');
+    expect(applyBtn().disabled).toBe(false);
+    fail = false;
+    fireEvent.click(applyBtn());
+    await waitFor(() => expect(path.value).toBe('/c/a/info'));
+    expect(enqueue).toHaveBeenCalledTimes(1);
+  });
+  it('leaving the screen while the photo is uploading cancels the upload: nothing is sent', async () => {
+    const n = net({ post: hang });
+    const r = render(<WallpaperPicker chatId="a" />);
+    await ready();
+    await pickPhoto();
+    fireEvent.click(applyBtn());
+    await waitFor(() => expect(n.posts.length).toBe(1));
+    r.unmount();
+    await new Promise((x) => setTimeout(x, 50));
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+  it('with "For both" off a photo is saved for this device only: no upload, no message', async () => {
+    const n = net();
+    render(<WallpaperPicker chatId="a" />);
+    await ready();
+    await pickPhoto();
+    fireEvent.click(both());
+    expect(screen.getByTestId('wp-hint').textContent).toBe('Only on this device');
+    fireEvent.click(applyBtn());
+    await waitFor(() => expect(path.value).toBe('/c/a/info'));
+    expect(n.f).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+    expect(await store.load('a')).toMatchObject({ source: 'local', wp: { kind: 'photo' } });
+  });
+  it('in a group the photo stays local-only with the old hint: no switch, no upload, no message', async () => {
+    const n = net();
+    render(<WallpaperPicker chatId="g" />);
+    await ready();
+    expect(screen.queryByRole('switch')).toBeNull();
+    await pickPhoto();
+    expect(screen.getByTestId('wp-hint').textContent).toBe('Photos are only shown to you.');
+    fireEvent.click(applyBtn());
+    await waitFor(async () => expect(await written('g')).toBe('local'));
+    expect(n.f).not.toHaveBeenCalled();
+    expect(enqueue).not.toHaveBeenCalled();
+  });
+  it('an existing local photo is sent for both with the switch on (bytes come from the store, nothing is re-chosen)', async () => {
+    const jpeg = (await import('./jpeg.testutil')).fakeJpeg(640, 480);
+    await store.save('a', { kind: 'photo', id: '', blur: 0, dim: 0, pattern: false }, jpeg);
+    const n = net();
+    render(<WallpaperPicker chatId="a" />);
+    await waitFor(() => expect(tile('Your photo').getAttribute('aria-checked')).toBe('true'));
+    await waitFor(() => expect(applyBtn().disabled).toBe(false));
+    fireEvent.click(applyBtn());
+    await waitFor(() => expect(enqueue).toHaveBeenCalledTimes(1));
+    expect(n.posts.length).toBeGreaterThan(0);
+    expect(enqueue.mock.calls[0]![1]).toMatchObject({ kind: 'photo', w: 640, h: 480, size: jpeg.length });
   });
   it('"Reset (for me)" removes only my override; it is disabled without one', async () => {
     await applyBatch('a', [wrow(3, 'sky')] as never);
@@ -259,6 +373,19 @@ describe('WallpaperLayer', () => {
     await act(() => applyBatch('a', [wrow(4, 'sand')] as never)); // the contact's change arrives
     await waitFor(() => expect(layer.container.querySelector('.wp-art')).not.toBeNull());
     expect((await store.load('a')).source).toBe('shared');
+  });
+  it('shows a shared photo from the on-device cache (no network), and the previous preset until it is there', async () => {
+    const { fakeJpeg, refOf } = await import('./jpeg.testutil');
+    const f = vi.fn();
+    vi.stubGlobal('fetch', f);
+    const pw = { kind: 'photo' as const, id: '', blur: 0, dim: 0, pattern: false };
+    const mintWp = { kind: 'preset' as const, id: 'mint', blur: 0, dim: 0, pattern: true };
+    await store.updateShared('a', (h) => ({ h: { ...h, wp: pw, ref: refOf(), seq: 4, prev: mintWp } }));
+    const layer = render(<WallpaperLayer chatId="a" />);
+    await waitFor(() => expect(layer.container.querySelector('.wp[data-wp="preset"]')).not.toBeNull()); // not downloaded yet: the previous background
+    await store.updateShared('a', (h) => ({ h, photo: { mediaId: refOf().mediaId, bytes: fakeJpeg() } }));
+    await waitFor(() => expect(layer.container.querySelector('.wp[data-wp="photo"] .wp-art')).not.toBeNull());
+    expect(f).not.toHaveBeenCalled();
   });
   it('opening a chat with a partially loaded chat list deletes no wallpaper', async () => {
     await store.save('a', { kind: 'preset', id: 'sky', blur: 0, dim: 0, pattern: true });
