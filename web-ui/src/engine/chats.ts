@@ -103,6 +103,7 @@ export class ChatService {
     this.earlyVouches.clear();
     const ev = await c.store.getSetting<[string, { fp: string; by: string }][]>('earlyVouches');
     for (const [k, v] of ev ?? []) { const [a, b, d, ...rest] = k.split(':'); if (rest.length === 0 && earlyKey(a!, b!, d!) === k && isUuid(v?.by) && v.by === d && typeof v.fp === 'string') this.earlyVouches.set(k, v); } // legacy keys (bare userId) are dropped: they were not bound to a chat or an inviter
+    await c.folders.load();
     await c.archive.load(); // last: finishing an interrupted chat deletion needs everything above (chats, outbox, early vouches)
   }
 
@@ -911,10 +912,10 @@ export class ChatService {
     this.c.emitChats(...this.chatsWithUser(userId));
     if (ct.avatar !== nextAvatar) this.c.events.emit('profile', { userIds: [userId] });
     // The contact's app version is new to us (an update, or the first time we hear it). Our own announcement may have reached them while they ran a build
-    // that ignores the field, and `profSent` would never resend it: answer once with a light profile. It ends there: the other side only answers
-    // when OUR version was news to it (see ADR-011).
+    // that ignores the field, and `profSent` would never resend it: answer once with our profile (photo included). It ends there: the other side only answers
+    // when OUR version was news to it (see ADR-011). The answer carries the photo too: a peer that upgraded later must end up with our current photo (an old build may have dropped it, and `profSent` only records "queued").
     if (appChanged && this.c.o.appVersion) {
-      for (const id of this.chatsWithUser(userId)) if (this.c.chats.get(id)?.kind === 'direct') void this.c.profsync.sendTo(id, { force: true, heavy: false });
+      for (const id of this.chatsWithUser(userId)) if (this.c.chats.get(id)?.kind === 'direct') void this.c.profsync.sendTo(id, { force: true });
     }
   }
 

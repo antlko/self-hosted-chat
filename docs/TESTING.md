@@ -121,7 +121,7 @@ and drops its own database. Targets ([ARCHITECTURE.md](ARCHITECTURE.md) section 
 
 Client engine ([CLIENT-ENGINE.md](CLIENT-ENGINE.md), `engine/perf.test.ts`): ingest of 20,000 messages with real crypto and the sealed store about 5.4 s; loading the latest page 0.8 ms.
 
-Message list ([UX.md](UX.md), `e2e/perf.spec.ts`): 10,000 messages, 4x CPU throttle, 480 flings: frame p50 16.7 ms, p95 16.8 ms, p99 33.4 ms, 26 DOM rows. Initial JS budget: <= 200 KB gzip (`npm run check:bundle`, enforced in CI).
+Message list ([UX.md](UX.md), `e2e/perf.spec.ts`): 10,000 messages, 4x CPU throttle, 480 flings: frame p50 16.7 ms, p95 16.8 ms, p99 33.4 ms, 26 DOM rows. Initial JS budget: <= 200 KB gzip (`npm run check:bundle`; enforced by the Docker image build and `make release-check`, and part of the release checklist in RELEASE.md; no separate CI step is in the working tree).
 
 ## Members can invite, Join with a link (S20)
 

@@ -11,6 +11,9 @@ import { build, type Plugin, type ResolvedConfig } from 'vite';
 /** Large optional payloads stay lazy (cached on first use): the WASM opus fallback decoder. */
 const HEAVY = /opus/i;
 
+/** Lazy chunks, their CSS and the self-hosted fonts (woff2, ADR-014) join the precache. */
+export const PRECACHE_LAZY = /\.(js|css|woff2)$/;
+
 export const STATIC_PRECACHE = ['/manifest.webmanifest', '/icon.svg', '/icons/icon-192.png'];
 
 interface ChunkLike {
@@ -87,7 +90,7 @@ export function swPlugin(): Plugin {
       for (const [k, v] of Object.entries(bundle)) if (v.type === 'chunk') chunks[k] = { type: 'chunk', fileName: v.fileName, imports: v.imports };
       const extra = STATIC_PRECACHE.filter((p) => existsSync(join(cfg.publicDir, p)));
       if (!src) throw new Error('chat-sw: index.html missing from the bundle');
-      const lazy = Object.keys(bundle).filter((k) => k.startsWith('assets/') && /\.(js|css)$/.test(k));
+      const lazy = Object.keys(bundle).filter((k) => k.startsWith('assets/') && PRECACHE_LAZY.test(k));
       list = collectPrecache(src, chunks, extra, lazy);
       id = buildId(list, src);
       this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: app, version }) });

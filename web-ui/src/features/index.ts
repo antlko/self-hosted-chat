@@ -5,3 +5,4 @@ import './media';
 import './transfer';
 import './notifications';
 import './wallpaper';
+import './pins';

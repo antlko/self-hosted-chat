@@ -47,6 +47,7 @@ beforeEach(() => {
     getChat: () => chat(),
     findMessage: async () => msg,
     listChats: () => [chat()],
+    getChatFolders: () => ({ pins: [], folders: [] }),
   };
   setEngineForTests(stub as unknown as Engine);
   wire(stub as unknown as Engine);

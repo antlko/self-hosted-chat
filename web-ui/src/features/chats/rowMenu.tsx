@@ -4,15 +4,21 @@
  * role=menu, focus moves in, Escape closes and gives the focus back, outside click / scroll / Tab close it.
  */
 import { signal } from '@preact/signals';
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { onLock } from '../../app/lockCleanup';
 import { engine } from '../../app/state';
 import type { ChatSummary } from '../../engine';
 import { EngineError } from '../../engine';
 import { t } from '../../i18n';
+import '../messages/menu.css';
+import { usePresence } from '../../ui/motion';
 import { openOverlay } from '../../ui/overlays';
 import { archiveChat, unarchiveChat } from './archive';
 import { ar } from './archiveStrings';
+import { pinChatHere, pinnedIds, unpinChatHere } from './folders';
+import { fs } from './foldersStrings';
+import { IconArchive, IconPin, IconTrash, IconUnpin } from '../../ui/Icons';
+import type { ComponentChildren } from 'preact';
 
 interface MenuState {
   chat: ChatSummary;
@@ -146,6 +152,14 @@ const MENU_W = 220;
 export function RowMenuHost() {
   const m = rowMenu.value;
   const ref = useRef<HTMLDivElement>(null);
+  const last = useRef(m); // drawn while the menu animates out
+  if (m) last.current = m;
+  const pres = usePresence(!!m, 120);
+  useLayoutEffect(() => {
+    // the menu is only a picture while it animates out: it must not keep the focus (a later focus restore would land on a vanishing item)
+    const f = document.activeElement as HTMLElement | null;
+    if (!m && f && ref.current?.contains(f)) f.blur();
+  }, [m]);
   useEffect(() => {
     if (!m) return;
     ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus({ preventScroll: true });
@@ -162,13 +176,22 @@ export function RowMenuHost() {
       removeEventListener('resize', away);
     };
   }, [m]);
-  if (!m) return null;
-  const { chat } = m;
-  const items: { key: string; label: string; danger?: boolean; run: () => void }[] = [];
-  if (chat.state === 'active') items.push(chat.archived ? { key: 'unarchive', label: ar('unarchive'), run: () => void unarchiveChat(chat.chatId) } : { key: 'archive', label: ar('archive'), run: () => void archiveChat(chat.chatId) });
-  items.push({ key: 'delete', label: ar('del'), danger: true, run: () => openDeleteChatDialog(chat, m.opener) });
-  const left = Math.max(8, Math.min(m.x, innerWidth - MENU_W - 8));
-  const top = Math.max(8, Math.min(m.y, innerHeight - (items.length * 52 + 20)));
+  const closing = !m;
+  const shown = m ?? last.current;
+  if (!pres.mounted || !shown) return null;
+  const { chat } = shown;
+  const items: { key: string; label: string; icon: ComponentChildren; danger?: boolean; run: () => void }[] = [];
+  if (chat.state === 'active' && !chat.archived) {
+    const pinned = pinnedIds.peek().has(chat.chatId);
+    items.push(pinned ? { key: 'unpin', label: fs('unpin'), icon: <IconUnpin />, run: () => void unpinChatHere(chat.chatId) } : { key: 'pin', label: fs('pin'), icon: <IconPin />, run: () => void pinChatHere(chat.chatId) });
+  }
+  if (chat.state === 'active') items.push(chat.archived ? { key: 'unarchive', label: ar('unarchive'), icon: <IconArchive />, run: () => void unarchiveChat(chat.chatId) } : { key: 'archive', label: ar('archive'), icon: <IconArchive />, run: () => void archiveChat(chat.chatId) });
+  items.push({ key: 'delete', label: ar('del'), icon: <IconTrash />, danger: true, run: () => openDeleteChatDialog(chat, shown.opener) });
+  const h = items.length * 44;
+  const left = Math.max(8, Math.min(shown.x, innerWidth - MENU_W - 8));
+  const top = Math.max(8, Math.min(shown.y, innerHeight - h - 8));
+  // grows from the pointer / long-press point
+  const origin = `${Math.max(0, Math.min(shown.x - left, MENU_W))}px ${Math.max(0, Math.min(shown.y - top, h))}px`;
   const move = (dir: 1 | -1) => {
     const els = [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
     const i = els.indexOf(document.activeElement as HTMLElement);
@@ -177,10 +200,11 @@ export function RowMenuHost() {
   return (
     <div
       ref={ref}
-      class="msg-menu row-menu"
-      role="menu"
-      aria-label={ar('actions')}
-      style={{ left: `${left}px`, top: `${top}px` }}
+      class="msg-menu row-menu rm-fade"
+      data-phase={pres.phase}
+      onAnimationEnd={pres.onAnimationEnd}
+      {...(closing ? ({ 'aria-hidden': 'true', inert: '' } as object) : { role: 'menu', 'aria-label': ar('actions') })}
+      style={{ left: `${left}px`, top: `${top}px`, transformOrigin: origin }}
       onKeyDown={(e) => {
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -204,7 +228,8 @@ export function RowMenuHost() {
             it.run();
           }}
         >
-          {it.label}
+          {it.icon}
+          <span>{it.label}</span>
         </button>
       ))}
     </div>

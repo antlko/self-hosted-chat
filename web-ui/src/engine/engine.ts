@@ -14,6 +14,7 @@ import { SealedStore } from '../store/sealed';
 import { type StoreOp } from '../store/types';
 import { ApiError, EngineError } from './errors';
 import { ChatArchive } from './archive';
+import { ChatFolders, type ChatFoldersState } from './folders';
 import { ChatService } from './chats';
 import type { Ctx } from './ctx';
 import { InviteLinks } from './invitelinks';
@@ -156,6 +157,7 @@ export class Engine {
     ctx.keys = new KeyService(ctx);
     ctx.chatsvc = new ChatService(ctx);
     ctx.archive = new ChatArchive(ctx, () => this.links);
+    ctx.folders = new ChatFolders(ctx);
     ctx.msgs = new MessageService(ctx);
     ctx.profsync = new ProfileSync(ctx);
     this.ctx = ctx;
@@ -163,6 +165,7 @@ export class Engine {
     this.presence = new PresenceService(ctx);
     this.typing = new TypingService(ctx, this.presence);
     events.on('chats', (p) => this.presence.onChats(p.chatIds));
+    events.on('chatDeleted', (p) => void ctx.folders.forgetChat(p.chatId).catch(() => undefined)); // pins and folders never name an erased chat
     events.on('removed', ({ chatId }) => void this.links.forgetChat(chatId));
     const env = opts.env ?? browserEnv();
     ctx.o = { ...opts, env };
@@ -925,6 +928,41 @@ export class Engine {
   unarchiveChat(chatId: string): Promise<void> {
     this.guard();
     return this.ctx.archive.unarchive(chatId);
+  }
+  /** Pinned chats and folders ("tabs") of this device (not synced). Replaced on every change, never mutated; the `chatFolders` event says it changed. */
+  getChatFolders(): ChatFoldersState {
+    return this.ctx.folders.get();
+  }
+  /** Pins a chat to the top of a tab: `folderId` null/undefined = the "All" tab. At most 5 per tab (`BAD_ARGUMENT`, data {max}); the chat must be in the folder. */
+  pinChat(chatId: string, folderId?: string | null): Promise<void> {
+    this.guard();
+    return this.ctx.folders.pin(chatId, folderId);
+  }
+  unpinChat(chatId: string, folderId?: string | null): Promise<void> {
+    this.guard();
+    return this.ctx.folders.unpin(chatId, folderId);
+  }
+  /** Name 1-30 characters (trimmed, spaces collapsed), at most 20 folders. Returns the new folder id. */
+  createChatFolder(name: string, chatIds: string[] = []): Promise<string> {
+    this.guard();
+    return this.ctx.folders.createFolder(name, chatIds);
+  }
+  renameChatFolder(folderId: string, name: string): Promise<void> {
+    this.guard();
+    return this.ctx.folders.renameFolder(folderId, name);
+  }
+  deleteChatFolder(folderId: string): Promise<void> {
+    this.guard();
+    return this.ctx.folders.deleteFolder(folderId);
+  }
+  /** Replaces the chats of a folder (chats that drop out lose their pin there). */
+  setChatFolderChats(folderId: string, chatIds: string[]): Promise<void> {
+    this.guard();
+    return this.ctx.folders.setFolderChats(folderId, chatIds);
+  }
+  reorderChatFolders(folderIds: string[]): Promise<void> {
+    this.guard();
+    return this.ctx.folders.reorderFolders(folderIds);
   }
   /**
    * Erases a chat from THIS device (messages, outbox, drafts, keys, invite links, search entries, cached media) and remembers its id so the

@@ -59,12 +59,19 @@
 }
 /* a short flash on the original after a jump */
 .msg.flash .bubble {
-  animation: reply-flash 1.2s var(--ease) both;
+  animation: reply-flash 1.8s var(--ease) both;
 }
+/* fades in while the list is still scrolling there, holds, then fades out */
 @keyframes reply-flash {
-  0%,
+  0% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+  18%,
   60% {
-    box-shadow: 0 0 0 3px var(--accent-soft);
+    box-shadow: 0 0 0 4px var(--accent-flash, var(--accent-soft));
+  }
+  100% {
+    box-shadow: 0 0 0 4px transparent;
   }
 }
 @media (prefers-reduced-motion: reduce) {

@@ -77,6 +77,35 @@ describe('side menu (drawer)', () => {
     expect(document.body.style.overflow).toBe('');
   });
 
+  it('closing keeps it through the exit animation (inert, hidden, scroll lock and focus already released) and unmounts on the panel animationend', async () => {
+    render(<ChatList />);
+    const d = await openIt();
+    expect(d.getAttribute('data-phase')).toBe('enter');
+    fireEvent.keyDown(d, { key: 'Escape' });
+    await waitFor(() => expect(d.getAttribute('data-phase')).toBe('exit'));
+    expect(d.isConnected).toBe(true); // still sliding out
+    expect(d.getAttribute('aria-hidden')).toBe('true');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.style.overflow).toBe('');
+    expect(document.activeElement).toBe(burger());
+    fireEvent.animationEnd(d.querySelector('.drawer-scrim')!); // not the panel: no effect
+    expect(d.isConnected).toBe(true);
+    fireEvent.animationEnd(d.querySelector('.drawer-panel')!);
+    await waitFor(() => expect(d.isConnected).toBe(false));
+  });
+
+  it('opening again during the exit brings the same menu back (scroll lock re-taken)', async () => {
+    render(<ChatList />);
+    const d = await openIt();
+    fireEvent.keyDown(d, { key: 'Escape' });
+    await waitFor(() => expect(d.getAttribute('data-phase')).toBe('exit'));
+    fireEvent.click(burger());
+    await waitFor(() => expect(d.getAttribute('data-phase')).toBe('enter'));
+    expect(d.isConnected).toBe(true);
+    expect(d.getAttribute('aria-hidden')).toBeNull();
+    expect(document.body.style.overflow).toBe('hidden');
+  });
+
   it('Escape closes it even when the focus is outside the dialog (wide screens: the main pane)', async () => {
     render(<ChatList />);
     await openIt();

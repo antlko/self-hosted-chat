@@ -182,10 +182,10 @@ test('stale edge found by itself at start: the card appears and its button does 
   cdn.deployed = true;
   cdn.staleSw = true;
   await u.page.reload(); // the app starts, asks /version.json, the worker does not move
-  await expect(u.page.getByRole('button', { name: 'Update and reload' })).toBeVisible({ timeout: 40_000 });
+  await expect(u.page.getByRole('button', { name: 'Update now' })).toBeVisible({ timeout: 40_000 });
   cdn.healOnNavigation = true;
   const nav = u.page.waitForNavigation({ timeout: 20_000 });
-  await u.page.getByRole('button', { name: 'Update and reload' }).click();
+  await u.page.getByRole('button', { name: 'Update now' }).click();
   await nav;
   await controlled(u.page);
   await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible();
@@ -258,13 +258,12 @@ test('no service worker at all: the welcome-announced build shows in the menu, a
   await announce(u.page, NEW_BUILD);
   await u.page.reload(); // reconnects: the welcome now names another build
   // nothing to wait for without a worker: the offer comes at once
-  await expect(u.page.getByRole('button', { name: 'Update and reload' })).toBeVisible({ timeout: 30_000 });
-  await u.page.getByRole('button', { name: 'Later' }).click();
+  await expect(u.page.getByRole('button', { name: 'Update now' })).toBeVisible({ timeout: 30_000 });
+  await u.page.getByRole('button', { name: 'Cancel' }).click();
   const menu = await openMenu(u.page); // the menu item says the same
-  await expect(menu.getByRole('button', { name: /Your app is older than the server \(build [0-9a-f]{8} vs ffffffff\)/ })).toBeVisible();
-  await expect(menu.getByText('Tap to update')).toBeVisible();
+  await expect(menu.getByRole('button', { name: 'Update and reload' })).toBeVisible(); // plain row: no build ids in the text (6924057)
   const busted = u.page.waitForRequest((r) => r.isNavigationRequest() && /[?&]v=ffffffffffffffff/.test(r.url()), { timeout: 20_000 });
-  await menu.getByRole('button', { name: /older than the server/ }).click();
+  await menu.getByRole('button', { name: 'Update and reload' }).click();
   await busted;
   await expect(u.page.getByRole('button', { name: 'New chat' })).toBeVisible(); // still signed in
   await expect.poll(() => u.page.url()).not.toMatch(/[?&]v=/); // the query is removed again
@@ -325,8 +324,8 @@ test('a busy page (open dialog) is not reloaded by a force-update; the card come
   expect(await u.page.evaluate(() => (window as unknown as { __old?: boolean }).__old)).toBe(true);
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   // nothing holds it any more: the calm moment offers the card, and its button goes to the new version
-  await expect(u.page.getByRole('button', { name: 'Update and reload' })).toBeVisible({ timeout: 30_000 });
+  await expect(u.page.getByRole('button', { name: 'Update now' })).toBeVisible({ timeout: 30_000 });
   const nav = u.page.waitForNavigation({ timeout: 20_000 });
-  await u.page.getByRole('button', { name: 'Update and reload' }).click();
+  await u.page.getByRole('button', { name: 'Update now' }).click();
   await nav;
 });

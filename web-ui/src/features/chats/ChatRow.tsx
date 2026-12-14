@@ -3,9 +3,11 @@ import { listTime } from '../../app/format';
 import { avatarSrc } from '../../app/profile';
 import type { ChatSummary } from '../../engine';
 import { t } from '../../i18n';
+import { IconPin } from '../../ui/Icons';
 import { PresenceAvatar } from '../../ui/PresenceAvatar';
 import { memo } from '../../ui/memo';
 import { Ticks } from '../messages/Ticks';
+import { fs } from './foldersStrings';
 import { useRowGestures } from './rowMenu';
 
 export interface RowProps {
@@ -14,6 +16,8 @@ export interface RowProps {
   locale: string;
   /** Avatar-only rail: the name is the accessible name and the tooltip. */
   rail?: boolean;
+  /** Pinned in the tab on screen: a small pin shows where the unread badge would be. */
+  pinned?: boolean;
 }
 
 export function previewOf(c: ChatSummary): string {
@@ -28,7 +32,7 @@ export function previewOf(c: ChatSummary): string {
   return lm.preview;
 }
 
-function RowView({ chat, selected, rail }: RowProps) {
+function RowView({ chat, selected, rail, pinned }: RowProps) {
   const title = chat.title ?? t('chats.untitled');
   const peer = chat.kind === 'direct' ? chat.members.find((m) => !m.self && !m.left) : undefined;
   const lm = chat.lastMessage;
@@ -63,13 +67,14 @@ function RowView({ chat, selected, rail }: RowProps) {
             )}
           </span>
           {badge}
+          {!badge && pinned && <IconPin class="row-pin" aria-label={fs('pinned')} role="img" />}
         </span>
       </span>}
     </a>
   );
 }
 
-export const ChatRow = memo(RowView, (a, b) => a.chat === b.chat && a.selected === b.selected && a.locale === b.locale && a.rail === b.rail);
+export const ChatRow = memo(RowView, (a, b) => a.chat === b.chat && a.selected === b.selected && a.locale === b.locale && a.rail === b.rail && a.pinned === b.pinned);
 
 export function onRowClick(e: MouseEvent): void {
   if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;

@@ -38,8 +38,7 @@ test('A deletes for everyone: B sees "Message deleted" without reload and the te
   await dlg2.getByRole('button', { name: 'Delete for everyone' }).click();
   await expect(dlg2).toHaveCount(0);
   for (const u of [a, b]) {
-    await expect(u.page.locator('.msg.tomb')).toHaveCount(1);
-    await expect(u.page.locator('.msg.tomb')).toContainText('Message deleted');
+    await expect(u.page.locator('.msg.tomb')).toHaveCount(0); // no tombstone is drawn
     await expect(u.page.getByText('oops wrong chat')).toHaveCount(0);
     await expect(bubbleOf(u, 'keep this')).toBeVisible();
     await expect(u.page.locator('.msg.tomb [tabindex], .msg.tomb [role="button"]')).toHaveCount(0);
@@ -114,7 +113,7 @@ test('a deleted photo disappears for B and the uploader asks the server to drop 
   await a.page.getByRole('menuitem', { name: 'Delete' }).click();
   await a.page.getByRole('button', { name: 'Delete for everyone' }).click();
   await del;
-  await expect(b.page.locator('.msg.tomb')).toHaveCount(1);
+  await expect(b.page.locator('.msg.tomb')).toHaveCount(0);
   await expect(b.page.locator('.msg.in .pb')).toHaveCount(0);
   await expect(a.page.locator('.msg.out .pb')).toHaveCount(0);
 });
@@ -143,7 +142,7 @@ test('select several messages (menu "Select", then a click on another row) and d
   await dlg.getByRole('button', { name: 'Delete for everyone' }).click();
   await expect(a.page.locator('.sel-check')).toHaveCount(0);
   for (const u of [a, b]) {
-    await expect(u.page.locator('.msg.tomb')).toHaveCount(2);
+    await expect(u.page.locator('.msg.tomb')).toHaveCount(0);
     await expect(bubbleOf(u, 'three')).toBeVisible();
   }
 });

@@ -5,6 +5,7 @@ import type { Session } from '../session/session';
 import type { DecryptBackend } from '../sync/decrypt';
 import type { ChatRecord, ContactRecord, LocalStore, MemberRecord, StoreOp } from '../store/types';
 import type { ChatArchive } from './archive';
+import type { ChatFolders } from './folders';
 import type { ChatService } from './chats';
 import type { KeyService } from './keys';
 import type { MessageService } from './messages';
@@ -43,6 +44,7 @@ export interface Ctx {
   keys: KeyService;
   chatsvc: ChatService;
   archive: ChatArchive;
+  folders: ChatFolders;
   msgs: MessageService;
   profsync: ProfileSync;
 

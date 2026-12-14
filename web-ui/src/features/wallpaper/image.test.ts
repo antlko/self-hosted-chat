@@ -44,11 +44,11 @@ afterEach(() => {
 
 describe('processPhoto (wallpaper photo, shared for both)', () => {
   it.each([
-    ['4K', 3840, 2160, 1280, 720],
-    ['4K portrait', 2160, 3840, 720, 1280],
-    ['2K', 2560, 1440, 1280, 720],
-    ['a 12 MP phone photo', 4000, 3000, 1280, 960],
-  ])('%s input is decoded already reduced (never at full size) and ends <= 1280 px and <= 300 KB, as a JPEG without metadata', async (_n, w, h, ow, oh) => {
+    ['4K', 3840, 2160, 1920, 1080],
+    ['4K portrait', 2160, 3840, 1080, 1920],
+    ['2K', 2560, 1440, 1920, 1080],
+    ['a 12 MP phone photo', 4000, 3000, 1920, 1440],
+  ])('%s input is decoded already reduced (never at full size) and ends <= 1920 px and <= 900 KB, as a JPEG without metadata', async (_n, w, h, ow, oh) => {
     const out = await processPhoto(png(w, h));
     expect(decodeCalls).toEqual([{ imageOrientation: 'from-image', resizeWidth: ow, resizeHeight: oh, resizeQuality: 'medium' }]); // resize at decode: no 4K bitmap in memory
     const sz = sniffSize(out)!;
@@ -58,7 +58,7 @@ describe('processPhoto (wallpaper photo, shared for both)', () => {
     expect([out[0], out[1], out[out.length - 2], out[out.length - 1]]).toEqual([0xff, 0xd8, 0xff, 0xd9]);
   });
   it('falls back to lower quality and then a smaller picture until it fits the byte cap', async () => {
-    jpegBytesFor = (q, scale) => Math.round(q * scale * scale * 900_000);
+    jpegBytesFor = (q, scale) => Math.round(q * scale * scale * 2_000_000);
     const out = await processPhoto(png(3840, 2160));
     expect(out.length).toBeLessThanOrEqual(PHOTO_MAX_BYTES);
     expect(canvasDims.length).toBeGreaterThan(1);

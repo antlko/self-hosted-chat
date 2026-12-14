@@ -7,6 +7,8 @@ import { t } from '../../i18n';
 import { CreateCode } from './CreateCode';
 import { createMessage } from './messages';
 import { Hint } from '../../ui/Hint';
+import { IconKey } from '../../ui/Icons';
+import { Pad, Row, Tile } from '../settings/ui';
 
 type Status = 'loading' | 'error' | { exists: false } | { exists: true; createdAt: number };
 
@@ -43,16 +45,35 @@ export function RecoverySettings() {
       setMsg(createMessage(e));
     }
   };
-  return (
-    <section>
-      <h4 class="section">
-        {t('rec.title')}
-        <Hint>{t('rec.desc')}</Hint>
-      </h4>
-      {mode === 'create' ? (
-        <CreateCode onDone={done} onCancel={done} />
-      ) : mode === 'delete' ? (
-        <div class="stack">
+  const head = (
+    <div class="srow static">
+      <Tile icon={IconKey} tone="orange" />
+      <span class="srow-main">
+        <span class="srow-label">{t('rec.title')}</span>
+        {mode === 'idle' && st !== 'loading' && (st === 'error' ? <span class="srow-sub muted">{t('rec.err.offline')}</span> : (
+          <span class="srow-sub rec-status" role="status">
+            {st.exists ? (unconfirmedCode() ? t('rec.unconfirmed') : t('rec.created', { date: st.createdAt ? dateOf(st.createdAt) : '' })) : t('rec.none')}
+          </span>
+        ))}
+      </span>
+      <Hint>{t('rec.desc')}</Hint>
+    </div>
+  );
+  if (mode === 'create') {
+    return (
+      <>
+        {head}
+        <Pad>
+          <CreateCode onDone={done} onCancel={done} />
+        </Pad>
+      </>
+    );
+  }
+  if (mode === 'delete') {
+    return (
+      <>
+        {head}
+        <Pad class="stack">
           <p>{t('rec.delete.ask')}</p>
           <button type="button" class="btn danger" onClick={() => void del()}>
             {t('rec.delete.yes')}
@@ -65,28 +86,15 @@ export function RecoverySettings() {
               {msg}
             </p>
           )}
-        </div>
-      ) : (
-        <div class="stack">
-          {st === 'loading' ? null : st === 'error' ? (
-            <p class="muted">{t('rec.err.offline')}</p>
-          ) : (
-            <p class="rec-status" role="status">
-              {st.exists ? (unconfirmedCode() ? t('rec.unconfirmed') : t('rec.created', { date: st.createdAt ? dateOf(st.createdAt) : '' })) : t('rec.none')}
-            </p>
-          )}
-          {st !== 'loading' && st !== 'error' && (
-            <button type="button" class="btn secondary" onClick={() => setMode('create')}>
-              {t(exists ? 'rec.replace' : 'rec.create')}
-            </button>
-          )}
-          {exists && (
-            <button type="button" class="btn secondary danger-text" onClick={() => setMode('delete')}>
-              {t('rec.delete')}
-            </button>
-          )}
-        </div>
-      )}
-    </section>
+        </Pad>
+      </>
+    );
+  }
+  return (
+    <>
+      {head}
+      {st !== 'loading' && st !== 'error' && <Row label={t(exists ? 'rec.replace' : 'rec.create')} chevron onClick={() => setMode('create')} />}
+      {exists && <Row danger label={t('rec.delete')} onClick={() => setMode('delete')} />}
+    </>
   );
 }

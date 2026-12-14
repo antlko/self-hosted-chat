@@ -7,8 +7,10 @@ import { t } from '../i18n';
 import { RowMenuHost } from '../features/chats/rowMenu';
 import { AppBanners } from '../ui/AppBanners';
 import { Lazy } from '../ui/Lazy';
+import { usePresence } from '../ui/motion';
 import { OverlayHost } from '../ui/overlays';
 import { Toasts } from '../ui/Toasts';
+import { loadArchive, loadFolders, loadGroupInfo, loadInvite, loadNewChat, loadSafety, loadSettings, loadWallpaperPicker } from './loaders';
 import { chatPath, navigate, parse, path, type Route } from './router';
 import { InviteConfirm } from './InviteConfirm';
 import { chats, engine, entry, clearEntry, urlInvite } from './state';
@@ -21,45 +23,36 @@ const isScreen = (r: Route): r is ScreenRoute => r.name !== 'home' && r.name !==
 function renderScreen(r: ScreenRoute) {
   switch (r.name) {
     case 'new':
-      return <Lazy load={() => import('../features/chats/NewChat')} pick={(m) => m.NewChat} />;
+      return <Lazy load={loadNewChat} pick={(m) => m.NewChat} />;
     case 'settings':
-      return <Lazy load={() => import('../features/settings/Settings')} pick={(m) => m.Settings} />;
+      return <Lazy load={loadSettings} pick={(m) => m.Settings} />;
     case 'archive':
-      return <Lazy load={() => import('../features/chats/ArchiveScreen')} pick={(m) => m.ArchiveScreen} />;
+      return <Lazy load={loadArchive} pick={(m) => m.ArchiveScreen} />;
+    case 'folders':
+      return <Lazy load={loadFolders} pick={(m) => m.FoldersScreen} />;
     case 'info':
-      return <Lazy load={() => import('../features/chats/GroupInfo')} pick={(m) => m.GroupInfo} chatId={r.chatId} />;
+      return <Lazy load={loadGroupInfo} pick={(m) => m.GroupInfo} chatId={r.chatId} />;
     case 'invite':
-      return <Lazy load={() => import('../features/chats/InviteScreen')} pick={(m) => m.InviteScreen} chatId={r.chatId} />;
+      return <Lazy load={loadInvite} pick={(m) => m.InviteScreen} chatId={r.chatId} />;
     case 'background':
-      return <Lazy load={() => import('../features/wallpaper/Picker')} pick={(m) => m.WallpaperPicker} chatId={r.chatId} />;
+      return <Lazy load={loadWallpaperPicker} pick={(m) => m.WallpaperPicker} chatId={r.chatId} />;
     case 'safety':
-      return <Lazy load={() => import('../features/messages/SafetyScreen')} pick={(m) => m.SafetyScreen} chatId={r.chatId} userId={r.userId} />;
+      return <Lazy load={loadSafety} pick={(m) => m.SafetyScreen} chatId={r.chatId} userId={r.userId} />;
   }
 }
 
-/** Keeps the previous screen mounted while it slides out. */
+/** Keeps the previous screen mounted while it slides out (unmounts on its animationend; the hook's timer is only the fallback). */
 function ScreenHost({ route }: { route: Route }) {
   const wanted = isScreen(route) ? route : null;
-  const [shown, setShown] = useState<ScreenRoute | null>(wanted);
-  const [leaving, setLeaving] = useState(false);
-  useEffect(() => {
-    if (wanted) {
-      setShown(wanted);
-      setLeaving(false);
-      return;
-    }
-    if (!shown) return;
-    setLeaving(true);
-    const id = setTimeout(() => {
-      setShown(null);
-      setLeaving(false);
-    }, 230);
-    return () => clearTimeout(id);
-  }, [wanted ? JSON.stringify(wanted) : null]);
-  if (!shown) return null;
+  const last = useRef<ScreenRoute | null>(wanted);
+  if (wanted) last.current = wanted;
+  const { mounted, phase, onAnimationEnd } = usePresence(!!wanted, 200);
+  const shown = wanted ?? last.current;
+  if (!mounted || !shown) return null;
+  const leaving = !wanted;
   const key = shown.name + ('chatId' in shown ? shown.chatId : '') + ('userId' in shown ? shown.userId : '');
   return (
-    <div key={key} class={`screen${leaving ? ' leaving' : ''}`} aria-hidden={leaving}>
+    <div key={key} class={`screen rm-fade${leaving ? ' leaving' : ''}`} data-phase={phase} aria-hidden={leaving} onAnimationEnd={onAnimationEnd}>
       {renderScreen(shown)}
     </div>
   );

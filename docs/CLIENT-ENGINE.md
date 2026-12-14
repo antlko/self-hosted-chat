@@ -298,6 +298,7 @@ Features never reach into the engine. `engine.internals` (the raw context) is a 
 |---|---|
 | `sealForFeature(feature, label, plain)` / `openForFeature(feature, label, blob)` | Seal a small feature secret (e.g. the search index master key) under the account key (LDK-derived record key, AES-GCM, AAD = feature + label). `feature` is `[a-z][a-z0-9-]{1,23}` and may not be an engine table name; opening a blob under another feature/label fails with `AUTH_FAILED`. Search uses `('search','master')`, which is byte-compatible with the previous direct call. |
 | `enqueueBody(chatId, body)` | Queue any already-validated message body through the outbox (sealed once, persisted with the advanced chain state before anything is sent). `engine/media.ts::sendMedia` validates photo/file/voice bodies and calls it. Throws `PASSIVE_TAB` when this tab does not hold the account lock. |
+| `enqueueBody` with a `pin` body | Shared pins (ADR-013, PROTOCOL.md 5g): `body.ts` exports `PinBody` and `PINNABLE`; the engine only decodes and stores the weight-0 row (listed, carried by `stored`, not previewable / deletable / reactable). State and folding live in the feature `features/pins`. |
 | `sendCallMessage(chatId, {callId, callKey, video})` | The sealed call-invite message of a 1:1 call (also the history entry). |
 | `signWithIdentity(bytes)` | ECDSA-P256 signature with this device's identity key (call signalling). The private key never leaves the engine. |
 | `peerIdentityPub(userId)` | `{identityPub, deviceId}` of a known contact, or `null` when unknown or when a changed key waits for `acceptKeyChange` (no signed signalling to or from such a peer). Own device id: `engine.me.deviceId`. |
@@ -382,6 +383,17 @@ Chat preview and unread after a delete: the preview falls back to the newest rem
 **No resurrection.** `deletedChats` is bounded (500) and pruned after 30 days (the server retention window: no frame can name the chat after that). While a marker exists: `applyChatState` (`chat_state` frames) returns without creating anything; `msgs` / `msg` / `member` / `removed` / `sent` / `receipt` frames already ignore unknown chats; `dm` frames for it are dropped AND acked (`KeyService.handleDm` returns `'drop'`, so the server frees them); the `hello` cursors list only chats we hold, so no sync is requested or acknowledged. The server sends `chat_state` only for chats we are an active member of, so the only way a marker is ever consulted is a race with a rejoin. An explicit `joinWithInvite` (fresh invite; a group invite carries the same chat id) lifts the marker for that chat (`allowRejoin`), a new direct invite creates a new chat id anyway.
 
 Jump-to-message needs no engine support: search results open the chat window around a seq with the existing `loadBefore(chatId, seq + 1, n)`.
+
+### Pinned chats and folders
+| Method | Semantics |
+|---|---|
+| `getChatFolders()` -> `{ pins: string[], folders: { id, name, chatIds, pins }[] }` | Local to this device, never synced (same rules as the archive). Stored as ONE record `settings.chatFolders` (sealed at rest). The returned object is replaced on every change, never mutated. `pins` are the pinned chats of the built-in "All" tab (newest pin first); each folder has its own `chatIds` (explicit choice) and its own `pins` (a subset of `chatIds`). |
+| `pinChat(chatId, folderId?)` / `unpinChat(chatId, folderId?)` | `folderId` null/undefined = the "All" tab. At most `MAX_PINS` (5) per tab (`BAD_ARGUMENT`, data `{max}`); the chat must be in the folder (`BAD_ARGUMENT`); unknown chat/folder -> `NOT_FOUND`. Pinning an already pinned chat is a no-op. |
+| `createChatFolder(name, chatIds?)` -> id, `renameChatFolder(id, name)`, `deleteChatFolder(id)` | Name: trimmed, spaces collapsed, 1-30 characters (`BAD_ARGUMENT`); at most `MAX_FOLDERS` (20). Deleting a folder never touches its chats. |
+| `setChatFolderChats(id, chatIds)` / `reorderChatFolders(ids)` | Replaces the chats of a folder (a chat that drops out loses its pin there); orders the tabs (unnamed folders keep their relative order after the named ones). |
+| event `chatFolders` | Emitted after any change above; changed pinned chats also get a `chats` event. All mutators throw `PASSIVE_TAB` like the other mutators. |
+
+An erased chat (`chatDeleted`) is removed from every pin list and folder; `load()` also drops ids of chats that no longer exist, so a crash between the erase and the prune heals itself. Code: `engine/folders.ts`.
 
 ### Connection diagnostic and "Try again"
 | Member | Semantics |

@@ -69,10 +69,10 @@
   background: var(--bg);
   border-inline-start: 1px solid var(--line);
   box-shadow: -6px 0 24px rgba(0, 0, 0, 0.12);
-  animation: slide-in var(--dur) var(--ease) both;
+  animation: slide-in var(--dur) var(--ease-out) backwards; /* enter; the keyframes mirror under RTL (--dir). rm-fade: base.css swaps it for a fade */
 }
 .screen.leaving {
-  animation: slide-out var(--dur) var(--ease) both;
+  animation: slide-out var(--dur-exit) var(--ease-in) both; /* unmounted on its animationend (app/Shell.tsx ScreenHost) */
   pointer-events: none;
 }
 .screen-body {

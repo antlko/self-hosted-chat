@@ -1,0 +1,416 @@
+/* Settings page and the primitives its screens share (.section, .row-form). ADR-014 section 3: grouped cards on --surface-2,
+   rows with a coloured icon tile, switches and a segmented control that move with transforms only. */
+.section {
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 700;
+  margin-block-end: 8px;
+}
+.row-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+/* The grey page behind the cards (the Settings screen only). */
+.screen-scroll:has(> .settings) {
+  background: var(--surface-2);
+}
+.settings {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  inline-size: 100%;
+  max-inline-size: 640px;
+  margin-inline: auto;
+}
+
+/* ---- groups ---- */
+.sg {
+  display: block;
+  animation: sg-in var(--dur) var(--ease-out) both;
+  animation-delay: calc(var(--i, 8) * 15ms);
+}
+@keyframes sg-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.sg-head {
+  display: flex;
+  align-items: center;
+  margin: 0 0 8px;
+  padding-inline: 16px;
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.sg-head .hint {
+  margin-inline-start: 8px;
+}
+.sg-card {
+  background: var(--panel);
+  border-radius: var(--r-lg);
+  box-shadow: var(--elev-1);
+}
+.sg-card > .srow:first-child,
+.sg-card > .srow-wrap:first-child > .srow,
+.sg-card > .srow-seg:first-child > .srow {
+  border-start-start-radius: var(--r-lg);
+  border-start-end-radius: var(--r-lg);
+}
+.sg-card > .srow:last-child,
+.sg-card > .srow-wrap:last-child > .srow {
+  border-end-start-radius: var(--r-lg);
+  border-end-end-radius: var(--r-lg);
+}
+.sg-foot,
+.sg-note {
+  margin: 8px 0 0;
+  padding-inline: 16px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.sg-note {
+  margin: 0;
+  padding: 4px 16px 12px 58px;
+}
+.sg-pad {
+  padding: 16px;
+}
+.sg-extra:empty,
+.sg:has(> .sg-extra:empty) {
+  display: none;
+}
+.sg-extra section + section {
+  margin-block-start: 16px;
+}
+.sg-extra .section,
+.sg-admin .section {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.sg-admin > section + section,
+.sg-admin > * + * {
+  margin-block-start: 16px;
+}
+
+/* ---- rows ---- */
+.srow {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  inline-size: 100%;
+  min-block-size: 52px;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--dur-fast), transform var(--dur-fast) var(--ease-out);
+}
+.srow.static {
+  cursor: default;
+}
+.srow.noicon {
+  padding-inline-start: 58px; /* 16 + 30 tile + 12 gap: aligns with the labels of icon rows */
+}
+/* hairline between rows, inset past the icon */
+.sg-card > * + *::before,
+.sg-card > .srow-wrap + .srow-wrap::before {
+  content: none;
+}
+.sg-card > .srow + .srow::before,
+.sg-card > .srow + .srow-wrap::before,
+.sg-card > .srow-wrap + .srow::before,
+.sg-card > .srow-wrap + .srow-wrap::before,
+.sg-card > .srow-seg + .srow-seg::before,
+.sg-card > div[role='radiogroup'] > .srow + .srow::before,
+.sg-card > .srow + div[role='radiogroup']::before,
+.sg-card > .srow-wrap + div[role='radiogroup']::before,
+.sg-card > div[role='radiogroup'] + .srow::before,
+.sg-card > div[role='radiogroup'] + .srow-wrap::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 58px 0;
+  block-size: 1px;
+  background: var(--line);
+  pointer-events: none;
+}
+.sg-card > div[role='radiogroup'] > .srow {
+  position: relative;
+}
+.sg-card > .srow-wrap {
+  position: relative;
+}
+.sg-card > .srow-seg {
+  position: relative;
+}
+.sg-card > .srow-seg + .srow-seg::before {
+  inset-inline-start: 58px;
+}
+@media (hover: hover) {
+  .srow:not(.static):hover {
+    background: var(--hover);
+  }
+}
+.srow:not(.static):active:not(:disabled) {
+  background: var(--hover);
+  transform: scale(0.99);
+}
+.srow:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.srow:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.srow-wrap {
+  display: flex;
+  align-items: center;
+  padding-inline-end: 12px;
+}
+.srow-wrap > .srow {
+  flex: 1;
+  min-inline-size: 0;
+}
+.srow-wrap .hint {
+  flex: none;
+}
+.srow-main {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.srow-label {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.srow.danger .srow-label {
+  color: var(--danger);
+}
+.srow-sub {
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.srow-val {
+  flex: none;
+  color: var(--text-2);
+}
+.srow-chev {
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  color: var(--text-2);
+  opacity: 0.7;
+}
+.fp-mono {
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+}
+.srow.opt input {
+  flex: none;
+  inline-size: 20px;
+  block-size: 20px;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.srow.opt {
+  align-items: flex-start;
+  padding-block: 10px;
+}
+.srow.opt input {
+  margin-block-start: 1px;
+}
+
+/* ---- icon tile ---- */
+.stile {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 30px;
+  block-size: 30px;
+  border-radius: 8px;
+  color: #fff;
+  background: var(--tile-blue);
+}
+.stile .icon {
+  inline-size: 18px;
+  block-size: 18px;
+}
+.stile[data-tone='green'] { background: var(--tile-green); }
+.stile[data-tone='orange'] { background: var(--tile-orange); }
+.stile[data-tone='red'] { background: var(--tile-red); }
+.stile[data-tone='purple'] { background: var(--tile-purple); }
+.stile[data-tone='teal'] { background: var(--tile-teal); }
+.stile[data-tone='grey'] { background: var(--tile-grey); }
+
+/* ---- segmented control with a sliding thumb ---- */
+.srow-seg {
+  padding-block-end: 12px;
+}
+.srow-seg > .srow {
+  min-block-size: 48px;
+  padding-block-end: 4px;
+}
+.sseg {
+  position: relative;
+  display: flex;
+  margin-inline: 16px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--input-bg);
+}
+.sseg-thumb {
+  position: absolute;
+  inset-block: 3px;
+  inset-inline-start: 3px;
+  inline-size: calc((100% - 6px) / var(--n));
+  border-radius: 8px;
+  background: var(--panel);
+  box-shadow: var(--elev-1), inset 0 0 0 1px var(--line);
+  transform: translateX(calc(var(--idx) * 100% * var(--dir, 1)));
+  transition: transform var(--dur) var(--ease-out);
+}
+.sseg button {
+  position: relative;
+  flex: 1;
+  min-block-size: 36px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-2);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  transition: color var(--dur-fast);
+}
+.sseg button.on {
+  color: var(--text);
+}
+.sseg button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---- profile card ---- */
+.profile .sg-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding-block: 24px 20px;
+  text-align: center;
+}
+.profile .photo-row {
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+.profile .photo-row .stack {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+}
+.profile .photo-row .set-hint {
+  flex-basis: 100%;
+  margin: 0;
+}
+.profile .name-field {
+  inline-size: 100%;
+  max-inline-size: 360px;
+  justify-content: center;
+}
+.profile .name-field .input {
+  flex: 1;
+  min-inline-size: 0;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 600;
+  background: transparent;
+  box-shadow: none;
+  border-color: transparent;
+  transition: background-color var(--dur-fast), border-color var(--dur-fast);
+}
+.profile .name-field .input:hover,
+.profile .name-field .input:focus {
+  background: var(--input-bg);
+}
+.profile-fp {
+  margin: 0;
+  color: var(--text-2);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+
+.settings-version {
+  margin: 0;
+  padding-block: 4px 8px;
+  text-align: center;
+  color: var(--text-2);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* the tooltip of a hint inside a card opens towards the card, never off the edge of the screen */
+.sg .hint-tip {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+}
+
+/* ---- active invite links ---- */
+.link-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.link-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 16px;
+}
+.link-row + .link-row {
+  border-block-start: 1px solid var(--line);
+}
+.link-what {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.link-meta {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+.link-actions .invite-actions {
+  display: contents;
+}
+.link-actions .btn {
+  flex: none;
+  inline-size: auto;
+}

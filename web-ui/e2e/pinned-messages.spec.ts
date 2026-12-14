@@ -1,0 +1,78 @@
+import { createInvite, expect, joinViaLink, newUser, pair, send, setupAdmin, test, type User } from './fixtures';
+
+/** ADR-013: shared pinned messages: the menu item, the service line, the bar above the list, jump to a target outside the loaded window, unpin. */
+const msgOf = (u: User, text: string) => u.page.locator('.msg', { has: u.page.locator('.text', { hasText: new RegExp(`^${text}$`) }) });
+const lines = (u: User) => u.page.locator('.msglist .pinline-line');
+const bar = (u: User) => u.page.getByTestId('pin-bar');
+
+async function chooseFromMenu(u: User, text: string, item: string): Promise<void> {
+  await msgOf(u, text).locator('.bubble').click({ button: 'right' });
+  await expect(u.page.getByRole('menu', { name: 'Message actions' })).toBeVisible();
+  await u.page.getByRole('menuitem', { name: item }).click();
+}
+
+test('direct: A pins -> service line and bar on both sides; tap scrolls to a target outside the loaded window and flashes it; several pins; unpin removes the bar', async ({ browser, stack }) => {
+  test.setTimeout(240_000);
+  const { a, b } = await pair(browser, stack);
+  await send(a, 'pin-target');
+  await expect(msgOf(b, 'pin-target')).toBeVisible({ timeout: 20_000 });
+  await chooseFromMenu(a, 'pin-target', 'Pin');
+  await expect(lines(a)).toHaveText(['You pinned a message'], { timeout: 20_000 });
+  await expect(lines(b)).toHaveText(['Alice pinned a message'], { timeout: 20_000 });
+  await expect(bar(a)).toContainText('pin-target');
+  await expect(bar(b)).toContainText('pin-target');
+  await expect(bar(b)).toContainText('Pinned message');
+  // the menu now offers Unpin for it, not Pin
+  await msgOf(b, 'pin-target').locator('.bubble').click({ button: 'right' });
+  await expect(b.page.getByRole('menuitem', { name: 'Unpin' })).toBeVisible();
+  await expect(b.page.getByRole('menuitem', { name: 'Pin', exact: true })).toHaveCount(0);
+  await b.page.keyboard.press('Escape');
+
+  // push the target far above B's loaded window
+  for (let i = 1; i <= 100; i++) await send(a, `filler ${i}`);
+  await expect(msgOf(b, 'filler 100')).toBeVisible({ timeout: 60_000 });
+  await b.page.reload();
+  await expect(msgOf(b, 'filler 100')).toBeVisible({ timeout: 30_000 });
+  await expect(bar(b)).toContainText('pin-target', { timeout: 20_000 });
+  await expect(msgOf(b, 'pin-target')).toHaveCount(0);
+
+  await bar(b).getByRole('button', { name: /Pinned message/ }).first().click();
+  await expect(msgOf(b, 'pin-target')).toBeVisible({ timeout: 20_000 });
+  await expect(msgOf(b, 'pin-target')).toHaveClass(/flash/);
+  await expect(msgOf(b, 'pin-target')).not.toHaveClass(/flash/, { timeout: 6_000 }); // the highlight fades out
+
+  // a second pin: the bar shows the newest first, "#1"; a tap jumps and moves on to the older one
+  await chooseFromMenu(a, 'filler 100', 'Pin');
+  await expect(bar(b)).toContainText('Pinned message #1', { timeout: 20_000 });
+  await expect(bar(b)).toContainText('filler 100');
+  await bar(b).getByRole('button', { name: /Pinned message #1/ }).click();
+  await expect(bar(b)).toContainText('Pinned message #2');
+  await expect(bar(b)).toContainText('pin-target');
+
+  // unpin both from A's bar; the bar leaves on both sides, the service lines of the unpins draw nothing
+  const countLines = await lines(b).count();
+  await bar(a).getByRole('button', { name: 'Unpin' }).click();
+  await bar(a).getByRole('button', { name: 'Unpin' }).click();
+  await expect(bar(a)).toHaveCount(0, { timeout: 20_000 });
+  await expect(bar(b)).toHaveCount(0, { timeout: 20_000 });
+  expect(await lines(b).count()).toBe(countLines);
+});
+
+test('group: any member may pin and unpin; the newcomer side shows the line and the bar', async ({ browser, stack }) => {
+  test.setTimeout(150_000);
+  const a = await newUser(browser, stack, 'Alice');
+  const b = await newUser(browser, stack, 'Bob');
+  await setupAdmin(a, stack);
+  const link = await createInvite(a, 'group', 'Team');
+  await joinViaLink(b, link);
+  await expect(b.page.getByRole('textbox', { name: 'Message' })).toBeVisible();
+  await a.page.getByRole('button', { name: 'Done' }).click();
+  await send(a, 'team rule');
+  await expect(msgOf(b, 'team rule')).toBeVisible({ timeout: 20_000 });
+  await chooseFromMenu(a, 'team rule', 'Pin');
+  await expect(lines(b)).toHaveText(['Alice pinned a message'], { timeout: 20_000 });
+  await expect(bar(b)).toContainText('team rule');
+  await chooseFromMenu(b, 'team rule', 'Unpin');
+  await expect(bar(b)).toHaveCount(0, { timeout: 20_000 });
+  await expect(bar(a)).toHaveCount(0, { timeout: 20_000 });
+});

@@ -4,7 +4,9 @@ import { appLock, engine } from '../../app/state';
 import { EngineError, type LockKind, pinProblem } from '../../engine';
 import { t } from '../../i18n';
 import { Hint } from '../../ui/Hint';
+import { IconLock } from '../../ui/Icons';
 import { PinPad } from '../../ui/PinPad';
+import { Pad, Row, SwitchRow, Tile } from './ui';
 
 type Action = 'set' | 'change' | 'switch' | 'off';
 const other = (k: LockKind): LockKind => (k === 'pin' ? 'passphrase' : 'pin');
@@ -100,15 +102,7 @@ function EraseToggle() {
     setBusy(true);
     engine.setEraseAfterFailures(next).then(() => setOn(next), () => undefined).finally(() => setBusy(false));
   };
-  return (
-    <div class="switch-wrap">
-      <button type="button" class="switch-row" role="switch" aria-checked={on === true} aria-describedby="erase10-hint" disabled={on === null || busy} onClick={flip}>
-        <span>{t('lock.erase.title')}</span>
-        <span class="switch" aria-hidden="true" />
-      </button>
-      <Hint id="erase10-hint">{t('lock.erase.warn')}</Hint>
-    </div>
-  );
+  return <SwitchRow label={t('lock.erase.title')} on={on === true} disabled={on === null || busy} onToggle={flip} hint={t('lock.erase.warn')} hintId="erase10-hint" />;
 }
 
 /** Settings > App lock: Set PIN / Set passphrase, or Change / Switch / Turn off / Lock now + "erase after 10 wrong attempts". */
@@ -155,14 +149,14 @@ export function AppLock() {
       };
       const fail = (e: unknown) => problemText(e, current);
       return (
-        <div class="stack">
+        <Pad class="stack">
           {current === 'pin' ? (
             <VerifyPin onSecret={verified} onFail={fail} />
           ) : (
             <PassSecret label={t('lock.pass')} placeholder={t('lock.pass')} autocomplete="current-password" autofocus submitLabel={t('common.continue')} onSubmit={verified} onFail={fail} />
           )}
           {cancel}
-        </div>
+        </Pad>
       );
     }
     const save = async (secret: string): Promise<void> => {
@@ -172,41 +166,40 @@ export function AppLock() {
     };
     const fail = (e: unknown) => problemText(e, current);
     return (
-      <div class="stack">
+      <Pad class="stack">
         {target === 'pin' ? <PinSetup onDone={save} onFail={fail} /> : <PassSecret label={t('lock.new')} placeholder={t('lock.new')} autocomplete="new-password" autofocus submitLabel={t('common.save')} onSubmit={save} onFail={fail} />}
         {cancel}
-      </div>
+      </Pad>
     );
   }
+  const head = (
+    <div class="srow static">
+      <Tile icon={IconLock} tone="green" />
+      <span class="srow-main">
+        <span class="srow-label">{t('lock.title')}</span>
+      </span>
+      <Hint>{t('lock.desc')}</Hint>
+    </div>
+  );
   if (!enabled) {
     return (
-      <div class="stack">
-        <button type="button" class="btn secondary" onClick={() => start('set', 'pin')}>
-          {t('pin.set')}
-        </button>
-        <button type="button" class="btn secondary" onClick={() => start('set', 'passphrase')}>
-          {t('lock.set')}
-        </button>
-        <Hint>{t('lock.pin.hint')}</Hint>
-      </div>
+      <>
+        {head}
+        <Row label={t('pin.set')} chevron onClick={() => start('set', 'pin')} />
+        <Row label={t('lock.set')} chevron onClick={() => start('set', 'passphrase')} />
+        <p class="sg-note">{t('lock.pin.hint')}</p>
+      </>
     );
   }
   return (
-    <div class="stack">
-      <button type="button" class="btn secondary" onClick={() => start('change')}>
-        {t(current === 'pin' ? 'pin.change' : 'lock.change')}
-      </button>
-      <button type="button" class="btn secondary" onClick={() => start('switch')}>
-        {t(current === 'pin' ? 'lock.switch.pass' : 'lock.switch.pin')}
-      </button>
-      <button type="button" class="btn secondary" onClick={() => start('off')}>
-        {t('lock.off')}
-      </button>
-      <button type="button" class="btn secondary" onClick={() => void engine.lock()}>
-        {t('lock.now')}
-      </button>
+    <>
+      {head}
+      <Row label={t(current === 'pin' ? 'pin.change' : 'lock.change')} chevron onClick={() => start('change')} />
+      <Row label={t(current === 'pin' ? 'lock.switch.pass' : 'lock.switch.pin')} chevron onClick={() => start('switch')} />
+      <Row label={t('lock.off')} onClick={() => start('off')} />
+      <Row label={t('lock.now')} onClick={() => void engine.lock()} />
       <EraseToggle />
-    </div>
+    </>
   );
 }
 

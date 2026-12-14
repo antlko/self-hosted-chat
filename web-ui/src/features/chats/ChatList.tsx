@@ -1,31 +1,42 @@
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { drawerOpen, initDrawer, openDrawer } from '../../app/drawer';
+import { loadDrawer, loadFolders, loadNewChat, loadSettings } from '../../app/loaders';
 import { navigate, parse, path } from '../../app/router';
 import { lang, t } from '../../i18n';
 import { createFlip } from '../../ui/flip';
 import { listHeaderExtras, listOverride } from '../../ui/extensions';
 import { IconMenu, IconPlus } from '../../ui/Icons';
 import { Lazy } from '../../ui/Lazy';
+import { intentProps, prefetchIdle, reducedMotion, usePresence } from '../../ui/motion';
 import { mainChats } from './archive';
+import { FolderTabs } from './FolderTabs';
+import { currentTab, pinnedIds, showTabs, tabChats } from './folders';
+import { fs } from './foldersStrings';
 import { ChatRow, onRowClick } from './ChatRow';
 import { ConnBar } from './ConnBar';
 import { railMode } from './sidebarWidth';
-
-const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** Only the first rows are animated (about two screens): FLIP reads the layout of every row it is given, and reorders happen at the top. */
 const FLIP_ROWS = 40;
 
 /** Chat list, newest activity first. Reordering is animated with FLIP (transform only). */
 export function ChatList() {
-  const list = mainChats.value;
+  const all = mainChats.value;
+  const list = tabChats.value;
+  const tab = currentTab.value;
+  const pins = pinnedIds.value;
+  const tabsOn = showTabs.value;
   const route = parse(path.value);
   const selectedId = 'chatId' in route ? route.chatId : null;
   const ul = useRef<HTMLUListElement>(null);
   const flip = useRef(createFlip({ reduced: reducedMotion }));
   const burger = useRef<HTMLButtonElement>(null);
   useEffect(() => initDrawer(), []);
+  // the side menu, Settings, Folders and New chat are lazy chunks: fetch them when the browser is idle so opening them never waits
+  useEffect(() => prefetchIdle(loadDrawer, loadSettings, loadNewChat, loadFolders), []);
+  const drawer = usePresence(drawerOpen.value, 200);
   const order = list.map((c) => c.chatId).join(',');
+  const shownTab = useRef(tab);
   const locale = lang.value;
   const rail = railMode.value;
   const newLabel = t('chats.new');
@@ -33,15 +44,19 @@ export function ChatList() {
 
   useLayoutEffect(() => {
     const el = ul.current;
+    if (shownTab.current !== tab) {
+      shownTab.current = tab; // another tab is a new list, not a reorder: no rows fly across
+      flip.current = createFlip({ reduced: reducedMotion });
+    }
     if (!el) return;
     const items = [...el.children].slice(0, FLIP_ROWS).map((li) => ({ id: (li as HTMLElement).dataset.id!, el: li as HTMLElement }));
     flip.current.play(items);
-  }, [order]);
+  }, [order, tab]);
 
   return (
     <div class="chatlist">
       <header class="bar">
-        <button ref={burger} type="button" class="icon-btn" aria-label={t('menu.open')} aria-haspopup="dialog" aria-expanded={drawerOpen.value} onClick={openDrawer}>
+        <button ref={burger} type="button" class="icon-btn" aria-label={t('menu.open')} aria-haspopup="dialog" aria-expanded={drawerOpen.value} onClick={openDrawer} {...intentProps(loadDrawer)}>
           <IconMenu />
         </button>
         <h1>{t('chats.title')}</h1>
@@ -49,10 +64,11 @@ export function ChatList() {
       {listHeaderExtras.list().map((e) => (
         <e.component key={e.id} />
       ))}
+      {tabsOn && <FolderTabs />}
       <ConnBar offline />
       {listOverride.value ? (
         <div class="list-override">{listOverride.value}</div>
-      ) : list.length === 0 ? (
+      ) : all.length === 0 ? (
         <div class="empty">
           <button type="button" class="btn primary big" {...tip} onClick={() => navigate('/new')}>
             <IconPlus />
@@ -61,10 +77,15 @@ export function ChatList() {
         </div>
       ) : (
         <>
+          {list.length === 0 && (
+            <p class="muted center pad folder-empty" role="status">
+              {fs('emptyTab')}
+            </p>
+          )}
           <ul class="rows" ref={ul} onClick={onRowClick}>
             {list.map((c) => (
               <li key={c.chatId} data-id={c.chatId}>
-                <ChatRow chat={c} selected={c.chatId === selectedId} locale={locale} rail={rail} />
+                <ChatRow chat={c} selected={c.chatId === selectedId} locale={locale} rail={rail} pinned={pins.has(c.chatId)} />
               </li>
             ))}
           </ul>
@@ -74,7 +95,7 @@ export function ChatList() {
           </button>
         </>
       )}
-      {drawerOpen.value && <Lazy load={() => import('./Drawer')} pick={(m) => m.Drawer} trigger={burger} />}
+      {drawer.mounted && <Lazy load={loadDrawer} pick={(m) => m.Drawer} trigger={burger} phase={drawer.phase} onAnimationEnd={drawer.onAnimationEnd} />}
     </div>
   );
 }

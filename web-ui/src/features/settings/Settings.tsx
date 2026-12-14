@@ -6,7 +6,11 @@ import { chooseLang, chooseTheme, theme, type Theme } from '../../app/prefs';
 import { toast } from '../../app/toast';
 import { type Lang, lang, t } from '../../i18n';
 import { Lazy } from '../../ui/Lazy';
+import { prefetchIdle } from '../../ui/motion';
+import { versionLabel } from '../../pwa/version';
+import { IconDevice, IconFolder, IconGlobe, IconLogout, IconPalette, IconShield, IconTrash } from '../../ui/Icons';
 import { Screen } from '../../ui/Screen';
+import './settings.css';
 import { copyText } from '../chats/InviteActions';
 import { DirectToggle } from '../calls/DirectToggle';
 import { openOverlay } from '../../ui/overlays';
@@ -14,24 +18,21 @@ import { deleteAccountAndErase, eraseThisDevice, signOutKeepingAccount } from '.
 import { PhotoControl } from '../profile/PhotoControl';
 import { ActiveInvites } from './ActiveInvites';
 import { AppLock } from './AppLock';
+import { navigate } from '../../app/router';
+import { fs } from '../chats/foldersStrings';
 import { PresenceToggle } from './PresenceToggle';
 import { settingsItems } from './slots';
-import { Hint } from '../../ui/Hint';
+import { Group, Pad, Row, Segmented, Tile } from './ui';
+import { ss } from './strings';
 
 const LANG_NAMES: Record<Lang, string> = { en: 'English', ru: 'Русский', uk: 'Українська' };
 const THEMES: Theme[] = ['system', 'light', 'dark'];
 
-function Segmented<T extends string>({ value, options, label, onPick }: { value: T; options: { id: T; text: string }[]; label: string; onPick: (v: T) => void }) {
-  return (
-    <div class="segmented" role="radiogroup" aria-label={label}>
-      {options.map((o) => (
-        <button key={o.id} type="button" role="radio" aria-checked={o.id === value} class={o.id === value ? 'on' : ''} onClick={() => onPick(o.id)}>
-          {o.text}
-        </button>
-      ))}
-    </div>
-  );
-}
+// Stable module-level loaders (ui/Lazy and ui/motion `prefetch` key their cache on the identity): never inline `() => import()` in a render.
+const loadOldDevice = () => import('../move/OldDevice');
+const loadCreateCode = () => import('../recovery/CreateCode');
+const loadRecoverySettings = () => import('../recovery/RecoverySettings');
+const loadAdmin = () => import('../admin/Admin');
 
 export function NameField() {
   const [name, setName] = useState('');
@@ -67,7 +68,7 @@ export function NameField() {
   );
   return (
     <form
-      class="row-form"
+      class="row-form name-field"
       onSubmit={(e) => {
         e.preventDefault();
         if (!dirty) return;
@@ -102,7 +103,7 @@ function MoveDialog({ close }: { close: () => void }) {
   return (
     <div class="erase-dialog">
       <div class="card">
-        <Lazy load={() => import('../move/OldDevice')} pick={(m) => m.OldDevice} onClose={close} />
+        <Lazy load={loadOldDevice} pick={(m) => m.OldDevice} onClose={close} />
       </div>
     </div>
   );
@@ -133,7 +134,7 @@ function EraseDialog({ close }: { close: () => void }) {
     return (
       <div class="erase-dialog">
         <div class="card">
-          <Lazy load={() => import('../recovery/CreateCode')} pick={(m) => m.CreateCode} onDone={back} onCancel={back} />
+          <Lazy load={loadCreateCode} pick={(m) => m.CreateCode} onDone={back} onCancel={back} />
         </div>
       </div>
     );
@@ -212,68 +213,91 @@ function DeleteDialog({ close }: { close: () => void }) {
   );
 }
 
-/** The last section: leaving this device (account stays) or deleting the account for good. */
-function AccountSection() {
+/** The last group: leaving this device (account stays) or deleting the account for good. */
+function AccountSection({ i }: { i: number }) {
   return (
-    <section>
-      <h4 class="section">
-        {t('acct.title')}
-        <Hint>{t('acct.signout.hint')}</Hint>
-      </h4>
-      <div class="stack">
-        <button type="button" class="btn secondary" onClick={() => openOverlay({ id: 'move-device', kind: 'dialog', label: t('move.toOther'), render: (close) => <MoveDialog close={close} /> })}>
-          {t('move.toOther')}
-        </button>
-        <button type="button" class="btn secondary" onClick={() => openOverlay({ id: 'erase-device', kind: 'dialog', label: t('erase.title'), render: (close) => <EraseDialog close={close} /> })}>
-          {t('acct.signout')}
-        </button>
-        <button type="button" class="btn secondary danger-text" onClick={() => openOverlay({ id: 'delete-account', kind: 'dialog', label: t('acct.delete'), render: (close) => <DeleteDialog close={close} /> })}>
-          {t('acct.delete')}
-        </button>
+    <Group head={t('acct.title')} hint={t('acct.signout.hint')} i={i}>
+      <Row icon={IconDevice} tone="blue" chevron label={t('move.toOther')} onClick={() => openOverlay({ id: 'move-device', kind: 'dialog', label: t('move.toOther'), render: (close) => <MoveDialog close={close} /> })} />
+      <Row icon={IconLogout} tone="orange" label={t('acct.signout')} onClick={() => openOverlay({ id: 'erase-device', kind: 'dialog', label: t('erase.title'), render: (close) => <EraseDialog close={close} /> })} />
+      <Row danger icon={IconTrash} tone="red" label={t('acct.delete')} onClick={() => openOverlay({ id: 'delete-account', kind: 'dialog', label: t('acct.delete'), render: (close) => <DeleteDialog close={close} /> })} />
+    </Group>
+  );
+}
+
+function SegRow({ icon, tone, label, children }: { icon: Parameters<typeof Tile>[0]['icon']; tone: Parameters<typeof Tile>[0]['tone']; label: string; children: preact.ComponentChildren }) {
+  return (
+    <div class="srow-seg">
+      <div class="srow static">
+        <Tile icon={icon} tone={tone} />
+        <span class="srow-main">
+          <span class="srow-label">{label}</span>
+        </span>
       </div>
-    </section>
+      {children}
+    </div>
   );
 }
 
 export function Settings() {
   const fp = engine.me.fingerprint.match(/.{1,4}/g)?.join(' ') ?? '';
   const l = lang.value;
+  const admin = engine.me.role === 'admin';
+  const extra = settingsItems.list();
+  // warm the chunks of the dialogs and sections this page opens, one per idle slot
+  useEffect(() => prefetchIdle(loadRecoverySettings, loadOldDevice, loadCreateCode, ...(admin ? [loadAdmin] : [])), [admin]);
   return (
     <Screen title={t('settings.title')} back="/">
       <div class="settings">
-        <section>
-          <h4 class="section">{t('settings.name')}</h4>
-          <PhotoControl size={72} actions />
-          <NameField />
+        <section class="sg profile" style="--i:0">
+          <div class="sg-card sg-pad">
+            <PhotoControl size={96} actions />
+            <NameField />
+            <p class="profile-fp">{fp.split(' ').slice(0, 4).join(' ')}…</p>
+          </div>
         </section>
-        <section>
-          <h4 class="section">{t('settings.language')}</h4>
-          <Segmented value={l} label={t('settings.language')} options={(Object.keys(LANG_NAMES) as Lang[]).map((id) => ({ id, text: LANG_NAMES[id] }))} onPick={(v) => void chooseLang(v)} />
-        </section>
-        <section>
-          <h4 class="section">{t('settings.theme')}</h4>
-          <Segmented value={theme.value} label={t('settings.theme')} options={THEMES.map((id) => ({ id, text: t(`settings.theme.${id}`) }))} onPick={chooseTheme} />
-        </section>
-        <PresenceToggle />
-        <ActiveInvites />
-        <section>
-          <h4 class="section">
-            {t('lock.title')}
-            <Hint>{t('lock.desc')}</Hint>
-          </h4>
+        <Group head={ss('appearance')} i={1}>
+          <SegRow icon={IconPalette} tone="purple" label={t('settings.theme')}>
+            <Segmented value={theme.value} label={t('settings.theme')} options={THEMES.map((id) => ({ id, text: t(`settings.theme.${id}`) }))} onPick={chooseTheme} />
+          </SegRow>
+          <SegRow icon={IconGlobe} tone="blue" label={t('settings.language')}>
+            <Segmented value={l} label={t('settings.language')} options={(Object.keys(LANG_NAMES) as Lang[]).map((id) => ({ id, text: LANG_NAMES[id] }))} onPick={(v) => void chooseLang(v)} />
+          </SegRow>
+        </Group>
+        <Group head={ss('chats')} i={2}>
+          <Row icon={IconFolder} tone="orange" chevron label={fs('open')} onClick={() => navigate('/folders')} />
+        </Group>
+        <Group head={ss('privacy')} i={3}>
           <AppLock />
-        </section>
-        <Lazy load={() => import('../recovery/RecoverySettings')} pick={(m) => m.RecoverySettings} />
-        <section>
-          <h4 class="section">{t('settings.fingerprint')}</h4>
-          <button type="button" class="fingerprint" onClick={() => void copyText(engine.me.fingerprint).then((ok) => ok && toast(t('common.copied')))}>
-            {fp}
-          </button>
-        </section>
-        <DirectToggle />
-        {settingsItems.list().map((e) => <e.component key={e.id} />)}
-        {engine.me.role === 'admin' && <Lazy load={() => import('../admin/Admin')} pick={(m) => m.Admin} />}
-        <AccountSection />
+          <PresenceToggle />
+          <DirectToggle />
+          <Lazy load={loadRecoverySettings} pick={(m) => m.RecoverySettings} />
+          <Row
+            icon={IconShield}
+            tone="teal"
+            label={t('settings.fingerprint')}
+            sub={<span class="fp-mono">{fp}</span>}
+            onClick={() => void copyText(engine.me.fingerprint).then((ok) => ok && toast(t('common.copied')))}
+          />
+        </Group>
+        <ActiveInvites i={4} />
+        {extra.map((e, n) => (
+          <div key={e.id} class="sg" style={`--i:${Math.min(5 + n, 8)}`}>
+            <div class="sg-card sg-pad sg-extra">
+              <e.component />
+            </div>
+          </div>
+        ))}
+        {admin && (
+          <Group head={ss('admin')} i={6}>
+            <Pad class="sg-admin">
+              <Lazy load={loadAdmin} pick={(m) => m.Admin} />
+            </Pad>
+          </Group>
+        )}
+        <AccountSection i={7} />
+        <p class="settings-version">
+          {ss('version')} {versionLabel()}
+        </p>
       </div>
     </Screen>
   );

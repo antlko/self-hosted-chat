@@ -135,10 +135,12 @@ describe('row menu', () => {
     fireEvent.contextMenu(row, { clientX: 30, clientY: 30 });
     const menu = await screen.findByRole('menu');
     expect(menu.getAttribute('aria-label')).toBe('Chat actions');
-    expect(items()).toEqual(['Archive', 'Delete chat']);
+    expect(items()).toEqual(['Pin to top', 'Archive', 'Delete chat']);
     expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[0]);
     fireEvent.keyDown(menu, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[1]);
+    fireEvent.keyDown(menu, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[2]);
     fireEvent.keyDown(menu, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(screen.getAllByRole('menuitem')[0]);
     fireEvent.keyDown(menu, { key: 'Escape' });

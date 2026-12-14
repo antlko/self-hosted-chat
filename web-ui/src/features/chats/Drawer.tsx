@@ -7,10 +7,12 @@ import { engine } from '../../app/state';
 import { t } from '../../i18n';
 import { PhotoControl } from '../profile/PhotoControl';
 import { IconArchive, IconMoon, IconPlus, IconSettings } from '../../ui/Icons';
+import type { Phase } from '../../ui/motion';
 import { overlays, trapFocus } from '../../ui/overlays';
 import { archivedChats, archivedUnread } from './archive';
 import { ar } from './archiveStrings';
 import { UpdateRow, VersionLabel } from './UpdateRow';
+import './drawer.css';
 
 const prefersDark = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
 /** The theme actually on screen: an explicit choice, else the system's. */
@@ -19,8 +21,10 @@ export const isDark = (): boolean => theme.value === 'dark' || (theme.value === 
 /**
  * Telegram-style side menu. A dialog over the chat list (inside the sidebar column; the whole screen on phones) with a scrim.
  * Focus moves in and returns to the hamburger (`trigger`) on close; Escape, scrim, Back and picking an item close it (history: app/drawer.ts).
+ * ChatList keeps it mounted through the exit animation (ui/motion.ts usePresence): `phase` drives the CSS, `onAnimationEnd` (on the panel) ends it.
+ * While it slides out it is inert and hidden from assistive tech, the page scroll lock and the focus are already released.
  */
-export function Drawer({ trigger }: { trigger: RefObject<HTMLElement | null> }) {
+export function Drawer({ trigger, phase = 'open', onAnimationEnd }: { trigger: RefObject<HTMLElement | null>; phase?: Phase; onAnimationEnd?: (e: Event) => void }) {
   const root = useRef<HTMLDivElement>(null);
   const [name, setName] = useState<string | null>(null);
   const dark = isDark();
@@ -35,21 +39,31 @@ export function Drawer({ trigger }: { trigger: RefObject<HTMLElement | null> }) 
     };
   }, []);
 
+  // scroll lock + focus: taken while open (also when re-opened during the exit), released the moment the exit starts and on unmount
+  const held = useRef(false);
+  const prevOverflow = useRef('');
+  const release = (): void => {
+    if (!held.current) return;
+    held.current = false;
+    document.body.style.overflow = prevOverflow.current;
+    if (restoreFocus) trigger.current?.focus({ preventScroll: true });
+  };
+  const exiting = phase === 'exit';
   useLayoutEffect(() => {
-    const el = root.current;
-    el?.focus({ preventScroll: true });
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden'; // nothing scrolls behind the menu
-    return () => {
-      document.body.style.overflow = prevOverflow;
-      if (restoreFocus) trigger.current?.focus({ preventScroll: true });
-    };
-  }, []);
+    if (exiting) release();
+    else if (!held.current) {
+      held.current = true;
+      root.current?.focus({ preventScroll: true });
+      prevOverflow.current = document.body.style.overflow;
+      document.body.style.overflow = 'hidden'; // nothing scrolls behind the menu
+    }
+  }, [exiting]);
+  useLayoutEffect(() => release, []);
 
   // Escape closes the menu wherever the focus is (the scrim covers the main pane on wide screens, so focus can sit outside the dialog)
   useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape' || e.defaultPrevented || overlays.peek().length) return;
+      if (e.key !== 'Escape' || e.defaultPrevented || overlays.peek().length || !drawerOpen.peek()) return;
       // another dialog or menu (not ours) owns this key press
       const other = e.target instanceof Element ? e.target.closest('[role="dialog"],[role="alertdialog"],[role="menu"],[role="listbox"]') : null;
       if (other && other !== root.current) return;
@@ -71,9 +85,12 @@ export function Drawer({ trigger }: { trigger: RefObject<HTMLElement | null> }) 
   return (
     <div
       class="drawer"
+      data-phase={phase}
       ref={root}
       role="dialog"
       aria-modal="true"
+      aria-hidden={exiting ? true : undefined}
+      inert={exiting}
       aria-label={t('menu.title')}
       tabIndex={-1}
       onKeyDown={(e) => {
@@ -84,8 +101,8 @@ export function Drawer({ trigger }: { trigger: RefObject<HTMLElement | null> }) 
         } else if (root.current) trapFocus(root.current, e);
       }}
     >
-      <div class="drawer-scrim" onClick={() => closeDrawer()} />
-      <nav class="drawer-panel" aria-label={t('menu.title')}>
+      <div class="drawer-scrim rm-fade" data-phase={phase} onClick={() => closeDrawer()} />
+      <nav class="drawer-panel rm-fade" data-phase={phase} aria-label={t('menu.title')} onAnimationEnd={onAnimationEnd}>
         <div class="drawer-profile">
           <PhotoControl size={64} />
           <button

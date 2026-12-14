@@ -1,4 +1,23 @@
 /* Tokens, reset, primitives. Logical properties throughout (RTL-ready). */
+
+/* Roboto Flex (OFL-1.1, self-hosted, variable wght axis; ADR-014). Apple devices keep SF through the stack; other platforms get Roboto Flex.
+   Two files, fetched only when a glyph of their range is on screen. Cyrillic covers U+0400-045F (incl. є і ї) and U+0490-0491 (ґ Ґ). */
+@font-face {
+  font-family: 'Roboto Flex';
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('./fonts/roboto-flex-latin-wght.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'Roboto Flex';
+  font-style: normal;
+  font-weight: 300 800;
+  font-display: swap;
+  src: url('./fonts/roboto-flex-cyrillic-wght.woff2') format('woff2');
+  unicode-range: U+0301, U+0400-045F, U+0490-0491, U+04B0-04B1, U+2116;
+}
 :root {
   --bg: #ffffff;
   --panel: #ffffff;
@@ -9,6 +28,7 @@
   --accent: #2481cc;
   --accent-fg: #ffffff;
   --accent-soft: rgba(36, 129, 204, 0.12);
+  --accent-flash: rgba(36, 129, 204, 0.45);
   --hover: rgba(107, 119, 130, 0.1);
   --sel: #2481cc;
   --sel-fg: #ffffff;
@@ -22,16 +42,48 @@
   --warn-bg: #fff4d6;
   --input-bg: #f1f3f5;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
-  --dur-fast: 150ms;
-  --dur: 200ms;
-  --dur-slow: 220ms;
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  /* motion (ADR-014): durations, easings. transform/opacity only; never animate width/height */
+  --dur-xs: 120ms;
+  --dur-fast: 160ms;
+  --dur: 260ms; /* drawer / screen enter */
+  --dur-exit: 200ms;
+  --dur-slow: 320ms; /* crossfade */
+  --dur-xl: 450ms; /* gradient shift */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1); /* enter */
+  --ease-in: cubic-bezier(0.4, 0, 1, 1); /* exit */
+  --ease-std: cubic-bezier(0.2, 0, 0, 1); /* moves */
+  --ease-pop: cubic-bezier(0.34, 1.4, 0.64, 1); /* small overshoot */
+  --ease: var(--ease-std); /* old name */
+  --dir: 1; /* -1 under RTL: translateX(calc(var(--dir) * 100%)) mirrors a slide */
+  /* radii */
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
+  --r-xl: 22px;
+  --r-pill: 999px;
   --radius: 14px;
+  /* elevation */
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.08), 0 1px 1px rgba(0, 0, 0, 0.04);
+  --elev-2: 0 4px 16px rgba(0, 0, 0, 0.14), 0 1px 3px rgba(0, 0, 0, 0.08);
+  --elev-3: 0 10px 32px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.1);
+  /* grouped background (Settings) and its icon tiles */
+  --surface-2: #f1f2f6;
+  --tile-blue: #2f89e0;
+  --tile-green: #3fb85c;
+  --tile-orange: #f0932b;
+  --tile-red: #e8504a;
+  --tile-purple: #8e6ad8;
+  --tile-teal: #25a8a0;
+  --tile-grey: #8a96a3;
+  /* menu glass: translucent only where backdrop-filter exists (see @supports below) */
+  --menu-bg: var(--panel);
+  --menu-blur: none;
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
-  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font: -apple-system, BlinkMacSystemFont, 'Roboto Flex', 'Segoe UI', Roboto, system-ui, sans-serif;
+  font-family: var(--font);
   font-size: 16px;
   line-height: 1.35;
   color-scheme: light;
@@ -49,6 +101,7 @@
   --accent: #5aaaf0;
   --accent-fg: #07121d;
   --accent-soft: rgba(90, 170, 240, 0.16);
+  --accent-flash: rgba(90, 170, 240, 0.5);
   --hover: rgba(255, 255, 255, 0.06);
   --sel: #2b5278;
   --sel-fg: #ffffff;
@@ -62,6 +115,11 @@
   --warn-bg: #3a3320;
   --input-bg: #22303f;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --surface-2: #0e1621;
+  --elev-1: 0 1px 2px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --elev-2: 0 4px 16px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --elev-3: 0 10px 32px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --menu-bg: var(--panel);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme]) {
@@ -75,6 +133,7 @@
     --accent: #5aaaf0;
     --accent-fg: #07121d;
     --accent-soft: rgba(90, 170, 240, 0.16);
+    --accent-flash: rgba(90, 170, 240, 0.5);
     --hover: rgba(255, 255, 255, 0.06);
     --sel: #2b5278;
     --sel-fg: #ffffff;
@@ -88,6 +147,29 @@
     --warn-bg: #3a3320;
     --input-bg: #22303f;
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+    --surface-2: #0e1621;
+    --elev-1: 0 1px 2px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.04);
+    --elev-2: 0 4px 16px rgba(0, 0, 0, 0.55), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --elev-3: 0 10px 32px rgba(0, 0, 0, 0.65), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+    --menu-bg: var(--panel);
+  }
+}
+html[dir='rtl'] {
+  --dir: -1;
+}
+/* glass menus: only where the browser can blur what is behind (otherwise the solid --panel stays) */
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --menu-bg: rgba(255, 255, 255, 0.86);
+    --menu-blur: blur(12px);
+  }
+  :root[data-theme='dark'] {
+    --menu-bg: rgba(31, 44, 58, 0.86);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme]) {
+      --menu-bg: rgba(31, 44, 58, 0.86);
+    }
   }
 }
 
@@ -325,6 +407,17 @@ html[dir='rtl'] .icon-flip {
   flex: none;
 }
 
+/* times and counters keep a fixed digit width (nothing jitters while they tick) */
+.meta,
+.row-meta,
+.badge,
+.folder-unread,
+.drawer-count,
+.rx-n,
+time {
+  font-variant-numeric: tabular-nums;
+}
+
 /* ---- toasts ---- */
 .toasts {
   position: fixed;
@@ -378,25 +471,47 @@ html[dir='rtl'] .icon-flip {
 }
 @keyframes slide-in {
   from {
-    transform: translateX(100%);
+    transform: translateX(calc(var(--dir) * 100%));
   }
 }
 @keyframes slide-out {
   to {
-    transform: translateX(100%);
+    transform: translateX(calc(var(--dir) * 100%));
   }
 }
 
+/* Reduced motion (Android "remove animations", iOS "reduce motion"): nothing moves, but surfaces marked .rm-fade (drawer, screens, menus)
+   still swap with a short opacity-only fade so the change stays readable. Their component rules (slides, scale) are overridden here. */
 @media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
+  *:not(.rm-fade),
+  *:not(.rm-fade)::before,
+  *:not(.rm-fade)::after {
     animation-duration: 0.01ms !important;
     animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     transition-delay: 0s !important;
+  }
+  * {
     scroll-behavior: auto !important;
+  }
+  :root .rm-fade.rm-fade {
+    animation: rm-fade-in var(--dur-xs) linear both;
+    transition-duration: var(--dur-xs);
+  }
+  :root .rm-fade.rm-fade.leaving,
+  :root .rm-fade.rm-fade[data-phase='exit'] {
+    animation: rm-fade-out var(--dur-xs) linear both;
+  }
+}
+@keyframes rm-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes rm-fade-out {
+  to {
+    opacity: 0;
   }
 }
 

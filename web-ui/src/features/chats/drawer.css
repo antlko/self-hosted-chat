@@ -1,0 +1,193 @@
+/* Side menu (drawer). Moved out of styles/components.css (ADR-014). */
+/* ---- side menu (drawer) ---- */
+.drawer {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  overflow: hidden;
+  outline: none;
+}
+/* wide screens: the scrim covers the whole app (a click anywhere outside the panel closes the menu), above the main pane and screens,
+   below overlays (60) and toasts (100), and below the app-wide banner */
+@media (min-width: 768px) {
+  .drawer {
+    position: fixed;
+    inset-block-start: var(--banner-h, 0px);
+    z-index: 50;
+  }
+}
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+}
+/* Motion (ADR-014): enter = panel slides in over --dur / --ease-out, scrim fades to .45; exit = faster, ease-in, then the host unmounts on the panel's
+   animationend. data-phase sits on the animated element itself so base.css can swap these for the opacity-only .rm-fade under reduced motion. */
+.drawer-scrim[data-phase='enter'] {
+  animation: drawer-fade-in var(--dur) var(--ease-out) backwards;
+}
+.drawer-scrim[data-phase='exit'] {
+  animation: drawer-fade-out var(--dur-exit) var(--ease-in) both;
+}
+.drawer-panel {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 0;
+  inline-size: min(86%, 320px);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  box-shadow: 6px 0 24px rgba(0, 0, 0, 0.2);
+  padding-block: var(--safe-t) var(--safe-b);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.drawer-panel[data-phase='enter'] {
+  animation: drawer-in var(--dur) var(--ease-out) backwards;
+  will-change: transform;
+}
+.drawer-panel[data-phase='exit'] {
+  animation: drawer-out var(--dur-exit) var(--ease-in) both;
+  will-change: transform;
+  pointer-events: none;
+}
+.drawer[data-phase='exit'] {
+  pointer-events: none;
+}
+/* the first eight rows fade in and rise 8px, 15 ms apart (they keep the animation through enter -> open, so nothing is cut off) */
+.drawer:not([data-phase='exit']) .drawer-items > li {
+  animation: drawer-item-in var(--dur-fast) var(--ease-out) backwards;
+}
+.drawer-items > li:nth-child(2) { animation-delay: 15ms; }
+.drawer-items > li:nth-child(3) { animation-delay: 30ms; }
+.drawer-items > li:nth-child(4) { animation-delay: 45ms; }
+.drawer-items > li:nth-child(5) { animation-delay: 60ms; }
+.drawer-items > li:nth-child(6) { animation-delay: 75ms; }
+.drawer-items > li:nth-child(7) { animation-delay: 90ms; }
+.drawer-items > li:nth-child(8) { animation-delay: 105ms; }
+.drawer-profile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px 16px 16px;
+  border: 0;
+  border-block-end: 1px solid var(--line);
+  background: var(--panel);
+  text-align: start;
+  min-block-size: 56px;
+}
+.drawer-name {
+  font-size: 18px;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+  border: 0;
+  background: none;
+  padding: 4px 0;
+  min-block-size: 44px;
+  color: inherit;
+  text-align: start;
+  inline-size: 100%;
+}
+.drawer-items {
+  list-style: none;
+  margin: 0;
+  padding: 8px;
+}
+.drawer-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  inline-size: 100%;
+  min-block-size: 56px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text);
+  font-size: 17px;
+  text-align: start;
+}
+.drawer-item {
+  transition: background-color var(--dur-xs), transform var(--dur-xs) var(--ease-std);
+}
+.drawer-item:active {
+  transform: scale(0.98);
+}
+.drawer-item > .icon {
+  color: var(--text-2);
+}
+.drawer-item > span:not(.switch) {
+  flex: 1;
+  min-inline-size: 0;
+}
+@media (hover: hover) {
+  .drawer-item:hover,
+  .drawer-profile:hover {
+    background: var(--hover);
+  }
+}
+/* the panel is anchored at the inline start: --dir (base.css) is -1 under RTL, so the slide mirrors without a second rule */
+@keyframes drawer-in {
+  from {
+    transform: translateX(calc(var(--dir) * -100%));
+  }
+}
+@keyframes drawer-out {
+  to {
+    transform: translateX(calc(var(--dir) * -100%));
+  }
+}
+@keyframes drawer-item-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+@keyframes drawer-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes drawer-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+.drawer-count {
+  flex: none !important;
+  color: var(--text-2);
+  font-size: 15px;
+}
+/* ---- menu: check for updates, version ---- */
+.drawer-sub {
+  display: block;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+.drawer-sub:empty {
+  display: none;
+}
+.drawer-version {
+  margin: auto 0 0;
+  padding: 12px 20px;
+  color: var(--text-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.drawer-item > .icon.spin {
+  animation: drawer-spin 1s linear infinite;
+}
+@keyframes drawer-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .drawer-item > .icon.spin {
+    animation: none;
+  }
+}

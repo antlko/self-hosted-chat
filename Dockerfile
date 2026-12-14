@@ -9,7 +9,8 @@ WORKDIR /web
 COPY web-ui/package.json web-ui/package-lock.json ./
 RUN npm ci
 COPY web-ui/ ./
-RUN npm run build
+# builds, precompresses (.br/.gz) and fails the image build when the initial JS is over the gzip budget
+RUN npm run build && npm run check:bundle
 
 # --- Stage 2: build the static Go binary (embeds the SPA) ---
 # Runs natively on the build platform and cross-compiles to the target arch

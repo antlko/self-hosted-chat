@@ -20,6 +20,7 @@ vi.mock('./image', () => ({ processPhoto: vi.fn(async () => (await import('./jpe
 
 import { WallpaperPicker } from './Picker';
 import { WallpaperLayer } from './Layer';
+import { MeshPlayer } from './mesh';
 import { applyBatch } from './sync';
 
 configure({ asyncUtilTimeout: 5000 }); // the full suite runs many jsdom workers at once; waits stay condition-based
@@ -372,6 +373,30 @@ describe('WallpaperPicker (draft)', () => {
   });
 });
 
+describe('Animate background (local switch)', () => {
+  afterEach(() => localStorage.removeItem('wp-animate'));
+  it('defaults on, is saved on this device only, and changes neither the draft nor the Apply button nor any message', async () => {
+    render(<WallpaperPicker chatId="a" />);
+    await ready();
+    const box = screen.getByRole('checkbox', { name: 'Animate background' }) as HTMLInputElement;
+    expect(box.checked).toBe(true);
+    fireEvent.click(box);
+    expect(box.checked).toBe(false);
+    expect(localStorage.getItem('wp-animate')).toBe('0');
+    expect(applyBtn().disabled).toBe(true);
+    expect(enqueue).not.toHaveBeenCalled();
+    fireEvent.click(box);
+    expect(localStorage.getItem('wp-animate')).toBe('1');
+  });
+  it('the grid has the 20 presets + none, each tile named, thumbnails drawn once as mesh canvases', async () => {
+    render(<WallpaperPicker chatId="a" />);
+    await ready();
+    expect(screen.getAllByRole('radio')).toHaveLength(21);
+    for (const n of ['Lagoon', 'Sunset', 'Lavender', 'Citrus', 'Night', 'Rose', 'Emerald', 'Cosmos']) expect(tile(n)).toBeTruthy();
+    expect(document.querySelectorAll('.wp-grid canvas.wp-mesh:not(.wp-base)')).toHaveLength(20);
+  });
+});
+
 describe('WallpaperLayer', () => {
   it('shows the effective background live (a peer change replaces my override) and only for its own chat', async () => {
     await store.save('a', { kind: 'preset', id: 'mint', blur: 0, dim: 0, pattern: true });
@@ -397,6 +422,46 @@ describe('WallpaperLayer', () => {
     await store.updateShared('a', (h) => ({ h, photo: { mediaId: refOf().mediaId, bytes: fakeJpeg() } }));
     await waitFor(() => expect(layer.container.querySelector('.wp[data-wp="photo"] .wp-art')).not.toBeNull());
     expect(f).not.toHaveBeenCalled();
+  });
+  it('a changed background fades in over the previous one, which is then dropped', async () => {
+    await store.save('a', { kind: 'preset', id: 'mint', blur: 0, dim: 0, pattern: true });
+    const layer = render(<WallpaperLayer chatId="a" />);
+    await waitFor(() => expect(layer.container.querySelectorAll('.wp-slot')).toHaveLength(1));
+    expect(layer.container.querySelector('.wp-in')).toBeNull(); // the first art does not fade
+    await act(() => applyBatch('a', [wrow(4, 'sand')] as never));
+    await waitFor(() => expect(layer.container.querySelectorAll('.wp-slot')).toHaveLength(2));
+    const slots = layer.container.querySelectorAll('.wp-slot');
+    expect(slots[0]!.classList.contains('wp-in')).toBe(false);
+    expect(slots[1]!.classList.contains('wp-in') && slots[1]!.classList.contains('rm-fade')).toBe(true);
+    await waitFor(() => expect(layer.container.querySelectorAll('.wp-slot')).toHaveLength(1)); // fallback timer (no animationend in jsdom)
+    expect(layer.container.querySelector('.wp-slot')!.classList.contains('wp-in')).toBe(true);
+  });
+  it('an id this app does not know shows the default background (nothing drawn), and the next known one appears', async () => {
+    await store.save('a', { kind: 'preset', id: 'from-the-future', blur: 0, dim: 0, pattern: true });
+    const layer = render(<WallpaperLayer chatId="a" />);
+    await act(() => new Promise<void>((r) => setTimeout(r, 100)));
+    expect(layer.container.querySelector('.wp')).toBeNull();
+    await act(() => applyBatch('a', [wrow(4, 'night')] as never));
+    await waitFor(() => expect(layer.container.querySelector('.wp .wp-art[data-k="preset"]')).not.toBeNull());
+  });
+  it('a message in this chat shifts the colour points once; another chat, a wallpaper row and the switch (off) do not', async () => {
+    let handler: (t: string, p: unknown) => void = () => undefined;
+    setEngineForTests({ subscribe: (h: typeof handler) => ((handler = h), () => undefined) } as unknown as Engine);
+    const shift = vi.spyOn(MeshPlayer.prototype, 'shift').mockImplementation(() => undefined);
+    await store.save('a', { kind: 'preset', id: 'mint', blur: 0, dim: 0, pattern: true });
+    render(<WallpaperLayer chatId="a" />);
+    await waitFor(() => expect(document.querySelector('.wp-art')).not.toBeNull());
+    const msg = (chatId: string, kind: string) => act(() => handler('stored', { chatId, messages: [{ kind }] }));
+    await msg('a', 'text');
+    await waitFor(() => expect(shift).toHaveBeenCalledTimes(1));
+    await msg('b', 'text');
+    await msg('a', 'wallpaper');
+    localStorage.setItem('wp-animate', '0');
+    await msg('a', 'text');
+    await act(() => new Promise<void>((r) => setTimeout(r, 50)));
+    expect(shift).toHaveBeenCalledTimes(1);
+    localStorage.removeItem('wp-animate');
+    shift.mockRestore();
   });
   it('opening a chat with a partially loaded chat list deletes no wallpaper', async () => {
     await store.save('a', { kind: 'preset', id: 'sky', blur: 0, dim: 0, pattern: true });

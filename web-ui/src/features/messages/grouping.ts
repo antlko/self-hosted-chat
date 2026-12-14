@@ -18,8 +18,11 @@ export function viewKey(m: MessageView, seen: Set<string>): string {
   return m.key;
 }
 
+/** A `pin` row that is drawn: a stored pin (not an unpin). */
+const isPinLine = (m: MessageView): boolean => m.seq !== null && (m.body as { on?: unknown } | null)?.on === true;
+
 export function isVisibleKind(m: MessageView): boolean {
-  return !HIDDEN.has(m.kind);
+  return !m.deleted && !HIDDEN.has(m.kind); // a deleted message leaves no tombstone
 }
 
 /**
@@ -33,6 +36,7 @@ export function buildItems(messages: MessageView[], opts: { unreadFromKey?: stri
   let day = '';
   for (const m of messages) {
     if (!isVisibleKind(m) || (m.kind === 'wallpaper' && opts.direct === false)) continue; // a shared background change exists in direct chats only
+    if (m.kind === 'pin' && !isPinLine(m)) continue; // an unpin row (and a pin row not stored yet) draws nothing
     const k = viewKey(m, seen);
     const d = dayKey(m.ts);
     if (d !== day) {
@@ -44,7 +48,7 @@ export function buildItems(messages: MessageView[], opts: { unreadFromKey?: stri
       out.push({ t: 'unread', key: 'unread' });
       prev = null;
     }
-    const svc = m.kind === 'wallpaper'; // service line: neither joins the previous bubble nor lets the next one join it
+    const svc = m.kind === 'wallpaper' || m.kind === 'pin'; // service line: neither joins the previous bubble nor lets the next one join it
     const joins = !svc && prev && prev.m.senderUserId === m.senderUserId && prev.m.outgoing === m.outgoing && m.ts - prev.m.ts < GROUP_GAP_MS;
     const item: Extract<Item, { t: 'msg' }> = { t: 'msg', key: k, msg: m, first: !joins, last: true };
     if (joins && prev) prev.item.last = false;

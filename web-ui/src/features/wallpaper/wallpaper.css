@@ -1,4 +1,4 @@
-/* Chat background layer. One static composited layer behind the list: no animation, no per-scroll work. */
+/* Chat background layer. One composited layer behind the list: nothing runs while idle (a message moves the mesh for --dur-xl, see mesh.ts). */
 .wp {
   position: absolute;
   inset: 0;
@@ -7,20 +7,57 @@
   pointer-events: none;
   contain: strict;
 }
+.wp-slot {
+  position: absolute;
+  inset: 0;
+}
+/* the new art fades in over the previous one (Layer.tsx drops the old one afterwards); .rm-fade swaps it for a short plain fade */
+.wp-in {
+  animation: wp-fade-in var(--dur-slow) var(--ease-std) both;
+}
+@keyframes wp-fade-in {
+  from {
+    opacity: 0;
+  }
+}
 .wp-art {
   position: absolute;
-  background-image: var(--wp-i-l);
-  background-size: var(--wp-s-l);
-  background-position: center;
 }
-:root[data-theme='dark'] .wp-art {
-  background-image: var(--wp-i-d);
-  background-size: var(--wp-s-d);
+.wp-art[data-k='photo'] {
+  background: var(--wp-i) center / cover;
 }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .wp-art {
-    background-image: var(--wp-i-d);
-    background-size: var(--wp-s-d);
+/* preset: a 64x64 mesh canvas scaled up smoothly + the doodle pattern */
+.wp-mesh {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  image-rendering: auto;
+}
+.wp-base {
+  display: none;
+  opacity: 0.5;
+}
+.wp-art[data-dark='1'][data-pat='1'] .wp-base {
+  display: block;
+}
+.wp-pat {
+  position: absolute;
+  inset: 0;
+  background: var(--wp-pat) 0 0 / 240px 240px repeat;
+}
+/* dark: near-black base; the gradient shows only through the pattern (mask), the pattern layer itself is not drawn.
+   Without mask support the plain gradient stays (the @supports block is not applied). */
+.wp-art[data-k='preset'][data-dark='1'] {
+  background: #10141a;
+}
+.wp-art[data-dark='1'] .wp-pat {
+  display: none;
+}
+@supports ((mask-image: none) or (-webkit-mask-image: none)) {
+  .wp-art[data-dark='1'][data-pat='1'] .wp-mesh:not(.wp-base) {
+    -webkit-mask: var(--wp-pat) 0 0 / 240px 240px repeat;
+    mask: var(--wp-pat) 0 0 / 240px 240px repeat;
   }
 }
 .wp-dim {
@@ -62,26 +99,51 @@
 }
 .wp-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
-  gap: 10px;
-  padding: 4px 0 8px;
+  grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+  gap: 12px;
+  padding: 6px 0 10px;
 }
 .wp-tile {
   position: relative;
   overflow: hidden;
   isolation: isolate;
   aspect-ratio: 3 / 4;
-  border-radius: 12px;
+  border-radius: 14px;
   border: 2px solid var(--line);
   background: var(--chat-bg);
   color: var(--text-2);
   padding: 0;
   cursor: pointer;
-  font-size: 22px;
+  font-size: 26px;
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.wp-tile:active:not(:disabled) {
+  transform: scale(0.97);
 }
 .wp-tile.on {
   border-color: var(--accent);
-  box-shadow: 0 0 0 2px var(--accent-soft);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  animation: wp-select var(--dur) var(--ease-pop);
+}
+@keyframes wp-select {
+  from {
+    transform: scale(0.94);
+    box-shadow: 0 0 0 0 var(--accent-soft);
+  }
+}
+.wp-tile-name {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: 0;
+  z-index: 1;
+  padding: 14px 6px 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  text-align: center;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.32));
+  pointer-events: none;
 }
 .wp-tile:focus-visible {
   outline: 2px solid var(--accent);

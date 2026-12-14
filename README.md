@@ -26,9 +26,19 @@ One image, one Postgres, one Caddy. No accounts with anyone else, no e-mail, no 
 
 <table>
   <tr>
-    <td align="center"><img src="docs/screenshots/chat-list.png" width="230" alt="Chat list with unread counters and online dots"><br><sub>Chats, unread counters, online dots</sub></td>
+    <td align="center"><img src="docs/screenshots/folders.png" width="230" alt="Chat list with folder tabs, a pinned chat and unread counters"><br><sub>Chats, folder tabs, pinned chat, unread counters</sub></td>
     <td align="center"><img src="docs/screenshots/chat-light.png" width="230" alt="A direct chat with read ticks"><br><sub>A chat with delivery and read ticks</sub></td>
     <td align="center"><img src="docs/screenshots/chat-dark.png" width="230" alt="The same chat in the dark theme"><br><sub>Dark theme follows your system</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/drawer.png" width="230" alt="The side menu"><br><sub>Side menu: new chat, settings, night mode</sub></td>
+    <td align="center"><img src="docs/screenshots/settings.png" width="230" alt="Settings: profile, appearance, chats"><br><sub>Settings, grouped like a phone</sub></td>
+    <td align="center"><img src="docs/screenshots/message-menu.png" width="230" alt="Message menu with reactions and actions"><br><sub>Reactions and actions on a message</sub></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="docs/screenshots/pinned.png" width="230" alt="Chat with the pinned-message bar"><br><sub>Pinned messages, shared by both sides</sub></td>
+    <td align="center"><img src="docs/screenshots/wallpaper.png" width="230" alt="A chat on the Sunset background"><br><sub>20 backgrounds, shared with the other person</sub></td>
+    <td align="center"><img src="docs/screenshots/wallpaper-picker.png" width="230" alt="The chat background picker"><br><sub>Pick a background, blur it, dim it</sub></td>
   </tr>
   <tr>
     <td align="center"><img src="docs/screenshots/group-info.png" width="230" alt="Group info with verified members"><br><sub>Groups: verified members, archive, leave</sub></td>
@@ -61,6 +71,10 @@ One image, one Postgres, one Caddy. No accounts with anyone else, no e-mail, no 
 - Direct chats and groups (up to 50 members), invited by link, QR code or code. Group members can invite others.
 - Sent / delivered / read ticks, replies, forwards, emoji, *delete for everyone*, photos, files, voice messages, profile photos.
 - Archive and delete chats, last seen and an online dot (each person can switch it off).
+- **Pinned messages** in any chat (shared with the other side, a bar above the list that jumps to the message) and **pinned chats** at the top of the list.
+- **Chat folders** as tabs above the chat list, with unread counters; they live on your device only.
+- **20 Telegram-style chat backgrounds** (animated gradients with patterns, or your own photo) that you can share with the other person in a direct chat.
+- A redesigned interface: grouped settings, a side menu, a message menu with reactions and icon actions.
 - Works offline: messages you write wait in an outbox and go out when the connection returns. Search over the whole history runs on the device.
 - Voice and video calls (1:1) through Cloudflare's managed TURN (no open ports) or your own TURN relay, with a banner so you can keep using the app during a call.
 - Interface in English, Russian and Ukrainian.
@@ -73,7 +87,7 @@ One image, one Postgres, one Caddy. No accounts with anyone else, no e-mail, no 
 **Running it**
 - One Docker image, one Postgres, one `docker-compose.yml`; Caddy gets the certificate for you. Behind a Cloudflare Tunnel or your own reverse proxy too.
 - Installs like an app on iOS, Android and desktop (PWA), works offline, and **updates itself**: a new version is downloaded in the background and applied when it is safe (see [Updates](#updates)).
-- Invite-only registration by default, an admin screen (users, registration mode, restore links), rate limits, retention of delivered ciphertext you can tune, backups with plain `pg_dump`.
+- Invite-only registration by default, an admin screen (users, registration mode, restore links), rate limits, retention of delivered ciphertext you can tune, backups with plain `pg_dump`. Static files are served with brotli/gzip and ETag caching, so reloads and updates stay light.
 - Web Push with no content in it, calls without opening any port when you cannot (STUN-only mode), TURN over 443 for hostile networks.
 
 ## Quick start

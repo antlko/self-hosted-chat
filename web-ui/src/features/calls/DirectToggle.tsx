@@ -1,5 +1,7 @@
 import { useState } from 'preact/hooks';
 import { fallbackEnabled, iceMode, setDirectConnection, setFallback } from '../../calls/rtc';
+import { IconPhone } from '../../ui/Icons';
+import { Tile } from '../settings/ui';
 import { callsAvailable, directOnly } from './host';
 import { ct } from './strings';
 
@@ -26,39 +28,46 @@ const OPTIONS: { id: Mode; title: 'modeRelay' | 'modeFallback' | 'modeDirect'; h
 export function DirectToggle() {
   const [mode, setMode] = useState<Mode>(readMode);
   if (!callsAvailable.value) return null;
+  const head = (
+    <div class="srow static">
+      <Tile icon={IconPhone} tone="green" />
+      <span class="srow-main">
+        <span class="srow-label">{ct('callsTitle')}</span>
+      </span>
+    </div>
+  );
   if (directOnly.value) {
     // STUN-only server: there is no relay, so the choice would mean nothing. Say it plainly instead.
     return (
-      <section>
-        <h4 class="section">{ct('callsTitle')}</h4>
-        <p class="muted">{ct('directOnly')}</p>
-      </section>
+      <>
+        {head}
+        <p class="sg-note muted">{ct('directOnly')}</p>
+      </>
     );
   }
   return (
-    <section>
-      <h4 class="section">{ct('callsTitle')}</h4>
+    <>
+      {head}
       <div role="radiogroup" aria-label={ct('callsTitle')}>
         {OPTIONS.map((o) => (
-          <label key={o.id} class="row" style={{ display: 'flex', alignItems: 'flex-start', gap: '12px', minBlockSize: '44px', paddingBlock: '8px' }}>
+          <label key={o.id} class={`srow opt noicon${mode === o.id ? ' on' : ''}`}>
             <input
               type="radio"
               name="calls-mode"
               value={o.id}
               checked={mode === o.id}
-              style={{ marginBlockStart: '4px' }}
               onChange={() => {
                 saveMode(o.id);
                 setMode(o.id);
               }}
             />
-            <span>
-              {ct(o.title)}
-              <span class="muted" style={{ display: 'block', fontSize: '14px' }}>{ct(o.hint)}</span>
+            <span class="srow-main">
+              <span class="srow-label">{ct(o.title)}</span>
+              <span class="srow-sub">{ct(o.hint)}</span>
             </span>
           </label>
         ))}
       </div>
-    </section>
+    </>
   );
 }

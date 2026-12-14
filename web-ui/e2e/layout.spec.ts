@@ -87,14 +87,25 @@ test('7b. selected row = accent, hover = lighter; composer grows and shrinks; En
   void send;
 });
 
-test('8. reduced motion disables animations and transitions', async ({ browser, stack }, info) => {
+test('8. reduced motion: nothing moves; surfaces marked .rm-fade swap with a 120 ms opacity-only fade', async ({ browser, stack }, info) => {
   test.skip(info.project.name.startsWith('mobile'));
   const { a } = await pair(browser, stack, 'Alice', 'Bob', { reducedMotion: 'reduce' });
   await a.page.goto('/settings');
   const scr = a.page.locator('.screen');
   await expect(scr).toBeVisible();
-  const dur = await scr.evaluate((e) => parseFloat(getComputedStyle(e).animationDuration));
-  expect(dur).toBeLessThan(0.001);
+  // the screen is an .rm-fade surface: no slide, a short fade instead
+  const fade = await scr.evaluate((e) => ({ name: getComputedStyle(e).animationName, dur: parseFloat(getComputedStyle(e).animationDuration) }));
+  expect(fade.name).toBe('rm-fade-in');
+  expect(fade.dur).toBeGreaterThan(0.1);
+  expect(fade.dur).toBeLessThan(0.15);
+  // everything else is still switched off
+  const other = await a.page.evaluate(() => {
+    const el = document.createElement('div');
+    el.className = 'toast';
+    document.body.appendChild(el);
+    return parseFloat(getComputedStyle(el).animationDuration);
+  });
+  expect(other).toBeLessThan(0.001);
   const b2 = await browser.newContext({ baseURL: stack.url, reducedMotion: 'no-preference' });
   const p2 = await b2.newPage();
   await p2.goto('/');

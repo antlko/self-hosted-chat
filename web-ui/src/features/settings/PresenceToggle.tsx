@@ -2,7 +2,8 @@ import { useEffect, useState } from 'preact/hooks';
 import { engine } from '../../app/state';
 import { toast } from '../../app/toast';
 import { t } from '../../i18n';
-import { Hint } from '../../ui/Hint';
+import { IconEye } from '../../ui/Icons';
+import { SwitchRow } from './ui';
 
 /** "Show when I was online" (on by default). The server enforces it in both directions; this is only the switch. */
 export function PresenceToggle() {
@@ -24,13 +25,5 @@ export function PresenceToggle() {
       () => toast(t('on.err.generic')),
     ).finally(() => setBusy(false));
   };
-  return (
-    <section class="switch-wrap">
-      <button type="button" class="switch-row" role="switch" aria-checked={on === true} aria-describedby="presence-hint" disabled={on === null || busy} onClick={flip}>
-        <span>{t('settings.presence')}</span>
-        <span class="switch" aria-hidden="true" />
-      </button>
-      <Hint id="presence-hint">{t('settings.presence.hint')}</Hint>
-    </section>
-  );
+  return <SwitchRow icon={IconEye} tone="purple" label={t('settings.presence')} on={on === true} disabled={on === null || busy} onToggle={flip} hint={t('settings.presence.hint')} hintId="presence-hint" />;
 }

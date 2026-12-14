@@ -2,12 +2,17 @@
  * The parts of message actions that are only needed once the user opens the menu or a dialog (loaded on demand to keep the initial bundle small):
  * the menu itself, Copy, the delete dialog (one message or a whole selection) and the batch forward / delete entry points of selection mode.
  */
-import { useEffect, useRef, useState } from 'preact/hooks';
+import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { engine } from '../../app/state';
 import { toast } from '../../app/toast';
-import { type MessageView, REACTIONS, mediaIdsOf } from '../../engine';
+import { type MessageView, PINNABLE, REACTIONS, mediaIdsOf } from '../../engine';
 import { t } from '../../i18n';
+import { IconCopy, IconForward, IconPin, IconReply, IconSelect, IconTrash, IconUnpin } from '../../ui/Icons';
+import { usePresence } from '../../ui/motion';
 import { openOverlay } from '../../ui/overlays';
+import '../pins/pins.css';
+import './menu.css';
+import { ps } from '../pins/strings';
 import { closeMenu, menu, noteOutsideTap } from './actions';
 import { myEmoji, react } from './reactions';
 import { canReplyIn, forwardFits, forwardable, startReply } from './reply';
@@ -131,14 +136,38 @@ export function deleteSelection(opener: HTMLElement | null): void {
 
 const vv = (): VisualViewport | null => (typeof visualViewport === 'undefined' ? null : visualViewport);
 const MENU_W = 264;
-const ITEM_H = 48;
-/** Height of the reaction row above the action list (44 px + the 6 px gap): added to the clamp height. */
-const TOP_ROW_H = 50;
+const ITEM_H = 44;
+/** Height of the reaction row above the action list (44 px + the 8 px gap): added to the clamp height. */
+const TOP_ROW_H = 52;
+
+/** Pin / Unpin is offered on a sequenced, not deleted text / photo / file / voice message of an active chat. */
+const canPin = (m: MessageView): boolean => m.seq !== null && m.state === 'ok' && !m.deleted && PINNABLE.has(m.kind as never) && engine.getChat(m.chatId)?.state === 'active';
 
 export function MessageMenuHost() {
   const m = menu.value;
   const ref = useRef<HTMLDivElement>(null);
+  const last = useRef(m); // the menu that was open last: drawn while it animates out
+  if (m) last.current = m;
+  const pres = usePresence(!!m, 120);
+  useLayoutEffect(() => {
+    // the menu is only a picture while it animates out: it must not keep the focus (a later focus restore would land on a vanishing item)
+    const f = document.activeElement as HTMLElement | null;
+    if (!m && f && ref.current?.contains(f)) f.blur();
+  }, [m]);
   const [, bump] = useState(0);
+  const [pinned, setPinned] = useState<boolean | null>(null); // null: not known yet (the item appears once the pin state is read)
+  const pinLive = !!m && canPin(m.msg);
+  const pinTarget = m?.msg.clientMsgId;
+  useEffect(() => {
+    if (!m) return; // closing: keep the last state so the exit animation shows the same rows
+    setPinned(null);
+    if (!pinLive) return;
+    let live = true;
+    void import('../pins/sync').then((s) => s.load(m.msg.chatId)).then((l) => live && setPinned(l.ids.has(m.msg.clientMsgId)), () => undefined);
+    return () => {
+      live = false;
+    };
+  }, [pinTarget, pinLive]);
   useEffect(() => {
     if (!m) return;
     if (m.focus) ref.current?.querySelector<HTMLElement>('.msg-menu-list [role="menuitem"]')?.focus({ preventScroll: true });
@@ -164,134 +193,177 @@ export function MessageMenuHost() {
       vv()?.removeEventListener('resize', relayout);
     };
   }, [m]);
-  if (!m) return null;
-  const text = textOf(m.msg);
-  const reply = canReplyIn(m.msg.chatId);
-  const fwd = forwardable(m.msg);
-  const count = (reply ? 1 : 0) + (text !== null ? 1 : 0) + (fwd ? 1 : 0) + 2;
+  const closing = !m;
+  const shown = m ?? last.current;
+  if (!pres.mounted || !shown) return null;
+  const pinnable = canPin(shown.msg);
+  const text = textOf(shown.msg);
+  const reply = canReplyIn(shown.msg.chatId);
+  const fwd = forwardable(shown.msg);
+  const count = (reply ? 1 : 0) + (text !== null ? 1 : 0) + (fwd ? 1 : 0) + (pinnable ? 1 : 0) + 2;
   const h = count * ITEM_H + 12 + TOP_ROW_H;
   const vw = innerWidth;
   const vh = Math.min(innerHeight, vv()?.height ?? innerHeight); // with the keyboard open the menu stays above it
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
-  let left = clamp(m.x + MENU_W + 8 > vw ? m.x - MENU_W : m.x, 8, vw - MENU_W - 8);
-  let top = clamp(m.y + h + 8 > vh ? m.y - h : m.y, 8, vh - h - 8);
-  const a = m.anchor;
+  let left = clamp(shown.x + MENU_W + 8 > vw ? shown.x - MENU_W : shown.x, 8, vw - MENU_W - 8);
+  let top = clamp(shown.y + h + 8 > vh ? shown.y - h : shown.y, 8, vh - h - 8);
+  const a = shown.anchor;
   if (a) {
     // next to the bubble, on its side (own messages right, received left): below it when that fits, else above it; the message stays visible
-    left = clamp(m.msg.outgoing ? a.right - MENU_W : a.left, 8, vw - MENU_W - 8);
+    left = clamp(shown.msg.outgoing ? a.right - MENU_W : a.left, 8, vw - MENU_W - 8);
     if (a.bottom + 6 + h + 8 <= vh) top = a.bottom + 6;
     else if (a.top - 6 - h >= 8) top = a.top - 6 - h;
     else top = clamp(vh - h - 8, 8, vh - h - 8); // a bubble as tall as the screen: bottom edge of the viewport
   }
+  // grow from the corner nearest to what the menu belongs to (the bubble edge it hangs off, or the pointer)
+  const refX = a ? (shown.msg.outgoing ? a.right : a.left) : shown.x;
+  const refY = a ? (top >= a.bottom ? a.bottom : a.top) : shown.y;
+  const origin = `${clamp(refX - left, 0, MENU_W)}px ${clamp(refY - top, 0, h)}px`;
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]') ?? [])];
   return (
-    <div
-      ref={ref}
-      class="msg-menu"
-      role="menu"
-      aria-label={t('msg.actions')}
-      style={{ left: `${left}px`, top: `${top}px` }}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
-          e.preventDefault();
-          e.stopPropagation();
-          closeMenu(true);
-        } else if (e.key === 'Tab') closeMenu(false);
-        else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-          e.preventDefault();
-          const list = items();
-          const i = list.indexOf(document.activeElement as HTMLElement);
-          list[(i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus();
-        }
-      }}
-    >
-      <div class="msg-menu-react" role="group" aria-label={ms('rxList')}>
-        {REACTIONS.map((e) => (
+    <>
+      <div class="msg-menu-scrim rm-fade" data-phase={pres.phase} aria-hidden="true" />
+      <div
+        ref={ref}
+        class="msg-menu rm-fade"
+        data-phase={pres.phase}
+        onAnimationEnd={pres.onAnimationEnd}
+        // while it animates out the menu is no longer a menu: no role (not announced, not found), not focusable
+        {...(closing ? ({ 'aria-hidden': 'true', inert: '' } as object) : { role: 'menu', 'aria-label': t('msg.actions') })}
+        style={{ left: `${left}px`, top: `${top}px`, transformOrigin: origin }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            closeMenu(true);
+          } else if (e.key === 'Tab') closeMenu(false);
+          else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+            e.preventDefault();
+            const list = items();
+            const i = list.indexOf(document.activeElement as HTMLElement);
+            list[(i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus();
+          }
+        }}
+      >
+        <div class="msg-menu-react" role="group" aria-label={ms('rxList')}>
+          {REACTIONS.map((e, i) => (
+            <button
+              key={e}
+              style={`--i:${i}`}
+              type="button"
+              role="menuitemcheckbox"
+              class={`rx-pick${e === myEmoji(shown.msg) ? ' mine' : ''}`}
+              aria-checked={e === myEmoji(shown.msg)}
+              aria-label={ms('rxWith', { e })}
+              onClick={() => {
+                closeMenu(false);
+                react(shown.msg, e);
+              }}
+            >
+              {e}
+            </button>
+          ))}
+        </div>
+        <div class="msg-menu-list" role="group">
+          {reply && (
+            <button
+              type="button"
+              role="menuitem"
+              class="msg-menu-item plain"
+              onClick={() => {
+                closeMenu(false);
+                startReply(shown.msg);
+              }}
+            >
+              <IconReply />
+              {ms('reply')}
+            </button>
+          )}
+          {text !== null && (
+            <button
+              type="button"
+              role="menuitem"
+              class="msg-menu-item plain"
+              onClick={() => {
+                closeMenu(false);
+                void copyText(text).then((ok) => toast(ok ? t('common.copied') : t('on.err.generic')));
+              }}
+            >
+              <IconCopy />
+              {ms('copy')}
+            </button>
+          )}
+          {fwd && (
+            <button
+              type="button"
+              role="menuitem"
+              class="msg-menu-item plain"
+              onClick={() => {
+                closeMenu(false);
+                if (!forwardFits(shown.msg)) {
+                  toast(ms('fwdTooLong'));
+                  return;
+                }
+                void import('./forward').then((f) => f.openForward([shown.msg], shown.opener));
+              }}
+            >
+              <IconForward />
+              {ms('forward')}
+            </button>
+          )}
+          {pinnable && pinned === null && (
+            <div class="msg-menu-item-ph" aria-hidden="true">
+              <i />
+              <i />
+            </div>
+          )}
+          {pinnable && pinned !== null && (
+            <button
+              type="button"
+              role="menuitem"
+              class="msg-menu-item plain"
+              onClick={() => {
+                closeMenu(false);
+                const msg = shown.msg;
+                void import('../pins/sync').then((s) =>
+                  s.pin(msg.chatId, { clientMsgId: msg.clientMsgId, seq: msg.seq, senderUserId: msg.senderUserId, kind: msg.kind, deleted: msg.deleted }, !pinned).then((r) => {
+                    if (!r.ok) toast(r.error === 'LIMIT' ? ps('limit') : ps('err'));
+                  }),
+                );
+              }}
+            >
+              {pinned ? <IconUnpin /> : <IconPin />}
+              {pinned ? ps('unpin') : ps('pin')}
+            </button>
+          )}
           <button
-            key={e}
             type="button"
-            role="menuitemcheckbox"
-            class={`rx-pick${e === myEmoji(m.msg) ? ' mine' : ''}`}
-            aria-checked={e === myEmoji(m.msg)}
-            aria-label={ms('rxWith', { e })}
+            role="menuitem"
+            class="msg-menu-item plain"
             onClick={() => {
               closeMenu(false);
-              react(m.msg, e);
+              startSelect(shown.msg);
+              if (shown.focus) requestAnimationFrame(() => document.querySelector<HTMLElement>(`.msg[data-cmid="${shown.msg.clientMsgId}"] .sel-check`)?.focus({ preventScroll: true }));
             }}
           >
-            {e}
+            <IconSelect />
+            {ms('select')}
           </button>
-        ))}
+          <button
+            type="button"
+            role="menuitem"
+            class="msg-menu-item"
+            onClick={() => {
+              closeMenu(false);
+              openDeleteDialog(shown.msg, shown.opener);
+            }}
+          >
+            <IconTrash />
+            {t('msg.delete')}
+          </button>
+        </div>
       </div>
-      <div class="msg-menu-list" role="group">
-        {reply && (
-          <button
-            type="button"
-            role="menuitem"
-            class="msg-menu-item plain"
-            onClick={() => {
-              closeMenu(false);
-              startReply(m.msg);
-            }}
-          >
-            {ms('reply')}
-          </button>
-        )}
-        {text !== null && (
-          <button
-            type="button"
-            role="menuitem"
-            class="msg-menu-item plain"
-            onClick={() => {
-              closeMenu(false);
-              void copyText(text).then((ok) => toast(ok ? t('common.copied') : t('on.err.generic')));
-            }}
-          >
-            {ms('copy')}
-          </button>
-        )}
-        {fwd && (
-          <button
-            type="button"
-            role="menuitem"
-            class="msg-menu-item plain"
-            onClick={() => {
-              closeMenu(false);
-              if (!forwardFits(m.msg)) {
-                toast(ms('fwdTooLong'));
-                return;
-              }
-              void import('./forward').then((f) => f.openForward([m.msg], m.opener));
-            }}
-          >
-            {ms('forward')}
-          </button>
-        )}
-        <button
-          type="button"
-          role="menuitem"
-          class="msg-menu-item plain"
-          onClick={() => {
-            closeMenu(false);
-            startSelect(m.msg);
-            if (m.focus) requestAnimationFrame(() => document.querySelector<HTMLElement>(`.msg[data-cmid="${m.msg.clientMsgId}"] .sel-check`)?.focus({ preventScroll: true }));
-          }}
-        >
-          {ms('select')}
-        </button>
-        <button
-          type="button"
-          role="menuitem"
-          class="msg-menu-item"
-          onClick={() => {
-            closeMenu(false);
-            openDeleteDialog(m.msg, m.opener);
-          }}
-        >
-          {t('msg.delete')}
-        </button>
-      </div>
-    </div>
+    </>
   );
 }
 

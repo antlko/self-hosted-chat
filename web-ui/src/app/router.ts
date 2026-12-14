@@ -11,6 +11,7 @@ export type Route =
   | { name: 'safety'; chatId: string; userId: string }
   | { name: 'new' }
   | { name: 'archive' }
+  | { name: 'folders' }
   | { name: 'settings' };
 
 export function parse(p: string): Route {
@@ -25,6 +26,7 @@ export function parse(p: string): Route {
   }
   if (s[0] === 'new') return { name: 'new' };
   if (s[0] === 'archive') return { name: 'archive' };
+  if (s[0] === 'folders') return { name: 'folders' };
   if (s[0] === 'settings') return { name: 'settings' };
   return { name: 'home' };
 }

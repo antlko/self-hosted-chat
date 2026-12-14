@@ -170,8 +170,8 @@ export interface ReactionBody {
   e: string;
   at: number;
 }
-/** Largest shared wallpaper photo on the wire (bytes of the JPEG; the app itself produces <= 300 KB) and the largest w/h it may declare. */
-export const WALLPAPER_PHOTO_MAX_BYTES = 400_000;
+/** Largest shared wallpaper photo on the wire (bytes of the JPEG; the app itself produces <= 900 KB) and the largest w/h it may declare. */
+export const WALLPAPER_PHOTO_MAX_BYTES = 1_200_000;
 export const WALLPAPER_PHOTO_MAX_SIDE = 4096;
 /** Shared chat background (ADR-007): chat-wide, no target, no `from` (the author is the envelope's senderUserId). See PROTOCOL.md 5e. */
 export interface WallpaperBase {
@@ -187,12 +187,25 @@ export interface WallpaperBase {
 }
 /** `kind:"photo"` (2026-12-10): an encrypted JPEG in the media pipeline; `mime` is exactly image/jpeg, `size` <= WALLPAPER_PHOTO_MAX_BYTES, no `thumb`. */
 export type WallpaperBody = (WallpaperBase & { kind: 'preset' | 'none' }) | (WallpaperBase & Omit<MediaCommon, 'thumb'> & { kind: 'photo'; w: number; h: number });
+/**
+ * Shared pin (ADR-013, PROTOCOL.md 5g): `id` = target clientMsgId, `from` = the target's real author userId (binds the pin to the real
+ * author, like reactions), `seq` = target seq (ordering / jump hint), `on` = pin / unpin, `at` = sender clock (ms). The pinner is the envelope sender.
+ */
+export interface PinBody {
+  v: 1;
+  t: 'pin';
+  id: string;
+  from: string;
+  seq: number;
+  on: boolean;
+  at: number;
+}
 export interface UnknownBody {
   v: 1;
   t: 'unknown';
 }
 
-export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | XferBody | PhotoBody | FileBody | VoiceBody | DeleteBody | ReactionBody | WallpaperBody | UnknownBody;
+export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | XferBody | PhotoBody | FileBody | VoiceBody | DeleteBody | ReactionBody | WallpaperBody | PinBody | UnknownBody;
 export type MessageKind = MessageBody['t'];
 
 /** Kinds that count for unread badges and last-message previews. A shared background change counts too (2026-12-10): it reads like a new message in the chat list. */
@@ -203,6 +216,9 @@ export const DELETABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text',
 
 /** Kinds that can carry reactions. */
 export const REACTABLE: ReadonlySet<MessageKind> = DELETABLE;
+
+/** Kinds a message must have to be pinned (ADR-013). The `pin` row itself has weight 0: not PREVIEWABLE, DELETABLE or REACTABLE. */
+export const PINNABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice']);
 
 /** Picker set, in display order. */
 export const REACTIONS: readonly string[] = ['\u2764\uFE0F', '👍', '😁', '🤣', '😢', '🔥', '👀'];
@@ -431,6 +447,10 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
       const e = o.e === '\u2764' ? '\u2764\uFE0F' : o.e;
       return { v: 1, t: 'reaction', id: o.id, from: o.from, e: REACTIONS_KNOWN.has(e) ? e : '', at: o.at };
     }
+    case 'pin': // only the five known keys are read; anything malformed = unknown
+      return isUuid(o.id) && isStr(o.from) && USER_RE.test(o.from) && isInt(o.seq, 1, 2 ** 31 - 1) && typeof o.on === 'boolean' && isInt(o.at, 0, Number.MAX_SAFE_INTEGER)
+        ? { v: 1, t: 'pin', id: o.id, from: o.from, seq: o.seq, on: o.on, at: o.at }
+        : { v: 1, t: 'unknown' };
     case 'wallpaper': // only the known keys are read; anything malformed = unknown
       return decodeWallpaper(o) ?? { v: 1, t: 'unknown' };
     case 'photo':

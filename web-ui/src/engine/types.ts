@@ -89,6 +89,8 @@ export interface EngineEvents {
   accountGone: { reason: 'missing' | 'disabled' | 'moved' | null };
   /** Chat list data changed (order, previews, unread, members, trust, titles). Re-read with listChats()/getChat(). */
   chats: { chatIds: string[] };
+  /** Pins or folders changed (Engine.getChatFolders()). Pinned chats' `chats` events follow. */
+  chatFolders: Record<string, never>;
   /** Message data changed for a chat. `added`: new rows; `updated`: existing rows changed (decrypted, failed, outbox state);
    *  `status`: only tick state changed (receipts, sent acks). */
   messages: { chatId: string; change: 'added' | 'updated' | 'status'; seqs: number[]; clientMsgIds: string[] };

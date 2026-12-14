@@ -150,3 +150,101 @@ func TestForceUpdateMarkerInServiceWorker(t *testing.T) {
 		t.Fatalf("HEAD: %d %d", head.Code, head.Body.Len())
 	}
 }
+
+func encFS() fstest.MapFS {
+	fsys := testFS()
+	fsys["assets/app-abc123.js.br"] = &fstest.MapFile{Data: []byte("BR")}
+	fsys["index.html.gz"] = &fstest.MapFile{Data: []byte("IGZ")}
+	fsys["index.html.br"] = &fstest.MapFile{Data: []byte("IBR")}
+	return fsys
+}
+
+func TestEncodingSelection(t *testing.T) {
+	h := Handler(encFS())
+	cases := []struct{ ae, enc, body string }{
+		{"", "", "console.log(1)"},
+		{"identity", "", "console.log(1)"},
+		{"gzip", "gzip", "GZ"},
+		{"br", "br", "BR"},
+		{"gzip, deflate, br", "br", "BR"},
+		{"gzip;q=1.0, br;q=0.5", "gzip", "GZ"},
+		{"br;q=0, gzip", "gzip", "GZ"},
+		{"gzip;q=0, br;q=0", "", "console.log(1)"},
+		{"*", "br", "BR"},
+		{"*;q=0.1, gzip", "gzip", "GZ"},
+		{"BR", "br", "BR"},
+		{"gzip;q=abc", "", "console.log(1)"},
+	}
+	for _, c := range cases {
+		rec := get(h, "GET", "/assets/app-abc123.js", map[string]string{"Accept-Encoding": c.ae})
+		if rec.Header().Get("Content-Encoding") != c.enc || rec.Body.String() != c.body {
+			t.Errorf("AE %q: enc=%q body=%q want %q %q", c.ae, rec.Header().Get("Content-Encoding"), rec.Body.String(), c.enc, c.body)
+		}
+		if rec.Header().Get("Vary") != "Accept-Encoding" {
+			t.Errorf("AE %q: Vary %q", c.ae, rec.Header().Get("Vary"))
+		}
+		if !strings.Contains(rec.Header().Get("Content-Type"), "javascript") {
+			t.Errorf("AE %q: type %q", c.ae, rec.Header().Get("Content-Type"))
+		}
+		if rec.Header().Get("Content-Length") != strconv.Itoa(rec.Body.Len()) {
+			t.Errorf("AE %q: length %q vs %d", c.ae, rec.Header().Get("Content-Length"), rec.Body.Len())
+		}
+	}
+	head := get(h, "HEAD", "/assets/app-abc123.js", map[string]string{"Accept-Encoding": "br"})
+	if head.Body.Len() != 0 || head.Header().Get("Content-Encoding") != "br" || head.Header().Get("Content-Length") != "2" {
+		t.Fatalf("HEAD: %v", head.Header())
+	}
+}
+
+func TestETagConditional(t *testing.T) {
+	h := Handler(encFS())
+	plain := get(h, "GET", "/", nil)
+	br := get(h, "GET", "/", map[string]string{"Accept-Encoding": "br"})
+	gz := get(h, "GET", "/", map[string]string{"Accept-Encoding": "gzip"})
+	tags := map[string]bool{}
+	for _, r := range []*httptest.ResponseRecorder{plain, br, gz} {
+		tag := r.Header().Get("ETag")
+		if !strings.HasPrefix(tag, `"`) || len(tag) < 10 {
+			t.Fatalf("etag %q", tag)
+		}
+		tags[tag] = true
+	}
+	if len(tags) != 3 {
+		t.Fatalf("etags must differ per encoding: %v", tags)
+	}
+	if get(h, "GET", "/", nil).Header().Get("ETag") != plain.Header().Get("ETag") {
+		t.Fatal("etag not stable")
+	}
+	if get(h, "GET", "/chats/1", nil).Header().Get("ETag") != plain.Header().Get("ETag") {
+		t.Fatal("SPA route must carry the index etag")
+	}
+	for _, m := range []string{"GET", "HEAD"} {
+		rec := get(h, m, "/", map[string]string{"If-None-Match": br.Header().Get("ETag"), "Accept-Encoding": "br"})
+		if rec.Code != 304 || rec.Body.Len() != 0 || rec.Header().Get("Cache-Control") != "no-cache" || rec.Header().Get("ETag") == "" {
+			t.Fatalf("%s: %d %v", m, rec.Code, rec.Header())
+		}
+	}
+	if rec := get(h, "GET", "/", map[string]string{"If-None-Match": `"other"`}); rec.Code != 200 {
+		t.Fatalf("mismatch: %d", rec.Code)
+	}
+	// the br validator must not validate the plain representation
+	if rec := get(h, "GET", "/", map[string]string{"If-None-Match": br.Header().Get("ETag")}); rec.Code != 200 {
+		t.Fatalf("cross-encoding: %d", rec.Code)
+	}
+	// never for the files that decide updates, nor for hashed assets
+	fsys := encFS()
+	fsys["sw.js.br"] = &fstest.MapFile{Data: []byte("SWBR")}
+	h = NewHandler(fsys, Options{ForceUpdate: true})
+	for _, p := range []string{"/sw.js", "/version.json", "/assets/app-abc123.js"} {
+		rec := get(h, "GET", p, map[string]string{"If-None-Match": `"x"`, "Accept-Encoding": "br"})
+		if rec.Header().Get("ETag") != "" || rec.Code != 200 {
+			t.Fatalf("%s: %d etag=%q", p, rec.Code, rec.Header().Get("ETag"))
+		}
+	}
+	if get(h, "GET", "/sw.js", map[string]string{"Accept-Encoding": "br"}).Body.String() != ForceMarker+"//sw" {
+		t.Fatal("force-update sw.js must skip precompressed copy")
+	}
+	if rec := get(Handler(fsys), "GET", "/sw.js", nil); rec.Header().Get("Cache-Control") != "no-store" {
+		t.Fatal("sw.js must stay no-store")
+	}
+}

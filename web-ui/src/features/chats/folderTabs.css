@@ -1,0 +1,19 @@
+/* Folder tabs (ADR-014): one indicator moved by transform only; overrides the older width/transform transition in styles/components.css. */
+.folder-tabs .folder-underline {
+  inset-inline-start: auto;
+  left: 0; /* physical on purpose: the script positions it with the tab's offsetLeft */
+  inline-size: 1px;
+  border-radius: 0;
+  transform-origin: 0 50%;
+  transition: none;
+  will-change: transform;
+}
+.folder-tabs .folder-underline.ready {
+  transition: transform var(--dur-fast) var(--ease-std);
+}
+.folder-tab {
+  transition: color var(--dur-fast) var(--ease-std), transform var(--dur-xs) var(--ease-std);
+}
+.folder-tab:active {
+  transform: scale(0.98);
+}

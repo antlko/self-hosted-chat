@@ -133,6 +133,7 @@ test('chat background: pick, blur/dim, persist, per-chat, reset, custom photo, s
   const info = await a.page.evaluate(() => {
     const wp = document.querySelector('.chat-body .wp') as HTMLElement;
     const art = wp.querySelector('.wp-art') as HTMLElement;
+    const canvas = art.querySelector('canvas.wp-mesh') as HTMLCanvasElement;
     const list = document.querySelector('.chat-body .msglist') as HTMLElement;
     const cs = getComputedStyle(wp);
     return {
@@ -143,7 +144,8 @@ test('chat background: pick, blur/dim, persist, per-chat, reset, custom photo, s
       filter: getComputedStyle(art).filter,
       animation: getComputedStyle(art).animationName,
       transition: getComputedStyle(art).transitionDuration,
-      bg: getComputedStyle(art).backgroundImage.slice(0, 40),
+      mesh: canvas ? `${canvas.width}x${canvas.height}` : 'none',
+      pattern: getComputedStyle(art.querySelector('.wp-pat') ?? art).backgroundImage.slice(0, 20),
       // the list is a later sibling, so it paints above the layer
       order: wp.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING ? 'before-list' : 'after-list',
     };
@@ -151,7 +153,8 @@ test('chat background: pick, blur/dim, persist, per-chat, reset, custom photo, s
   expect(info).toMatchObject({ pe: 'none', pos: 'absolute', z: '0', animation: 'none', order: 'before-list' });
   expect(info.contain).toContain('strict');
   expect(info.filter).toContain('blur(');
-  expect(info.bg).toContain('url(');
+  expect(info.mesh).toBe('64x64'); // the generated mesh, scaled up by CSS
+  expect(info.pattern).toContain('url(');
   await snap(a.page, '03-chat-aurora');
 
   // bubbles are opaque (readable): background colour alpha 1
@@ -201,7 +204,7 @@ test('chat background: pick, blur/dim, persist, per-chat, reset, custom photo, s
   await snap(a.page, '08-chat-photo');
   const rows = await expect.poll(async () => (await rawRows(a.page)).find((r) => r.p > 0)?.p ?? 0).toBeGreaterThan(0).then(() => rawRows(a.page));
   const row = rows.find((r) => r.p > 0)!;
-  expect(row.p).toBeLessThan(300_000 + 200);
+  expect(row.p).toBeLessThan(900_000 + 200); // PHOTO_MAX_BYTES (features/wallpaper/model.ts) since the cap was raised to 900 KB / 1920 px
   expect(rows.filter((r) => r.s > 0).length).toBe(1); // Carol's chat has no local background (a catch-up marker row without `s` may exist for direct chats)
   expect(row.sText).not.toContain('photo'); // sealed: the settings JSON is not readable at rest
   expect(row.sText).not.toContain('"blur"');

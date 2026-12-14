@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CALL_NOTIF_TTL_MS, showPlanned, type RegistrationLike } from './callnotif';
 import { asset, cleanup, navigate, precache, shellFile, type CacheLike, type CachesLike } from './core';
-import { collectPrecache, buildId } from './buildPlugin';
+import { collectPrecache, buildId, PRECACHE_LAZY } from './buildPlugin';
 import { cacheable, isNeverCached, route, runtimeCacheName, shellCacheName, staleCaches } from './routes';
 import { parseKind, pickClient, pickLang, plan } from './text';
 
@@ -150,6 +150,8 @@ describe('precache list', () => {
     const l2 = collectPrecache(html, chunks, [], ['assets/Lazy-c.js', 'assets/opus-decoder-d.js', 'assets/opusFallback-e.js']);
     expect(l2).toContain('/assets/Lazy-c.js');
     expect(l2.some((u) => /opus/.test(u))).toBe(false);
+    expect(['assets/a.js', 'assets/a.css', 'assets/roboto-flex-latin-wght-Dk3.woff2'].every((k) => PRECACHE_LAZY.test(k))).toBe(true);
+    expect(PRECACHE_LAZY.test('assets/a.js.map')).toBe(false);
     expect(buildId(l, html)).toMatch(/^[0-9a-f]{12}$/);
     expect(buildId(l, html + 'x')).not.toBe(buildId(l, html));
   });

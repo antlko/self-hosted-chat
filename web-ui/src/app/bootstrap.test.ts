@@ -13,6 +13,7 @@ vi.mock('../engine', () => ({
       appLockEnabled: false,
       subscribe: () => () => undefined,
       listChats: () => [],
+      getChatFolders: () => ({ pins: [], folders: [] }),
       start: async () => undefined,
     }),
   },

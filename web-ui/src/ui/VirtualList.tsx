@@ -1,6 +1,7 @@
 import type { ComponentChildren } from 'preact';
 import { useEffect, useLayoutEffect, useRef } from 'preact/hooks';
 import { createFlip } from './flip';
+import { reducedMotion } from './motion';
 
 /**
  * Bottom-anchored message list (the file keeps its old name). Deliberately simple:
@@ -55,7 +56,6 @@ const INPUT_MS = 400;
 /** The floating day pill fades out this long after the last user scroll event. */
 const FLOAT_MS = 1000;
 
-const reducedMotion = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 const nativeAnchoring = (): boolean => typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
 
 interface S {

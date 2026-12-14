@@ -17,9 +17,10 @@ const msgOf = (u: User, text: string) => u.page.locator('.msg', { has: u.page.lo
 /** What the layer paints: the same strings on both sides mean the same background and effects. */
 const look = (u: User) =>
   layer(u).evaluate((wp) => {
-    const art = wp.querySelector('.wp-art') as HTMLElement | null;
+    const art = wp.querySelector('.wp-slot:last-child .wp-art') as HTMLElement | null;
     const dim = wp.querySelector('.wp-dim') as HTMLElement | null;
-    return { kind: wp.getAttribute('data-wp'), image: art ? getComputedStyle(art).backgroundImage : '', filter: art ? getComputedStyle(art).filter : '', dim: dim ? getComputedStyle(dim).opacity : '0' };
+    return { kind: wp.getAttribute('data-wp'), // a preset is identified by its id (the mesh colour points move with each message, locally, so pixels may differ), a photo by its CSS background
+      image: art ? `${art.dataset.id ?? ''}|${getComputedStyle(art).backgroundImage}` : '', filter: art ? getComputedStyle(art).filter : '', dim: dim ? getComputedStyle(dim).opacity : '0' };
   });
 
 const openBackground = async (u: User): Promise<void> => {
@@ -220,7 +221,7 @@ test('shared photo background: A applies a photo for both, B downloads it once a
   // B: the line, then the photo (downloaded once, decrypted, kept)
   await expect(lines(b)).toHaveText(['Alice changed the chat background'], { timeout: 15_000 });
   await expect(layer(b)).toHaveAttribute('data-wp', 'photo', { timeout: 30_000 });
-  const art = (u: User) => layer(u).locator('.wp-art').evaluate((el) => getComputedStyle(el).backgroundImage);
+  const art = (u: User) => layer(u).locator('.wp-slot:last-child .wp-art').evaluate((el) => getComputedStyle(el).backgroundImage);
   await expect.poll(() => art(b), { timeout: 15_000 }).toMatch(/^url\("blob:/);
   expect(await art(a)).toMatch(/^url\("blob:/);
   expect(bGets.length).toBe(1);

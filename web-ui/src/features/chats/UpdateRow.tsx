@@ -4,6 +4,7 @@ import { applyUpdate, checkNow, updateReady, updateStale } from '../../pwa/regis
 import { APP_BUILD, APP_VERSION, versionLabel } from '../../pwa/version';
 import { IconRefresh } from '../../ui/Icons';
 import { us } from './updateStrings';
+import './drawer.css';
 
 type State = 'idle' | 'checking' | 'current' | 'found' | 'offline' | 'call' | 'guarded';
 

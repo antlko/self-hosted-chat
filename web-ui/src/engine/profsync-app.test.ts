@@ -176,6 +176,33 @@ describe('receiving the version', () => {
     await e.stop();
   });
 
+  it('the answer to a contact that updated carries our photo (a peer on an old build may have dropped it)', async () => {
+    const PHOTO = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 0, 4, 0x4a, 0x46, ...[...'upd-photo'].map((c) => c.charCodeAt(0)), 0xff, 0xd9));
+    const be = new FakeBackend();
+    const e = await mk(new MemoryStore(), be, new TestTimers(), { tag: 'v1.9.2', build: 'a1b2c3d4e5f60718' });
+    await e.onboard({ setupToken: 't' });
+    const id = await e.createChat('direct');
+    const peer = await addPeer(e, id);
+    await peer.installChain();
+    await e.start();
+    await online(e);
+    const queued: ProfileBody[] = [];
+    const orig = ctxOf(e).msgs.enqueueInternal.bind(ctxOf(e).msgs);
+    vi.spyOn(ctxOf(e).msgs, 'enqueueInternal').mockImplementation((chatId, body, opts) => {
+      if (body.t === 'profile') queued.push(body);
+      return orig(chatId, body, opts);
+    });
+    await e.setProfile({ name: 'Me', avatar: PHOTO });
+    await until('first announcement', () => queued.length >= 1);
+    const before = queued.length;
+    const p1 = await peer.seal({ v: 1, t: 'profile', name: 'Bob', app: 'v1.10.0', b: '55667788' } as never, 100);
+    p1.ts = 1000;
+    await ctxOf(e).msgs.ingest(id, [p1]);
+    await until('answered', () => queued.length === before + 1);
+    expect(queued[queued.length - 1]!.avatar).toBe(PHOTO);
+    await e.stop();
+  });
+
   it('a hostile value never reaches the contact; the name still applies', async () => {
     const be = new FakeBackend();
     const e = await mk(new MemoryStore(), be, new TestTimers(), undefined);

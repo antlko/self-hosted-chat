@@ -8,6 +8,7 @@ import { Lazy } from '../../ui/Lazy';
 import { SasCompare } from './Sas';
 import { MOVE_PREF_KEYS, failureText, mv } from './strings';
 import './move.css';
+import '../settings/settings.css';
 
 type Stage = 'loading' | 'checks' | 'lock' | 'warn' | 'scan' | 'offering' | 'compare' | 'waiting' | 'moved' | 'error';
 

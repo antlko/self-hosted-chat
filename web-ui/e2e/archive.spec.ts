@@ -79,7 +79,7 @@ test('archive an active chat from the row menu: it leaves the list, sits in the 
 
   await mainRows(a.page).first().click({ button: 'right' });
   const menu = a.page.getByRole('menu', { name: 'Chat actions' });
-  await expect(menu.getByRole('menuitem')).toHaveText(['Archive', 'Delete chat']);
+  await expect(menu.getByRole('menuitem')).toHaveText(['Pin to top', 'Archive', 'Delete chat']);
   await menu.getByRole('menuitem', { name: 'Archive' }).click();
   await expect(a.page).toHaveURL(/\/$/); // the open chat is left (replace)
   await expect(mainRows(a.page)).toHaveCount(0);

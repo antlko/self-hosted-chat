@@ -1,4 +1,4 @@
-.PHONY: dev build test lint e2e verify docker up down
+.PHONY: dev build test lint e2e verify release-check docker up down
 
 VERSION ?= dev
 DIST := backend/internal/webui/dist
@@ -9,10 +9,12 @@ dev:
 	cd web-ui && npm ci && (npm run dev & cd ../backend && DATA_DIR=$${DATA_DIR:-./.data} go run ./cmd/server; kill 0)
 
 # Build the SPA, embed it, build the binary into bin/server.
-# Stale hashed files from earlier builds may linger in $(DIST); they are git-ignored and harmless.
+# `npm run build` also writes the precompressed .br/.gz copies the server serves. $(DIST) is emptied first (keeping .gitkeep) so a
+# stale index.html.br from an earlier build can never outlive a changed index.html.
 build:
 	cd web-ui && npm ci && APP_VERSION=$(VERSION) npm run build
 	mkdir -p $(DIST)
+	find $(DIST) -mindepth 1 ! -name .gitkeep -delete
 	cp -R web-ui/dist/. $(DIST)/
 	cd backend && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(VERSION)" -o ../bin/server ./cmd/server
 
@@ -32,6 +34,10 @@ e2e:
 # Release check: redeploy keeps the data, backup/restore works. Own throwaway names and test-prefixed volumes.
 verify:
 	scripts/verify-compose.sh
+
+# Initial-JS budget (200 KB gzip, web-ui/scripts/check-bundle.mjs). The Docker build runs it too; CI does not run it separately.
+release-check:
+	cd web-ui && npm run build && npm run check:bundle
 
 docker:
 	docker build --build-arg VERSION=$(VERSION) -t ghcr.io/antlko/self-hosted-chat:$(VERSION) .

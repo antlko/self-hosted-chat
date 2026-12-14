@@ -415,7 +415,7 @@ describe('receiving a shared photo', () => {
     expect(h.fetchBlob).toHaveBeenCalledTimes(1);
   });
   it('the size is checked BEFORE downloading: a reference above the cap (or malformed) never reaches the network', async () => {
-    await sync.applyBatch('d', [photoRow(5, 'peer', 100, { size: 400_001 })]);
+    await sync.applyBatch('d', [photoRow(5, 'peer', 100, { size: 1_200_001 })]);
     await sync.applyBatch('d', [photoRow(6, 'peer', 101, { mediaId: '../../x' })]);
     expect(h.fetchBlob).not.toHaveBeenCalled();
     expect((await sync.load('d')).wp.kind).toBe('none');
@@ -619,7 +619,7 @@ describe('sharing a photo for both', () => {
     const png = new Uint8Array(100);
     png.set([0x89, 0x50, 0x4e, 0x47]);
     expect(await sync.sharePhoto('d', wp, png, { makeJob: job() })).toEqual({ ok: false, error: 'BAD_PHOTO' });
-    expect(await sync.sharePhoto('d', wp, fakeJpeg(800, 600, 400_000), { makeJob: job() })).toEqual({ ok: false, error: 'BAD_PHOTO' });
+    expect(await sync.sharePhoto('d', wp, fakeJpeg(800, 600, 1_200_001), { makeJob: job() })).toEqual({ ok: false, error: 'BAD_PHOTO' });
     expect(await sync.sharePhoto('d', wp, fakeJpeg(9000, 600), { makeJob: job() })).toEqual({ ok: false, error: 'BAD_PHOTO' });
     expect(ud.calls).toHaveLength(0);
     expect(enqueue).not.toHaveBeenCalled();

@@ -1,6 +1,6 @@
 import { signal } from '@preact/signals';
 import { APP_BUILD, APP_VERSION } from '../pwa/version';
-import { Engine, openIdbStore, type ChatSummary, type ConnectionState } from '../engine';
+import { Engine, openIdbStore, type ChatFoldersState, type ChatSummary, type ConnectionState } from '../engine';
 import { t } from '../i18n';
 import { loadEraseNote } from './eraseNote';
 import { runLockCleanup } from './lockCleanup';
@@ -12,6 +12,14 @@ export type Boot = 'loading' | 'busy' | 'onboarding' | 'locked' | 'ready' | 'fai
 
 export const boot = signal<Boot>('loading');
 export const chats = signal<ChatSummary[]>([]);
+const NO_FOLDERS: ChatFoldersState = { pins: [], folders: [] };
+/** Pins and folders of this device (Engine.getChatFolders), refreshed on the `chatFolders` event. */
+export const folderState = signal<ChatFoldersState>(NO_FOLDERS);
+/** The tab shown over the chat list: 'all' or a folder id (this session only). */
+export const chatTab = signal<string>('all');
+function refreshFolders(): void {
+  folderState.value = engine.getChatFolders();
+}
 /** 'passive': another tab owns this account; this one is read-only (engine-level lock). */
 export const tabState = signal<'active' | 'passive' | 'unsupported'>('active');
 export const connection = signal<ConnectionState>('stopped');
@@ -177,6 +185,8 @@ export function lockCleanup(): void {
   chatsDirty = false;
   dirtyMsgs.clear();
   chats.value = [];
+  folderState.value = NO_FOLDERS;
+  chatTab.value = 'all';
   toasts.value = [];
   runLockCleanup();
 }
@@ -218,6 +228,7 @@ export function wire(e: Engine): void {
         // (a later takeover back reloads the state from the store and rebuilds the list)
         if (tabState.value !== 'active') lockCleanup();
         chatsDirty = true; // promoted: state was reloaded from the store
+        if (tabState.value === 'active') refreshFolders();
         schedule();
         break;
       case 'accountGone':
@@ -228,6 +239,9 @@ export function wire(e: Engine): void {
           boot.value = 'locked';
           lockCleanup();
         }
+        break;
+      case 'chatFolders':
+        refreshFolders();
         break;
       case 'chatDeleted':
         goneChats.add((p as { chatId: string }).chatId);
@@ -254,6 +268,7 @@ export async function startEngine(): Promise<void> {
     appLock.value = { enabled: engine.appLockEnabled };
     await engine.start();
     tabState.value = engine.tabState;
+    refreshFolders();
     chatsDirty = true;
     schedule();
   }

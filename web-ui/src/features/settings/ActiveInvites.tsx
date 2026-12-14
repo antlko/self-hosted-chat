@@ -6,6 +6,7 @@ import type { InviteLinkView } from '../../engine';
 import { t } from '../../i18n';
 import { openOverlay } from '../../ui/overlays';
 import { InviteActions } from '../chats/InviteActions';
+import { Group } from './ui';
 
 const linkOf = (code: string): string => `${location.origin}/j#${code}`;
 
@@ -44,7 +45,7 @@ function ConfirmDelete({ close, onYes }: { close: () => void; onYes: () => Promi
 }
 
 /** "Active invite links": the account's live invites (chat + registration), each deletable; Copy/Share only when this device kept the link. Hidden when empty. */
-export function ActiveInvites() {
+export function ActiveInvites({ i }: { i?: number }) {
   const [items, setItems] = useState<InviteLinkView[]>([]);
   const reload = useCallback(
     () => engine.listInvites().then(setItems, () => undefined), // offline / failed: keep what we have (nothing = section stays hidden)
@@ -72,8 +73,7 @@ export function ActiveInvites() {
     return c?.title ?? c?.name ?? t('chats.untitled');
   };
   return (
-    <section>
-      <h4 class="section">{t('settings.invites')}</h4>
+    <Group head={t('settings.invites')} i={i}>
       <ul class="link-list">
         {items.map((inv) => (
           <li key={inv.id} class="link-row">
@@ -89,7 +89,7 @@ export function ActiveInvites() {
               {inv.code && <InviteActions link={linkOf(inv.code)} shareIfSupported />}
               <button
                 type="button"
-                class="btn secondary danger-text"
+                class="btn text small danger-text"
                 onClick={() => openOverlay({ id: 'delete-invite', kind: 'dialog', label: t('invites.delete.title'), render: (close) => <ConfirmDelete close={close} onYes={remove(inv)} /> })}
               >
                 {t('invites.delete')}
@@ -98,6 +98,6 @@ export function ActiveInvites() {
           </li>
         ))}
       </ul>
-    </section>
+    </Group>
   );
 }

@@ -1,4 +1,4 @@
-import { bubbles, createInvite, expect, joinViaLink, newUser, openSettingsFromMenu, pair, send, settled, shot, test } from './fixtures';
+import { bubbles, createInvite, expect, joinViaLink, newUser, pair, send, settled, shot, test } from './fixtures';
 
 /**
  * Regenerates the screenshots used by README.md (docs/screenshots). Not part of the normal run:
@@ -83,13 +83,108 @@ test('README screenshots', async ({ browser, stack }) => {
   await a.page.locator('.who').click();
   await snap('group-info');
 
-  // settings
+  // back to the chat with Bob: message menu, two pinned messages, shared backgrounds
+  const bobRow = () => a.page.locator('.row', { hasText: 'Bob' }).first();
+  const msgOf = (text: string) => a.page.locator('.msg', { has: a.page.locator('.text', { hasText: text }) });
+  await a.page.goto('/');
+  await bobRow().click();
+  await expect(msgOf('Sure').first()).toBeVisible();
+  await msgOf('Yes, it updated by itself').locator('.bubble').tap();
+  await expect(a.page.getByRole('menu', { name: 'Message actions' })).toBeVisible();
+  await snap('message-menu');
+  await a.page.touchscreen.tap(200, 110); // outside the menu: closes it
+  await expect(a.page.getByRole('menu', { name: 'Message actions' })).toHaveCount(0);
+
+  const pinIt = async (text: string) => {
+    await a.page.waitForTimeout(800); // a tap right after closing a menu is swallowed
+    await msgOf(text).locator('.bubble').tap();
+    await expect(a.page.getByRole('menu', { name: 'Message actions' })).toBeVisible();
+    await a.page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
+    await expect(a.page.getByRole('menu', { name: 'Message actions' })).toHaveCount(0);
+  };
+  await pinIt('Yes, I redeployed it');
+  await expect(a.page.getByTestId('pin-bar')).toContainText('redeployed');
+  await pinIt('Calling you in a minute');
+  await expect(a.page.getByTestId('pin-bar')).toContainText('Pinned message #1', { timeout: 20_000 });
+  await expect(a.page.getByTestId('pin-bar')).toContainText('Calling you');
+  await snap('pinned');
+  await a.page.getByTestId('pin-bar').getByRole('button', { name: 'Unpin' }).click();
+  await a.page.getByTestId('pin-bar').getByRole('button', { name: 'Unpin' }).click();
+  await expect(a.page.getByTestId('pin-bar')).toHaveCount(0, { timeout: 20_000 });
+
+  const openBackground = async () => {
+    await a.page.locator('.chat-bar .who').click();
+    await a.page.getByRole('button', { name: 'Chat background' }).click();
+    await expect(a.page.getByRole('radiogroup', { name: 'Backgrounds' })).toBeVisible();
+  };
+  const applyBackground = async (preset: string) => {
+    await openBackground();
+    await a.page.getByRole('radio', { name: preset }).click();
+    if (preset === 'Sunset') {
+      await a.page.evaluate(() => document.querySelectorAll('*').forEach((el) => { if (el.scrollTop) el.scrollTop = 0; }));
+      await snap('wallpaper-picker');
+    }
+    await a.page.getByRole('button', { name: 'Apply' }).click();
+    await expect(a.page.getByRole('radiogroup', { name: 'Backgrounds' })).toHaveCount(0);
+    await a.page.locator('.screen:not(.leaving) .screen-body').getByRole('button', { name: 'Back', exact: true }).click();
+    await expect(a.page.locator('.screen-body')).toHaveCount(0);
+    await expect(a.page.locator('.chat-body .wp')).toHaveCount(1);
+  };
+  await applyBackground('Sunset');
+  await expect(b.page.locator('.chat-body .wp')).toHaveCount(1, { timeout: 20_000 });
+  await send(b, 'Love the new background!');
+  await expect(bubbles(a).last()).toHaveText('Love the new background!');
+  await snap('wallpaper');
+  await a.page.emulateMedia({ colorScheme: 'dark' });
+  await applyBackground('Lavender');
+  await snap('wallpaper-dark');
+  await a.page.emulateMedia({ colorScheme: 'light' });
+  await send(a, 'Talk to you soon 🙂'); // the last line of the chat, read: the pinned row then shows the pin icon, not a counter
+  await expect(bubbles(b).last()).toHaveText('Talk to you soon 🙂');
+  await expect(a.page.locator('.tick-read').last()).toBeVisible({ timeout: 20_000 });
+
+  // chat folders, set up through Settings: two folders, one chat pinned to the top
   await a.page.goto('/settings');
   await expect(a.page.locator('.screen .settings')).toBeVisible();
+  await a.page.getByText('Set up folders').click();
+  const addFolder = async (name: string, chat: string) => {
+    await a.page.getByRole('textbox', { name: 'New folder name' }).fill(name);
+    await a.page.getByRole('button', { name: 'Add folder' }).click();
+    await a.page.locator('.folder-item').last().getByRole('button', { name: /Choose chats/ }).click();
+    await a.page.locator('.pick-row', { hasText: chat }).locator('input').check();
+    await a.page.locator('.folder-picker').getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(a.page.locator('.folder-picker')).toHaveCount(0);
+  };
+  await addFolder('Family', 'Family');
+  await addFolder('Friends', 'Bob');
+  await a.page.goto('/');
+  await expect(a.page.getByRole('tab', { name: /Family/ })).toBeVisible();
+  await a.page.locator('.row', { hasText: 'Bob' }).first().click({ button: 'right' });
+  await a.page.getByRole('menuitem', { name: 'Pin to top' }).click();
+  await expect(a.page.locator('.row', { hasText: 'Bob' }).first()).toBeVisible();
+  await snap('folders');
+
+  // side menu, opened with the real burger button
+  await a.page.getByRole('button', { name: 'Open menu' }).click();
+  await expect(a.page.getByRole('dialog', { name: 'Menu' })).toBeVisible();
+  await a.page.waitForTimeout(600);
+  await snap('drawer');
+  await a.page.getByRole('dialog', { name: 'Menu' }).getByRole('button', { name: 'Settings' }).click();
+
+  // settings
+  await expect(a.page.locator('.screen .settings')).toBeVisible();
+  await a.page.waitForTimeout(600);
+  await snap('settings');
+  await a.page.getByText('Privacy', { exact: false }).first().scrollIntoViewIfNeeded();
+  await a.page.locator('.screen-scroll, .screen-body, .screen').evaluateAll((els) => els.forEach((el) => { el.scrollTop = el.scrollHeight > el.clientHeight ? 330 : el.scrollTop; }));
+  await a.page.waitForTimeout(400);
+  await snap('settings-privacy');
   // the recovery code, shown once
   await a.page.getByRole('button', { name: 'Create code' }).click();
   await expect(a.page.getByText('Anyone with this code can take over your account.')).toBeVisible({ timeout: 30_000 });
   await expect(a.page.locator('.rec-group')).toHaveCount(8);
+  await a.page.getByText('Your recovery code').scrollIntoViewIfNeeded();
+  await a.page.getByText('Your recovery code').evaluate((el) => el.scrollIntoView({ block: 'start' }));
   await snap('recovery');
   await a.page.reload();
   await a.page.goto('/settings');
@@ -107,5 +202,4 @@ test('README screenshots', async ({ browser, stack }) => {
   await expect(a.page.getByText('Enter your PIN')).toBeVisible();
   await expect(a.page.locator('.pinpad[data-ready]')).toBeVisible();
   await snap('pin');
-  void openSettingsFromMenu;
 });

@@ -3,9 +3,12 @@ import { chats } from '../../app/state';
 import { chatPath, goBack, path } from '../../app/router';
 import { toast } from '../../app/toast';
 import { Screen } from '../../ui/Screen';
+import '../settings/settings.css';
 import { AvatarError } from '../profile/avatarImage';
 import { WallpaperArt } from './Layer';
 import { processPhoto } from './image';
+import { animatePref, setAnimatePref } from './mesh';
+import { reducedMotion } from '../../ui/motion';
 import { MAX_DIM, NONE, PRESETS, sameWallpaper, type Wallpaper } from './model';
 import type { Loaded } from './store';
 import { clearLocal, isShareable, load, photoBytes, setLocal, share, sharePhoto, subscribe } from './sync';
@@ -25,6 +28,7 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
   const [w, setW] = useState<Wallpaper>({ ...NONE }); // the draft
   const [fresh, setFresh] = useState<{ url: string; bytes: Uint8Array } | null>(null); // a photo chosen in this session (never sent)
   const [pref, setPref] = useState(true); // the "For both" switch
+  const [animate, setAnimate] = useState(animatePref); // local switch: never part of the draft, never sent
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [sent, setSent] = useState<number | null>(null); // upload progress 0..1 while a photo is being sent for both
@@ -157,6 +161,9 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
             onClick={() => pickPreset(p.id)}
           >
             <WallpaperArt wp={{ kind: 'preset', id: p.id, blur: 0, dim: 0, pattern: true }} />
+            <span class="wp-tile-name" aria-hidden="true">
+              {wp(p.id as WpKey)}
+            </span>
           </button>
         ))}
         {photoUrl && (
@@ -199,6 +206,23 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
         <label class="wp-check">
           <input type="checkbox" checked={w.pattern} disabled={w.kind !== 'preset'} onChange={(e) => edit({ ...w, pattern: (e.target as HTMLInputElement).checked })} />
           <span>{wp('pattern')}</span>
+        </label>
+      </div>
+
+      <div class="wp-ctl">
+        <label class="wp-check">
+          <input
+            type="checkbox"
+            checked={animate && !reducedMotion()}
+            disabled={reducedMotion()}
+            data-testid="wp-animate"
+            onChange={(e) => {
+              const on = (e.target as HTMLInputElement).checked;
+              setAnimatePref(on);
+              setAnimate(on);
+            }}
+          />
+          <span>{wp('animate')}</span>
         </label>
       </div>
 

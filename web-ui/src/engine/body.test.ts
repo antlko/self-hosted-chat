@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DELETABLE, WALLPAPER_PHOTO_MAX_BYTES, decodeBody, encodeBody, MAX_FWD_NAME, normalizeExtras, PREVIEWABLE, previewOf, REACTABLE, sanitizeFwdName, type TextBody } from './body';
+import { DELETABLE, WALLPAPER_PHOTO_MAX_BYTES, decodeBody, encodeBody, MAX_FWD_NAME, normalizeExtras, PINNABLE, PREVIEWABLE, previewOf, REACTABLE, sanitizeFwdName, type TextBody } from './body';
 import { enc } from './text';
 
 const ID = '123e4567-e89b-42d3-a456-426614174000';
@@ -214,9 +214,9 @@ describe('wallpaper body kind photo (ADR-007 update 2026-12-10, PROTOCOL 5e)', (
     expect(parse(ok)).toEqual(ok);
     expect(decodeBody(encodeBody(ok as never))).toEqual(ok);
   });
-  it('accepts the boundaries: size 1 and the 400 000 byte cap, w/h 1 and 4096', () => {
+  it('accepts the boundaries: size 1 and the 1 200 000 byte cap, w/h 1 and 4096', () => {
     expect(parse({ ...ok, size: 1, w: 1, h: 1 })).toMatchObject({ kind: 'photo', size: 1 });
-    expect(parse({ ...ok, size: WALLPAPER_PHOTO_MAX_BYTES, w: 4096, h: 4096 })).toMatchObject({ kind: 'photo', size: 400_000 });
+    expect(parse({ ...ok, size: WALLPAPER_PHOTO_MAX_BYTES, w: 4096, h: 4096 })).toMatchObject({ kind: 'photo', size: 1_200_000 });
   });
   it('every malformed field is unknown: oversize, wrong mime, bad ids / keys / digests, bad dimensions, non-empty id, thumb', () => {
     const bad: Record<string, unknown>[] = [
@@ -290,5 +290,44 @@ describe('xfer body (direct transfer offer)', () => {
     expect(previewOf(good as never)).toBe('big.iso');
     expect(PREVIEWABLE.has('xfer')).toBe(true);
     expect(DELETABLE.has('xfer')).toBe(true);
+  });
+});
+
+describe('pin body (ADR-013, PROTOCOL 5g)', () => {
+  const ok = { v: 1, t: 'pin', id: ID, from: 'user-1', seq: 7, on: true, at: 1_700_000_000_000 };
+  const unknown = { v: 1, t: 'unknown' };
+  it('decodes a valid body exactly, round-trips, and accepts the boundaries', () => {
+    expect(parse(ok)).toEqual(ok);
+    expect(decodeBody(encodeBody(ok as never))).toEqual(ok);
+    expect(parse({ ...ok, on: false })).toMatchObject({ on: false });
+    expect(parse({ ...ok, seq: 1, at: 0 })).toMatchObject({ seq: 1, at: 0 });
+    expect(parse({ ...ok, seq: 2 ** 31 - 1, at: Number.MAX_SAFE_INTEGER })).toMatchObject({ seq: 2 ** 31 - 1, at: Number.MAX_SAFE_INTEGER });
+  });
+  it('anything structurally wrong is unknown', () => {
+    const bad: Record<string, unknown>[] = [
+      { id: 'nope' }, { id: ID.toUpperCase() }, { id: 5 }, { id: undefined },
+      { from: '' }, { from: 'a b' }, { from: 'x'.repeat(65) }, { from: 5 }, { from: undefined },
+      { seq: 0 }, { seq: -1 }, { seq: 2 ** 31 }, { seq: 1.5 }, { seq: '7' }, { seq: null }, { seq: undefined },
+      { on: 1 }, { on: 'true' }, { on: null }, { on: undefined },
+      { at: -1 }, { at: 1.5 }, { at: Number.MAX_SAFE_INTEGER + 2 }, { at: '5' }, { at: null }, { at: undefined },
+    ];
+    for (const b of bad) expect(parse({ ...ok, ...b }), JSON.stringify(b)).toEqual(unknown);
+    expect(parse({ v: 1, t: 'pin' })).toEqual(unknown);
+    expect(parse(JSON.stringify(ok).replace('"at":1700000000000', '"at":1e999'))).toEqual(unknown);
+  });
+  it('reads only the five keys: extra keys (also __proto__) are dropped', () => {
+    const raw = JSON.stringify(ok).replace('{', '{"__proto__":{"polluted":1},"constructor":{"x":1},"text":"snapshot","reply":{},');
+    const got = parse(raw) as unknown as Record<string, unknown>;
+    expect(got).toEqual(ok);
+    expect(Object.keys(got).sort()).toEqual(['at', 'from', 'id', 'on', 'seq', 't', 'v']);
+    expect(Object.getPrototypeOf(got)).toBe(Object.prototype);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+  it('has weight 0: not previewable, deletable or reactable; PINNABLE is text, photo, file, voice', () => {
+    expect(PREVIEWABLE.has('pin')).toBe(false);
+    expect(DELETABLE.has('pin')).toBe(false);
+    expect(REACTABLE.has('pin')).toBe(false);
+    expect([...PINNABLE].sort()).toEqual(['file', 'photo', 'text', 'voice']);
+    expect(previewOf(parse(ok))).toBe('');
   });
 });

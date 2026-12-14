@@ -9,6 +9,7 @@ import { Bubble, sameMessage } from './Bubble';
 import { overlays } from '../../ui/overlays';
 import { toast } from '../../app/toast';
 import { Lazy } from '../../ui/Lazy';
+import { reducedMotion } from '../../ui/motion';
 import { canAct, closeMenu, menu } from './actions';
 import { type Item, buildItems } from './grouping';
 import { registerJumper } from './reply';
@@ -16,6 +17,7 @@ import { picker } from './reactions';
 import { ms } from './strings';
 import { clearSelection, isSelecting, justStarted, pruneSelection, toggleSelect } from './selection';
 
+const loadPinNote = () => import('../pins/PinNote');
 const loadNote = () => import('../wallpaper/Note'); // one function: Lazy caches the chunk per `load`, so rows re-mounted by scrolling render at once
 
 const PAGE = 40;
@@ -79,7 +81,7 @@ export function MessageList({ chat, apiRef, active = true }: { chat: ChatSummary
           setHasMore(page.hasMore);
           const u = initialUnread.current;
           if (u > 0) {
-            const inc = page.messages.filter((m) => !m.outgoing && m.seq !== null && !m.deleted && !['meta', 'profile', 'member_add'].includes(m.kind));
+            const inc = page.messages.filter((m) => !m.outgoing && m.seq !== null && !m.deleted && !['meta', 'profile', 'member_add', 'pin'].includes(m.kind));
             const first = inc[Math.max(0, inc.length - u)];
             if (first) {
               setUnreadFrom(first.key);
@@ -95,7 +97,7 @@ export function MessageList({ chat, apiRef, active = true }: { chat: ChatSummary
               setTimeout(() => fresh.current.delete(k), 700);
             }
             // messages that arrive while the window is hidden or another screen covers this chat are unread when the user returns: mark the first one and show the list from there
-            const firstIn = added.find((m) => !m.outgoing && m.seq !== null && !m.deleted && !['meta', 'profile', 'member_add', 'reaction'].includes(m.kind));
+            const firstIn = added.find((m) => !m.outgoing && m.seq !== null && !m.deleted && !['meta', 'profile', 'member_add', 'reaction', 'pin'].includes(m.kind));
             if (firstIn && !unreadRef.current && (!activeRef.current || (typeof document !== 'undefined' && document.visibilityState === 'hidden'))) {
               unreadRef.current = true;
               setUnreadFrom(firstIn.key);
@@ -184,13 +186,20 @@ export function MessageList({ chat, apiRef, active = true }: { chat: ChatSummary
   // ---- jump to a quoted message (reply quote tap): scroll there, loading the gap of older pages first when it is outside the window ----
   const pendingJump = useRef<{ key: string; cmid: string } | null>(null);
   const reveal = (key: string, cmid: string) => {
-    apiRef.current?.scrollToKey(key, 96);
+    const find = () => [...document.querySelectorAll<HTMLElement>('.msglist [data-cmid]')].find((x) => x.dataset.cmid === cmid);
+    // a target that is already drawn (near the viewport) is scrolled to smoothly; one that was just loaded (or is not drawn) is placed at once
+    const here = find();
+    const sc = here?.closest<HTMLElement>('.vl');
+    if (here && sc && typeof sc.scrollBy === 'function') {
+      const delta = here.getBoundingClientRect().top - sc.getBoundingClientRect().top - 96;
+      sc.scrollBy({ top: delta, behavior: reducedMotion() ? 'auto' : 'smooth' });
+    } else apiRef.current?.scrollToKey(key, 96);
     let frames = 0;
     const flash = () => {
-      const el = [...document.querySelectorAll<HTMLElement>('.msglist [data-cmid]')].find((x) => x.dataset.cmid === cmid);
+      const el = find();
       if (el) {
         el.classList.add('flash');
-        setTimeout(() => el.classList.remove('flash'), 1300);
+        setTimeout(() => el.classList.remove('flash'), 1900);
       } else if (++frames < 40) requestAnimationFrame(flash);
     };
     requestAnimationFrame(flash);
@@ -334,6 +343,7 @@ export function MessageList({ chat, apiRef, active = true }: { chat: ChatSummary
         render={(it) => {
           if (it.t === 'date') return <div class="date"><span>{dayLabel(it.ts)}</span></div>;
           if (it.t === 'unread') return <div class="unread-div"><span>{t('msg.new')}</span></div>;
+          if (it.msg.kind === 'pin') return <Lazy load={loadPinNote} pick={(m) => m.PinNote} msg={it.msg} />;
           if (it.msg.kind === 'wallpaper') return <Lazy load={loadNote} pick={(m) => m.WallpaperNote} msg={it.msg} />;
           const sender = chat.kind === 'group' && it.first && !it.msg.outgoing ? names.get(it.msg.senderUserId) || null : null;
           return <Bubble msg={it.msg} first={it.first} last={it.last} fresh={fresh.current.has(it.key)} sender={sender} locale={lang.value} />;

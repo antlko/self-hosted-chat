@@ -1,0 +1,180 @@
+/* Message menu, chat-row menu (shares the look) and the segmented control. Moved out of styles/components.css (ADR-014). */
+.msg-menu {
+  position: fixed;
+  z-index: 40;
+  inline-size: 264px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  transform-origin: var(--menu-origin, 50% 0);
+}
+/* open: scale .88 -> 1 + fade from the corner nearest the bubble; close: scale .94 + fade. Only transform/opacity. */
+.msg-menu[data-phase='enter'] {
+  animation: msg-menu-in 180ms var(--ease-pop) backwards;
+}
+.msg-menu[data-phase='exit'] {
+  animation: msg-menu-out var(--dur-xs) var(--ease-in) forwards;
+  pointer-events: none;
+}
+@keyframes msg-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.88);
+  }
+}
+@keyframes msg-menu-out {
+  to {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+/* the action card (message menu) and the chat-row menu share one look */
+.msg-menu-list,
+.row-menu {
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--r-lg);
+  background: var(--menu-bg);
+  -webkit-backdrop-filter: var(--menu-blur, none);
+  backdrop-filter: var(--menu-blur, none);
+  box-shadow: var(--elev-2), inset 0 0 0 1px var(--line);
+}
+.msg-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  inline-size: 100%;
+  min-block-size: 44px;
+  padding-inline: 16px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--danger);
+  font-size: 16px;
+  font-weight: 500;
+  text-align: start;
+  transition: background-color var(--dur-xs), transform var(--dur-xs) var(--ease-std);
+}
+.msg-menu-item + .msg-menu-item,
+.msg-menu-item + .msg-menu-item-ph,
+.msg-menu-item-ph + .msg-menu-item {
+  border-block-start: 1px solid var(--line);
+}
+.msg-menu-item .icon {
+  inline-size: 20px;
+  block-size: 20px;
+  flex: none;
+}
+.msg-menu-item:hover,
+.msg-menu-item:focus-visible {
+  background: var(--hover);
+}
+.msg-menu-item:active {
+  transform: scale(0.98);
+}
+/* reserved row while the async pin state is read: no late pop of the "Pin" label */
+.msg-menu-item-ph {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-block-size: 44px;
+  padding-inline: 16px;
+}
+.msg-menu-item-ph i {
+  display: block;
+  block-size: 14px;
+  border-radius: 7px;
+  background: var(--hover);
+}
+.msg-menu-item-ph i:first-child {
+  inline-size: 20px;
+  block-size: 20px;
+}
+.msg-menu-item-ph i:last-child {
+  inline-size: 72px;
+}
+/* mobile: a light scrim behind the menu (the message stays readable) */
+.msg-menu-scrim {
+  display: none;
+}
+@media (max-width: 640px) {
+  .msg-menu-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 39;
+    background: rgba(0, 0, 0, 0.18);
+    pointer-events: none;
+  }
+  .msg-menu-scrim[data-phase='enter'] {
+    animation: msg-scrim-in 180ms linear backwards;
+  }
+  .msg-menu-scrim[data-phase='exit'] {
+    animation: msg-scrim-out var(--dur-xs) linear forwards;
+  }
+}
+@keyframes msg-scrim-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes msg-scrim-out {
+  to {
+    opacity: 0;
+  }
+}
+.segmented {
+  display: flex;
+  background: var(--input-bg);
+  border-radius: 12px;
+  padding: 3px;
+  gap: 3px;
+}
+.segmented button {
+  flex: 1;
+  min-block-size: 42px;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  font-weight: 600;
+  color: var(--text-2);
+  transition: background-color var(--dur-fast), color var(--dur-fast);
+}
+.segmented button.on {
+  background: var(--bg);
+  color: var(--accent);
+  box-shadow: var(--shadow);
+}
+.msg-menu-item.plain {
+  color: var(--text);
+}
+.msg-menu-react {
+  display: flex;
+  justify-content: space-between;
+  padding: 3px 6px;
+  border-radius: var(--r-pill);
+  background: var(--menu-bg);
+  -webkit-backdrop-filter: var(--menu-blur, none);
+  backdrop-filter: var(--menu-blur, none);
+  box-shadow: var(--elev-2), inset 0 0 0 1px var(--line);
+}
+.msg-menu-react .rx-pick {
+  margin: 0;
+  inline-size: 34px;
+  block-size: 38px;
+  animation: rx-pop 240ms var(--ease-pop) backwards;
+  animation-delay: calc(var(--i, 0) * 20ms + 40ms);
+}
+@keyframes rx-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+.msg-menu-react .rx-pick:active {
+  transform: scale(0.9);
+}
+.row-menu {
+  inline-size: 220px;
+  gap: 0;
+}
