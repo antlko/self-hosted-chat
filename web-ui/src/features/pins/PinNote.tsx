@@ -3,15 +3,11 @@ import type { ComponentChildren } from 'preact';
 import type { MessageView, PinBody } from '../../engine';
 import { jumpToMessage } from '../messages/reply';
 import { toast } from '../../app/toast';
+import { noteTarget } from './note';
 import { senderLabel, target } from './sync';
-import { ps } from './strings';
+import { pinsVersion } from './store';
+import { ps, type PinKey } from './strings';
 import './pins.css';
-
-/** Pieces of a "{name} ..." template around the name (the name itself goes in a <bdi>). */
-const split = (tpl: string): [string, string] => {
-  const i = tpl.indexOf('{name}');
-  return [tpl.slice(0, i), tpl.slice(i + 6)];
-};
 
 /**
  * The service line of a stored `pin` row (ADR-013): centred like a day separator, not a bubble. Tappable when the target resolves here
@@ -20,7 +16,8 @@ const split = (tpl: string): [string, string] => {
 export function PinNote({ msg }: { msg: MessageView }) {
   const b = msg.body as PinBody | null;
   const ok = !!b && b.t === 'pin' && b.on;
-  const [tgt, setTgt] = useState<{ seq: number } | null>(null);
+  const [tgt, setTgt] = useState<{ seq: number; view: MessageView } | null>(null);
+  const ver = pinsVersion.value; // the target arrived / was deleted: look again
   useEffect(() => {
     if (!ok) return;
     let live = true;
@@ -28,21 +25,16 @@ export function PinNote({ msg }: { msg: MessageView }) {
     return () => {
       live = false;
     };
-  }, [msg.chatId, ok, b?.id, b?.from]);
+  }, [msg.chatId, ok, b?.id, b?.from, ver]);
   if (!ok || !b) return null;
   const who = senderLabel(msg.chatId, msg.senderUserId);
-  let text: ComponentChildren;
-  if (who === null) text = ps('noteMe');
-  else {
-    const [pre, post] = split(ps('noteBy'));
-    text = (
-      <>
-        {pre}
-        <bdi>{who || ps('noteUnknown')}</bdi>
-        {post}
-      </>
-    );
-  }
+  const nt = noteTarget(tgt?.view);
+  const who2 = who === null ? 'Me' : 'By';
+  const kind = nt.k === 'none' ? '' : nt.k === 'text' ? 'Text' : nt.k === 'photo' ? 'Photo' : nt.k === 'file' ? 'File' : 'Voice';
+  const tpl = ps(`note${who2}${kind}` as PinKey);
+  const text: ComponentChildren = tpl.split(/(\{name\}|\{text\})/).map((p, i) =>
+    p === '{name}' ? <bdi key={i}>{who || ps('noteUnknown')}</bdi> : p === '{text}' ? <bdi key={i}>{nt.k === 'text' ? nt.text : ''}</bdi> : p,
+  );
   const go = () => void jumpToMessage(msg.chatId, b.id).then((found) => !found && toast(ps('gone')));
   return (
     <div class="pinline-line" data-testid="pin-line">

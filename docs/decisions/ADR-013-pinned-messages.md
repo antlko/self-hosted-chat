@@ -57,3 +57,7 @@ State: sealed IndexedDB `pins` (label `h:<chatId>`, listed in `KNOWN_DBS` of `ap
   `await target(chatId, row.body)` -> `{seq}` (tappable: `jumpToMessage(seq)`) or `null` (target gone / not here: plain, not tappable). An unpin row draws nothing.
 - Bar tap: jump to `items[i].seq` (stored seq); after a jump show the next older item (`i+1`, wrap to 0).
 - Ordering, caps and the stored-target `from` check are in `model.ts` / `sync.ts` (a row contradicting a STORED target is ignored before folding).
+
+## Update 2026-12-14: how a pin shows in the chat (UI only, no wire change)
+- A pinned bubble shows a small pin icon left of its time (one signal `features/pins/marks.ts`, fed by the single per-chat subscription of the pin bar; no per-bubble subscription).
+- The service line quotes the target: `You pinned "text"` / `{name} pinned "text"`; text is cut at 32 graphemes with an ellipsis, photo / file / voice read `pinned a photo` / `pinned a file` / `pinned a voice message` (never the file name or caption), a missing or deleted target reads `pinned a message`. `sync.target()` now returns `{seq, view}`.

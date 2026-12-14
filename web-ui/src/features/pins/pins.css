@@ -162,6 +162,10 @@
   border: 0;
   border-radius: 12px;
   text-align: center;
+  max-inline-size: min(100%, 420px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .pinline-pill.go {
   cursor: pointer;

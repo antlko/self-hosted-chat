@@ -1527,3 +1527,23 @@ html[dir='rtl'] [aria-checked='true'] > .switch::after {
     transition: none;
   }
 }
+
+/* pin icon next to the time of a pinned message */
+.pin-mark {
+  flex: none;
+  margin-inline-end: 3px;
+  opacity: 0.85;
+  animation: fade-in var(--dur-fast) var(--ease) both;
+}
+.pin-mark.out {
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+  animation: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .pin-mark,
+  .pin-mark.out {
+    animation: none;
+    transition: none;
+  }
+}

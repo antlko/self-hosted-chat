@@ -6,7 +6,7 @@
  *   subscribe(chatId, cb: (l: PinList) => void): () => void   cb runs at once and whenever the list of that chat changes
  *   pin(chatId, target, on): Promise<PinResult>        pin / unpin; sends ONE sealed `pin` body; ok:true no-op when nothing changes
  *   retry(chatId): Promise<void>                       re-queues my refused pins (PinList.failed)
- *   target(chatId, body): Promise<{seq}|null>          service line: where a `pin` row points (null: not resolvable here -> not tappable)
+ *   target(chatId, body): Promise<{seq, view}|null>    service line: where a `pin` row points + the stored target (null: not resolvable here -> not tappable, "a message")
  *   senderLabel(chatId, userId): string | null         null = me ("You pinned ..."), else the member's name ('' unknown -> t('common.unknown'))
  *   catchUp(chatId): Promise<void>                     chat open: scans stored history back to the last scan (<= CATCHUP_CAP rows)
  *   MAX_PINS                                           UI limit (20); pin() answers {ok:false, error:'LIMIT'}
@@ -112,11 +112,11 @@ export function subscribe(chatId: string, cb: (l: PinList) => void): () => void 
 }
 
 /** Service line: where a `pin` row points. null: the target is not here (or contradicts `from`), so the line is not tappable. */
-export async function target(chatId: string, body: unknown): Promise<{ seq: number } | null> {
+export async function target(chatId: string, body: unknown): Promise<{ seq: number; view: MessageView } | null> {
   const b = asPin(body);
   if (!b) return null;
   const v = await engine.findMessage(chatId, b.id).catch(() => null);
-  return resolves(v, b.from) ? { seq: v.seq as number } : null;
+  return resolves(v, b.from) ? { seq: v.seq as number, view: v } : null;
 }
 
 // ---- feeds ----------------------------------------------------------------------------------------------------------

@@ -12,7 +12,7 @@ let cb: ((l: unknown) => void) | null = null;
 const retry = vi.fn(async () => undefined);
 const pinFn = vi.fn(async () => ({ ok: true }));
 const catchUp = vi.fn(async () => undefined);
-let tgt: { seq: number } | null = { seq: 3 };
+let tgt: { seq: number; view?: MessageView } | null = { seq: 3 };
 vi.mock('./sync', () => ({
   subscribe: (_c: string, f: (l: unknown) => void) => {
     cb = f;
@@ -107,6 +107,53 @@ describe('PinNote', () => {
     expect(a.container.textContent).toBe('Pat pinned a message');
     cleanup();
     expect(render(<PinNote msg={pinRow({}, false)} />).container.textContent).toBe('');
+  });
+});
+
+describe('PinNote with the pinned content', () => {
+  const withView = (kind: string, body: unknown, who = 'peer') => {
+    tgt = { seq: 3, view: { ...view(3, ''), kind, body } as MessageView };
+    return render(<PinNote msg={pinRow({ senderUserId: who })} />);
+  };
+  const cases: Array<[string, string, unknown, string, string]> = [
+    ['en', 'text', { text: 'my own top up' }, 'Pat pinned "my own top up"', 'You pinned "my own top up"'],
+    ['en', 'photo', { caption: 'x' }, 'Pat pinned a photo', 'You pinned a photo'],
+    ['en', 'file', { name: 'secret.pdf' }, 'Pat pinned a file', 'You pinned a file'],
+    ['en', 'voice', {}, 'Pat pinned a voice message', 'You pinned a voice message'],
+    ['ru', 'text', { text: 'пополнение' }, 'Pat закрепил(а) «пополнение»', 'Вы закрепили «пополнение»'],
+    ['ru', 'photo', {}, 'Pat закрепил(а) фото', 'Вы закрепили фото'],
+    ['ru', 'file', {}, 'Pat закрепил(а) файл', 'Вы закрепили файл'],
+    ['ru', 'voice', {}, 'Pat закрепил(а) голосовое сообщение', 'Вы закрепили голосовое сообщение'],
+    ['uk', 'text', { text: 'поповнення' }, 'Pat закріпив(ла) «поповнення»', 'Ви закріпили «поповнення»'],
+    ['uk', 'photo', {}, 'Pat закріпив(ла) фото', 'Ви закріпили фото'],
+    ['uk', 'file', {}, 'Pat закріпив(ла) файл', 'Ви закріпили файл'],
+    ['uk', 'voice', {}, 'Pat закріпив(ла) голосове повідомлення', 'Ви закріпили голосове повідомлення'],
+  ];
+  for (const [lng, kind, body, by, me] of cases) {
+    it(`${lng} ${kind}`, async () => {
+      setDict(en, 'en');
+      const { lang } = await import('../../i18n');
+      lang.value = lng as 'en';
+      try {
+        const a = withView(kind, { v: 1, t: kind, ...(body as object) });
+        await waitFor(() => expect(a.container.textContent).toBe(by));
+        cleanup();
+        const b = withView(kind, { v: 1, t: kind, ...(body as object) }, 'me');
+        await waitFor(() => expect(b.container.textContent).toBe(me));
+      } finally {
+        lang.value = 'en';
+      }
+    });
+  }
+  it('long text is cut inside the quotes; markup stays text; a deleted / missing target falls back to "a message"', async () => {
+    const a = withView('text', { v: 1, t: 'text', text: `<b>x</b>${'y'.repeat(60)}` });
+    await waitFor(() => expect(a.container.textContent).toBe(`Pat pinned "<b>x</b>${'y'.repeat(32 - 8)}…"`));
+    expect(a.container.querySelector('b')).toBeNull();
+    cleanup();
+    tgt = { seq: 3, view: { ...view(3, 'gone'), deleted: true } as MessageView };
+    const b = render(<PinNote msg={pinRow()} />);
+    await waitFor(() => expect(b.container.querySelector('button')).toBeTruthy());
+    expect(b.container.textContent).toBe('Pat pinned a message');
   });
 });
 

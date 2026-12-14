@@ -5,6 +5,7 @@ import { avatarColor } from '../../ui/Avatar';
 import { bubbleKinds } from '../../ui/extensions';
 import { IconCheck, IconHeart } from '../../ui/Icons';
 import { memo } from '../../ui/memo';
+import { PinMark } from './PinMark';
 import { FwdHeader, QuoteBlock, extrasOf } from './Quote';
 import { Ticks } from './Ticks';
 import { canAct, menu, useBubbleGestures } from './actions';
@@ -105,6 +106,7 @@ function BubbleView({ msg, first, last, fresh, sender }: BubbleProps) {
         {ex.reply && <QuoteBlock chatId={msg.chatId} reply={ex.reply} />}
         <span class="text">{body(msg)}</span>
         <span class="meta">
+          <PinMark chatId={msg.chatId} id={msg.clientMsgId} />
           <time dateTime={new Date(msg.ts).toISOString()}>{timeOf(msg.ts)}</time>
           {status && <Ticks status={status} />}
         </span>

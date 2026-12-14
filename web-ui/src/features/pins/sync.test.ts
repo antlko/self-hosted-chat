@@ -243,7 +243,7 @@ describe('subscribe + service line helpers', () => {
   it('target() resolves only a stored, live, same-author target; senderLabel names the pinner', async () => {
     hist = [msg(1), msg(2, 'cat')];
     const b = (t: number, from: string) => ({ v: 1, t: 'pin', id: uid(t), from, seq: t, on: true, at: 1 });
-    expect(await sync.target('c', b(1, 'bob'))).toEqual({ seq: 1 });
+    expect(await sync.target('c', b(1, 'bob'))).toMatchObject({ seq: 1, view: { clientMsgId: expect.any(String), kind: 'text' } });
     expect(await sync.target('c', b(2, 'bob'))).toBeNull();
     expect(await sync.target('c', b(9, 'bob'))).toBeNull();
     expect(await sync.target('c', { t: 'pin' })).toBeNull();

@@ -17,8 +17,11 @@ test('direct: A pins -> service line and bar on both sides; tap scrolls to a tar
   await send(a, 'pin-target');
   await expect(msgOf(b, 'pin-target')).toBeVisible({ timeout: 20_000 });
   await chooseFromMenu(a, 'pin-target', 'Pin');
-  await expect(lines(a)).toHaveText(['You pinned a message'], { timeout: 20_000 });
-  await expect(lines(b)).toHaveText(['Alice pinned a message'], { timeout: 20_000 });
+  await expect(lines(a)).toHaveText(['You pinned "pin-target"'], { timeout: 20_000 });
+  await expect(lines(b)).toHaveText(['Alice pinned "pin-target"'], { timeout: 20_000 });
+  // the pinned bubble itself carries a small pin icon next to its time, on both sides
+  await expect(msgOf(a, 'pin-target').getByTestId('pin-mark')).toHaveCount(1);
+  await expect(msgOf(b, 'pin-target').getByTestId('pin-mark')).toHaveCount(1);
   await expect(bar(a)).toContainText('pin-target');
   await expect(bar(b)).toContainText('pin-target');
   await expect(bar(b)).toContainText('Pinned message');
@@ -56,6 +59,17 @@ test('direct: A pins -> service line and bar on both sides; tap scrolls to a tar
   await expect(bar(a)).toHaveCount(0, { timeout: 20_000 });
   await expect(bar(b)).toHaveCount(0, { timeout: 20_000 });
   expect(await lines(b).count()).toBe(countLines);
+  await expect(msgOf(b, 'filler 100').getByTestId('pin-mark')).toHaveCount(0);
+});
+
+test('service line cuts a long text inside the quotes', async ({ browser, stack }) => {
+  test.setTimeout(120_000);
+  const { a, b } = await pair(browser, stack);
+  const long = 'Long pinned message that goes on and on and on forever';
+  await send(a, long);
+  await expect(msgOf(b, long)).toBeVisible({ timeout: 20_000 });
+  await chooseFromMenu(a, long, 'Pin');
+  await expect(lines(b)).toHaveText(['Alice pinned "Long pinned message that goes on…"'], { timeout: 20_000 });
 });
 
 test('group: any member may pin and unpin; the newcomer side shows the line and the bar', async ({ browser, stack }) => {
@@ -70,9 +84,12 @@ test('group: any member may pin and unpin; the newcomer side shows the line and 
   await send(a, 'team rule');
   await expect(msgOf(b, 'team rule')).toBeVisible({ timeout: 20_000 });
   await chooseFromMenu(a, 'team rule', 'Pin');
-  await expect(lines(b)).toHaveText(['Alice pinned a message'], { timeout: 20_000 });
+  await expect(lines(b)).toHaveText(['Alice pinned "team rule"'], { timeout: 20_000 });
   await expect(bar(b)).toContainText('team rule');
+  await expect(msgOf(b, 'team rule').getByTestId('pin-mark')).toHaveCount(1);
   await chooseFromMenu(b, 'team rule', 'Unpin');
+  await expect(msgOf(a, 'team rule').getByTestId('pin-mark')).toHaveCount(0, { timeout: 20_000 });
+  await expect(msgOf(b, 'team rule').getByTestId('pin-mark')).toHaveCount(0, { timeout: 20_000 });
   await expect(bar(b)).toHaveCount(0, { timeout: 20_000 });
   await expect(bar(a)).toHaveCount(0, { timeout: 20_000 });
 });

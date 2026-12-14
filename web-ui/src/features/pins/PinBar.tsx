@@ -3,6 +3,7 @@ import { toast } from '../../app/toast';
 import { IconUnpin } from '../../ui/Icons';
 import { jumpToMessage, snippetOf } from '../messages/reply';
 import { catchUp, pin, retry, subscribe, type PinItem, type PinList } from './sync';
+import { setPinned } from './marks';
 import { ps } from './strings';
 import './pins.css';
 
@@ -48,11 +49,15 @@ export function PinBar({ chatId }: { chatId: string }) {
       const first = seen.current.size === 0;
       seen.current = new Set(l.items.map((i) => i.id));
       if (fresh && !first) setCur(null); // a new pin: the bar goes back to the newest one
+      setPinned(chatId, l.ids);
       setList(l);
       if (l.items.length > 0 || l.failed) setShown(l);
     });
     void catchUp(chatId).catch(() => undefined); // safety net once per open
-    return off;
+    return () => {
+      off();
+      setPinned(chatId, null);
+    };
   }, [chatId]);
 
   const has = !!list && (list.items.length > 0 || list.failed);
