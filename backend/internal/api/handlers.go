@@ -468,6 +468,49 @@ func (s *Server) removeMember(w http.ResponseWriter, r *http.Request, p store.Pr
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// setMemberRole: a chat admin promotes a member to admin or demotes another admin (group chats only).
+func (s *Server) setMemberRole(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	chatID, ok1 := store.NormUUID(r.PathValue("id"))
+	target, ok2 := store.NormUUID(r.PathValue("userId"))
+	var body struct {
+		Role string `json:"role"`
+	}
+	if !ok1 || !ok2 || target == p.UserID {
+		writeErr(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if body.Role != "admin" && body.Role != "member" {
+		writeErr(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	changed, err := s.c.Store.SetMemberRole(r.Context(), chatID, p.UserID, target, body.Role)
+	switch {
+	case errors.Is(err, store.ErrNotMember), errors.Is(err, store.ErrNotFound):
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	case errors.Is(err, store.ErrForbidden):
+		writeErr(w, http.StatusForbidden, "forbidden")
+		return
+	case errors.Is(err, store.ErrNotGroup):
+		writeErr(w, http.StatusBadRequest, "not_group")
+		return
+	case err != nil:
+		s.internal(w, err)
+		return
+	}
+	if changed {
+		op := "promoted"
+		if body.Role == "member" {
+			op = "demoted"
+		}
+		s.notifyMembers(r, chatID, ws.MemberFrame(chatID, op, target, nil, nil, ""), "")
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 const (
 	defaultInviteTTL = 30 * 24 * time.Hour
 	maxInviteTTL     = 30 * 24 * time.Hour

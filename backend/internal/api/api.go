@@ -169,6 +169,7 @@ func (s *Server) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /api/chats", s.guard(s.createChat))
 	mux.Handle("DELETE /api/chats/{id}/members/me", s.guard(s.leave))
 	mux.Handle("DELETE /api/chats/{id}/members/{userId}", s.guard(s.removeMember))
+	mux.Handle("PUT /api/chats/{id}/members/{userId}", s.guard(s.setMemberRole))
 	mux.Handle("POST /api/invites", s.guard(s.createInvite))
 	mux.Handle("GET /api/invites/{id}", s.public(s.getInvite))
 	mux.Handle("POST /api/invites/{id}/join", s.guard(s.join))

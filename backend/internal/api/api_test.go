@@ -912,6 +912,79 @@ func TestRemoveMemberEndToEnd(t *testing.T) {
 	}
 }
 
+func TestSetMemberRoleEndToEnd(t *testing.T) {
+	e := newEnv(t, withSetup)
+	a := e.admin()
+	chatID := e.do("POST", "/api/chats", map[string]any{"kind": "group"}, a.token).Body["chatId"].(string)
+	join := func() acct {
+		inv := newInviteID()
+		e.do("POST", "/api/invites", map[string]any{"id": inv, "chatId": chatID}, a.token)
+		invb, _ := b64.DecodeString(inv)
+		u, r := e.register(map[string]any{"inviteId": store.B64(invb)})
+		if r.Status != 201 {
+			t.Fatalf("%v", r)
+		}
+		if j := e.do("POST", "/api/invites/"+inv+"/join", map[string]any{"proof": store.B64(make([]byte, 32))}, u.token); j.Status != 200 {
+			t.Fatalf("%v", j)
+		}
+		return u
+	}
+	b, c := join(), join()
+	wa, wb, wcc := e.wsDial(a), e.wsDial(b), e.wsDial(c)
+	for _, w := range []*wsc{wa, wb, wcc} {
+		w.next("chat_state")
+	}
+	path := func(u acct) string { return "/api/chats/" + chatID + "/members/" + u.userID }
+	role := map[string]any{"role": "admin"}
+	if r := e.do("PUT", path(c), role, b.token); r.Status != 403 {
+		t.Fatalf("non-admin: %v", r)
+	}
+	if r := e.do("PUT", path(a), role, a.token); r.Status != 400 {
+		t.Fatalf("self: %v", r)
+	}
+	if r := e.do("PUT", path(b), map[string]any{"role": "owner"}, a.token); r.Status != 400 {
+		t.Fatalf("bad role: %v", r)
+	}
+	out, _ := e.registerViaInvite(a)
+	if r := e.do("PUT", path(out), role, a.token); r.Status != 404 {
+		t.Fatalf("non-member: %v", r)
+	}
+	if r := e.do("PUT", path(b), role, ""); r.Status != 401 {
+		t.Fatalf("unauth: %v", r)
+	}
+	if r := e.call("PUT", path(b), role, a.token, "https://evil.example"); r.Status != 403 {
+		t.Fatalf("origin: %v", r)
+	}
+	d := e.do("POST", "/api/chats", map[string]any{"kind": "direct"}, a.token).Body["chatId"].(string)
+	if r := e.do("PUT", "/api/chats/"+d+"/members/"+b.userID, role, a.token); r.Status != 400 {
+		t.Fatalf("direct: %v", r)
+	}
+	if r := e.do("PUT", path(b), role, a.token); r.Status != 204 {
+		t.Fatalf("promote: %v", r)
+	}
+	for _, w := range []*wsc{wa, wb, wcc} {
+		if m := w.next("member"); m["op"] != "promoted" || m["userId"] != b.userID || m["chatId"] != chatID {
+			t.Fatalf("%v", m)
+		}
+	}
+	// A repeat is a silent no-op; the new admin can demote the old one, who is announced as demoted.
+	if r := e.do("PUT", path(b), role, a.token); r.Status != 204 {
+		t.Fatalf("repeat: %v", r)
+	}
+	wa.quiet("member")
+	if r := e.do("PUT", path(a), map[string]any{"role": "member"}, b.token); r.Status != 204 {
+		t.Fatalf("demote: %v", r)
+	}
+	for _, w := range []*wsc{wa, wb, wcc} {
+		if m := w.next("member"); m["op"] != "demoted" || m["userId"] != a.userID {
+			t.Fatalf("%v", m)
+		}
+	}
+	if r := e.do("PUT", path(c), role, a.token); r.Status != 403 {
+		t.Fatalf("demoted admin: %v", r)
+	}
+}
+
 func TestClientIPTrust(t *testing.T) {
 	tr, fl := true, false
 	for _, tc := range []struct {

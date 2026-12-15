@@ -276,6 +276,57 @@ func (s *Store) RemoveMember(ctx context.Context, chatID, adminID, targetID stri
 	})
 }
 
+// SetMemberRole lets a chat admin promote an active member of a group chat to admin or demote another admin to member.
+// changed=false means the target already had the role (a no-op, not an error). The chat row lock serialises concurrent
+// role changes and removals: the caller is re-checked as an active admin inside the lock, so two admins demoting each other
+// cannot leave a group without an admin (the later one finds itself demoted and gets ErrForbidden).
+func (s *Store) SetMemberRole(ctx context.Context, chatID, adminID, targetID, role string) (changed bool, err error) {
+	if role != "admin" && role != "member" {
+		return false, ErrForbidden
+	}
+	err = s.tx(ctx, func(t pgx.Tx) error {
+		var kind string
+		if err := t.QueryRow(ctx, `SELECT kind FROM chats WHERE id=$1 FOR UPDATE`, chatID).Scan(&kind); err != nil {
+			if isNoRows(err) {
+				return ErrNotMember
+			}
+			return err
+		}
+		var mine string
+		err := t.QueryRow(ctx, `SELECT role FROM chat_members WHERE chat_id=$1 AND user_id=$2 AND left_at IS NULL`, chatID, adminID).Scan(&mine)
+		if isNoRows(err) {
+			return ErrNotMember
+		}
+		if err != nil {
+			return err
+		}
+		if mine != "admin" {
+			return ErrForbidden
+		}
+		if kind != "group" {
+			return ErrNotGroup
+		}
+		if adminID == targetID {
+			return ErrForbidden
+		}
+		tag, err := t.Exec(ctx, `UPDATE chat_members SET role=$3 WHERE chat_id=$1 AND user_id=$2 AND left_at IS NULL AND role<>$3`, chatID, targetID, role)
+		if err != nil {
+			return err
+		}
+		changed = tag.RowsAffected() == 1
+		if !changed {
+			var one int
+			err := t.QueryRow(ctx, `SELECT 1 FROM chat_members WHERE chat_id=$1 AND user_id=$2 AND left_at IS NULL`, chatID, targetID).Scan(&one)
+			if isNoRows(err) {
+				return ErrNotFound
+			}
+			return err
+		}
+		return nil
+	})
+	return changed, err
+}
+
 // Msg is a stored message as served to clients.
 type Msg struct {
 	Seq         int64  `json:"seq"`

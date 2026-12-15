@@ -235,3 +235,93 @@ func TestConcurrentLeaveAndSend(t *testing.T) {
 		t.Fatal("send after leave accepted")
 	}
 }
+
+func roleOf(t *testing.T, s *store.Store, chat, user string) string {
+	t.Helper()
+	var r string
+	if err := s.Pool.QueryRow(bg, `SELECT role FROM chat_members WHERE chat_id=$1 AND user_id=$2`, chat, user).Scan(&r); err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+func TestSetMemberRole(t *testing.T) {
+	s := storetest.New(t)
+	chat, us := group(t, s, 3)
+	admin, b, c := us[0], us[1], us[2]
+	if _, err := s.SetMemberRole(bg, chat, b.UserID, c.UserID, "admin"); !errors.Is(err, store.ErrForbidden) {
+		t.Fatalf("non-admin promote: %v", err)
+	}
+	if _, err := s.SetMemberRole(bg, chat, admin.UserID, admin.UserID, "member"); !errors.Is(err, store.ErrForbidden) {
+		t.Fatalf("self: %v", err)
+	}
+	if _, err := s.SetMemberRole(bg, chat, admin.UserID, storetest.Register(t, s).UserID, "admin"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("non-member target: %v", err)
+	}
+	if _, err := s.SetMemberRole(bg, chat, storetest.Register(t, s).UserID, b.UserID, "admin"); !errors.Is(err, store.ErrNotMember) {
+		t.Fatalf("non-member caller: %v", err)
+	}
+	if _, err := s.SetMemberRole(bg, chat, admin.UserID, b.UserID, "owner"); err == nil {
+		t.Fatal("unknown role accepted")
+	}
+	d, _ := s.CreateChat(bg, "direct", admin.UserID)
+	if _, err := s.SetMemberRole(bg, d, admin.UserID, b.UserID, "admin"); !errors.Is(err, store.ErrNotGroup) {
+		t.Fatalf("direct: %v", err)
+	}
+	if ch, err := s.SetMemberRole(bg, chat, admin.UserID, b.UserID, "admin"); err != nil || !ch || roleOf(t, s, chat, b.UserID) != "admin" {
+		t.Fatalf("promote: changed=%v err=%v", ch, err)
+	}
+	if ch, err := s.SetMemberRole(bg, chat, admin.UserID, b.UserID, "admin"); err != nil || ch {
+		t.Fatalf("repeat promote must be a no-op: changed=%v err=%v", ch, err)
+	}
+	// A new admin can act: demote the original admin, who is then powerless.
+	if ch, err := s.SetMemberRole(bg, chat, b.UserID, admin.UserID, "member"); err != nil || !ch {
+		t.Fatalf("demote: %v %v", ch, err)
+	}
+	if _, err := s.SetMemberRole(bg, chat, admin.UserID, c.UserID, "admin"); !errors.Is(err, store.ErrForbidden) {
+		t.Fatalf("demoted admin still acts: %v", err)
+	}
+	// A member who left cannot be promoted.
+	if _, err := s.Leave(bg, chat, c.UserID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SetMemberRole(bg, chat, b.UserID, c.UserID, "admin"); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("left member: %v", err)
+	}
+}
+
+// Two admins demoting each other at once: the chat row lock serialises them, exactly one wins, and a group always keeps an admin.
+func TestSetMemberRoleMutualDemoteKeepsAnAdmin(t *testing.T) {
+	s := storetest.New(t)
+	for i := 0; i < 10; i++ {
+		chat, us := group(t, s, 2)
+		a, b := us[0], us[1]
+		if _, err := s.SetMemberRole(bg, chat, a.UserID, b.UserID, "admin"); err != nil {
+			t.Fatal(err)
+		}
+		var wg sync.WaitGroup
+		var okN atomic.Int32
+		start := make(chan struct{})
+		for _, p := range [][2]*storetest.User{{a, b}, {b, a}} {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				<-start
+				if _, err := s.SetMemberRole(bg, chat, p[0].UserID, p[1].UserID, "member"); err == nil {
+					okN.Add(1)
+				} else if !errors.Is(err, store.ErrForbidden) {
+					t.Errorf("unexpected: %v", err)
+				}
+			}()
+		}
+		close(start)
+		wg.Wait()
+		var n int
+		if err := s.Pool.QueryRow(bg, `SELECT count(*) FROM chat_members WHERE chat_id=$1 AND left_at IS NULL AND role='admin'`, chat).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if okN.Load() != 1 || n != 1 {
+			t.Fatalf("round %d: winners=%d admins=%d", i, okN.Load(), n)
+		}
+	}
+}
