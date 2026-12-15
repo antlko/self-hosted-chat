@@ -120,19 +120,19 @@ test('an animated background is selectable, runs, and pauses under reduced motio
   await expect(fxCanvas(a.page)).toHaveAttribute('data-fx', 'run');
 });
 
-test('an animated background shared "for both" shows in the friend\'s chat and on their profile screen; an old id degrades to the default', async ({ browser, stack }) => {
+test('an animated background shared "for both" shows in the friend\'s chat (and is not a profile background); an old id degrades to the default', async ({ browser, stack }) => {
   test.setTimeout(180_000);
   const { a, b } = await pair(browser, stack);
   await openBackground(a.page);
   await animatedTile(a.page).click();
   await a.page.getByRole('button', { name: 'Apply' }).click();
-  await expect(b.page.locator('.chat-body .wp .wp-art[data-id="fx-aurora"]')).toBeVisible({ timeout: 30_000 });
-  await expect(b.page.locator('.chat-body .wp canvas.wp-fx')).toHaveAttribute('data-fx', 'run');
+  await expect(b.page.locator('.chat-stage > .wp .wp-art[data-id="fx-aurora"]')).toBeVisible({ timeout: 30_000 });
+  await expect(b.page.locator('.chat-stage > .wp canvas.wp-fx')).toHaveAttribute('data-fx', 'run');
   await b.page.locator('.chat-bar .who').click();
-  const banner = b.page.getByTestId('info-backdrop');
-  await expect(banner).toBeVisible({ timeout: 20_000 });
-  await expect(banner.locator('.wp-art[data-id="fx-aurora"]')).toBeVisible();
-  await snap(b.page, 'friend-profile-backdrop');
+  // the Info screen no longer falls back to the chat wallpaper: a wallpaper shared "for both" is not a profile background
+  await expect(b.page.locator('.screen:not(.leaving) .ph-info')).toBeVisible({ timeout: 20_000 });
+  await expect(b.page.locator('.screen:not(.leaving) .ph-info')).toHaveAttribute('data-has-bg', '0');
+  await snap(b.page, 'friend-profile-no-backdrop');
 });
 
 test('perf: frame cost of every animated background (4x CPU throttle on chromium)', async ({ browser, stack }, info) => {

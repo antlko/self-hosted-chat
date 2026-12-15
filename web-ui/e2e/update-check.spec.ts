@@ -54,7 +54,7 @@ async function edge(target: string): Promise<Edge> {
       e.healOnNavigation = false;
       e.staleSw = false;
     }
-    const up = httpRequest({ host: t.hostname, port: t.port, path: req.url, method: req.method, headers: req.headers }, (r) => {
+    const up = httpRequest({ host: t.hostname, port: t.port, path: req.url, method: req.method, headers: path === '/sw.js' ? { ...req.headers, 'accept-encoding': 'identity' } : req.headers }, (r) => { // sw.js is rewritten below as text, so ask upstream for the plain file (a stale precompressed .br/.gz in dist would otherwise reach the browser undecoded)
       if (path === '/sw.js') {
         e.swFetches++;
         const chunks: Buffer[] = [];

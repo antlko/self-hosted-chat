@@ -104,6 +104,32 @@ describe('chat list with pins and folders', () => {
     expect(chatTab.value).toBe('f1');
   });
 
+  it('switching tabs slides the list in from the side of the new tab (opacity-only under low effects)', async () => {
+    st({ folders: [{ id: 'f1', name: 'F', chatIds: ['b'], pins: [] }] });
+    const calls: { kf: Keyframe[] }[] = [];
+    const orig = HTMLElement.prototype.animate;
+    HTMLElement.prototype.animate = function (kf: Keyframe[]) {
+      calls.push({ kf });
+      return {} as Animation;
+    } as typeof orig;
+    try {
+      render(<ChatList />);
+      fireEvent.click(screen.getAllByRole('tab')[1]!);
+      await waitFor(() => expect(calls.length).toBe(1));
+      expect(calls[0]!.kf[0]!.transform).toBe('translateX(28px)'); // the new tab is to the right: the list comes from the right
+      fireEvent.click(screen.getAllByRole('tab')[0]!);
+      await waitFor(() => expect(calls.length).toBe(2));
+      expect(calls[1]!.kf[0]!.transform).toBe('translateX(-28px)');
+      document.documentElement.setAttribute('data-lowfx', '');
+      fireEvent.click(screen.getAllByRole('tab')[1]!);
+      await waitFor(() => expect(calls.length).toBe(3));
+      expect(calls[2]!.kf[0]!.transform).toBe('none');
+    } finally {
+      document.documentElement.removeAttribute('data-lowfx');
+      HTMLElement.prototype.animate = orig;
+    }
+  });
+
   it('a removed folder falls back to All; an empty folder says so', () => {
     st({ folders: [{ id: 'f1', name: 'F', chatIds: [], pins: [] }] });
     chatTab.value = 'f1';

@@ -54,6 +54,13 @@ export async function forwardMessage(msg: MessageView, targets: string[]): Promi
   if (body.t === 'todo' || body.t === 'article') {
     // a checklist goes as a fresh unchecked copy of its CURRENT rows (never the other people's ticks); an article as it is. Polls are not forwardable.
     let copy: { title: string; items: { id: string; text: string }[]; shared: boolean } | null = null;
+    let art = body.t === 'article' ? { title: body.title, md: body.md } : null;
+    if (body.t === 'article') {
+      // the author's latest edit is what gets forwarded
+      const { load } = await import('../cards/sync');
+      const cur = (await load(msg.chatId)).article(msg);
+      if (cur) art = { title: cur.title, md: cur.md };
+    }
     if (body.t === 'todo') {
       const { load } = await import('../cards/sync');
       copy = (await load(msg.chatId)).todoCopy(msg);
@@ -63,7 +70,7 @@ export async function forwardMessage(msg: MessageView, targets: string[]): Promi
     for (const id of targets) {
       try {
         if (copy) await engine.sendTodo(id, copy, { fwd });
-        else if (body.t === 'article') await engine.sendArticle(id, { title: body.title, md: body.md }, { fwd });
+        else if (art) await engine.sendArticle(id, art, { fwd });
       } catch {
         failed.push(id);
       }

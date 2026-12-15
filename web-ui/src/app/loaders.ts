@@ -12,3 +12,4 @@ export const loadGroupInfo = () => import('../features/chats/GroupInfo');
 export const loadInvite = () => import('../features/chats/InviteScreen');
 export const loadWallpaperPicker = () => import('../features/wallpaper/Picker');
 export const loadSafety = () => import('../features/messages/SafetyScreen');
+export const loadInviteManager = () => import('../features/chats/InviteManager');

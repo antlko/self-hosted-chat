@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { decodeBody, encodeBody } from '../engine/body';
-import { MAX_VNOTE_SEC, VNOTE_AUDIO_BPS, VNOTE_VIDEO_BPS, VnoteRecorder, vnoteMime } from './vnote';
+import { avgLuma, encodeThumb, waitBrightFrame, MAX_VNOTE_SEC, VNOTE_AUDIO_BPS, VNOTE_VIDEO_BPS, VnoteRecorder, vnoteMime } from './vnote';
 import { VIDEO_CANDIDATES, pickVideoMime } from './vnoteMime';
 import type { RecorderDeps } from './voice';
 
@@ -163,5 +163,39 @@ describe('VnoteRecorder', () => {
     FakeRecorder.last.onerror!();
     expect(FakeRecorder.last.opts.mimeType).toBe('video/webm;codecs=vp8,opus');
     FakeRecorder.supported = ['video/webm;codecs=vp8,opus'];
+  });
+});
+
+describe('first-frame poster', () => {
+  it('avgLuma: black is 0, white is ~255', () => {
+    expect(avgLuma(new Uint8ClampedArray([0, 0, 0, 255, 0, 0, 0, 255]))).toBe(0);
+    expect(avgLuma(new Uint8ClampedArray([255, 255, 255, 255]))).toBeGreaterThan(254);
+  });
+  it('waits 600 ms, retries every 150 ms while dark, stops once lit', async () => {
+    const waits: number[] = [];
+    const lumas = [3, 5, 40];
+    let i = 0;
+    await waitBrightFrame(() => lumas[i++]!, async (ms) => void waits.push(ms));
+    expect(waits).toEqual([600, 150, 150]);
+    expect(i).toBe(3);
+  });
+  it('gives up after 1.5 s of darkness and still returns', async () => {
+    const waits: number[] = [];
+    await waitBrightFrame(() => 0, async (ms) => void waits.push(ms));
+    expect(waits[0]).toBe(600);
+    expect(waits.slice(1).reduce((a, b) => a + b, 0)).toBe(1500);
+  });
+  it('encodes q0.7, falls back to q0.5 when over 2900 chars, none when still over', () => {
+    const url = (n: number) => 'data:image/jpeg;base64,' + 'A'.repeat(n);
+    const qs: number[] = [];
+    const mk = (sizes: number[]) => ({ toDataURL: (_t: string, q: number) => (qs.push(q), url(sizes[qs.length - 1]!)) });
+    expect(encodeThumb(mk([2900, 0]))).toHaveLength(2900);
+    expect(qs).toEqual([0.7]);
+    qs.length = 0;
+    expect(encodeThumb(mk([3500, 2000]))).toHaveLength(2000);
+    expect(qs).toEqual([0.7, 0.5]);
+    qs.length = 0;
+    expect(encodeThumb(mk([3500, 3100]))).toBeUndefined();
+    expect(encodeThumb({ toDataURL: () => 'data:image/png;base64,AA' })).toBeUndefined();
   });
 });

@@ -275,6 +275,8 @@ export interface ArticleBody extends Extras {
   title: string;
   md: string;
 }
+/** The author's edit of an article (hidden event, PROTOCOL.md 5k): the new title and text replace the sent ones. The whole body must fit MAX_BODY_BYTES. */
+export type ArticleOpBody = { v: 1; t: 'article_op'; id: string; from: string; at: number; h: 1; op: 'set'; title: string; md: string };
 /** Round video message: `side` = edge of the square the circle is cut from. */
 export interface VnoteBody extends MediaCommon, Extras {
   v: 1;
@@ -283,13 +285,13 @@ export interface VnoteBody extends MediaCommon, Extras {
   side: number;
 }
 
-export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | XferBody | PhotoBody | FileBody | VoiceBody | DeleteBody | ReactionBody | WallpaperBody | PinBody | GroupPhotoBody | TodoBody | TodoOpBody | PollBody | VoteBody | ArticleBody | VnoteBody | UnknownBody;
+export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | XferBody | PhotoBody | FileBody | VoiceBody | DeleteBody | ReactionBody | WallpaperBody | PinBody | GroupPhotoBody | TodoBody | TodoOpBody | PollBody | VoteBody | ArticleBody | ArticleOpBody | VnoteBody | UnknownBody;
 export type MessageKind = MessageBody['t'];
 
 /** Kinds that count for unread badges and last-message previews. A shared background change counts too (2026-12-10): it reads like a new message in the chat list. */
 export const PREVIEWABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'call', 'wallpaper', 'gphoto', 'xfer', 'todo', 'poll', 'article', 'vnote']);
 
-/** The four visible card kinds of ADR-015 (weight 1). Their event rows (`todo_op`, `vote`) are EVENT_KINDS. */
+/** The four visible card kinds of ADR-015 (weight 1). Their event rows (`todo_op`, `vote`, `article_op`) are EVENT_KINDS. */
 export const CARD_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>(['todo', 'poll', 'article', 'vnote']);
 
 /** Kinds a user can delete (text and attachments). Calls, meta, profile, member_add, delete are protocol/system messages; event rows are never deletable. */
@@ -308,7 +310,7 @@ export const QUOTABLE: ReadonlySet<MessageKind> = PINNABLE;
 export const FORWARDABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'todo', 'article', 'vnote']);
 
 /** Hidden weight-0 event rows (ADR-015): stored, sequenced and carried by `stored`, but never listed by loadLatest / loadBefore / findMessage. */
-export const EVENT_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>(['todo_op', 'vote']);
+export const EVENT_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>(['todo_op', 'vote', 'article_op']);
 
 /** A row that the message list never shows: control messages (delete, reaction), card events, and unknown kinds that sent `"h":1`. */
 export function isHiddenRow(r: { kind: MessageKind; body?: MessageBody | null }): boolean {
@@ -554,6 +556,12 @@ function decodeArticle(o: Record<string, unknown>, bytes: number): ArticleBody |
   return { v: 1, t: 'article', title: o.title, md: o.md, ...decodeExtras(o) };
 }
 
+function decodeArticleOp(o: Record<string, unknown>, bytes: number): ArticleOpBody | null {
+  if (o.h !== 1 || o.op !== 'set' || !isUuid(o.id) || !isStr(o.from) || !USER_RE.test(o.from) || !isInt(o.at, 0, Number.MAX_SAFE_INTEGER)) return null;
+  if (bytes > MAX_BODY_BYTES || !isStr(o.title) || o.title.length < 1 || o.title.length > MAX_ARTICLE_TITLE || !isStr(o.md) || o.md.length < 1 || o.md.length > MAX_ARTICLE_MD) return null;
+  return { v: 1, t: 'article_op', id: o.id, from: o.from, at: o.at, h: 1, op: 'set', title: o.title, md: o.md };
+}
+
 function decodeVnote(o: Record<string, unknown>): VnoteBody | null {
   const c = decodeCommon(o);
   if (!c || !VNOTE_MIME_RE.test(c.mime) || c.size > VNOTE_MAX_SIZE) return null;
@@ -638,6 +646,8 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
       return decodeVote(o) ?? unknownOf(o);
     case 'article':
       return decodeArticle(o, bytes.length) ?? { v: 1, t: 'unknown' };
+    case 'article_op':
+      return decodeArticleOp(o, bytes.length) ?? unknownOf(o);
     case 'vnote':
       return decodeVnote(o) ?? { v: 1, t: 'unknown' };
     default:

@@ -268,6 +268,7 @@ export function Settings() {
             <Segmented value={l} label={t('settings.language')} options={(Object.keys(LANG_NAMES) as Lang[]).map((id) => ({ id, text: LANG_NAMES[id] }))} onPick={(v) => void chooseLang(v)} />
           </SegRow>
           <Row icon={IconPalette} tone="teal" chevron label={pb('row')} sub={own?.bg ? (own.bgShare ? pb('rowShared') : pb('rowLocal')) : pb('rowNone')} onClick={() => navigate('/settings/profile-background')} />
+          <Row icon={IconPalette} tone="orange" label={pb('themes')} sub={pb('themesSoon')} disabled onClick={() => undefined} />
           <Pad class="sg-colors">
             <p class="sg-sub">{cc('listTitle')}</p>
             <Lazy load={loadListColor} pick={(m) => m.ListColorSection} />

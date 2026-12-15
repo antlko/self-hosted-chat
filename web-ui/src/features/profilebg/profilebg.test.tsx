@@ -28,16 +28,42 @@ describe('ProfileBgScreen', () => {
     expect((screen.getByTestId('pb-save') as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it('with a profile: tiles are enabled, a pick + the switch + Save call the engine once with both values', async () => {
+  it('with a profile and nothing saved: sharing starts ON; a season pick + Save calls the engine once with both values', async () => {
     profile = { name: 'Ann' };
     render(<ProfileBgScreen />);
-    await waitFor(() => expect((screen.getByRole('radio', { name: 'Northern lights' }) as HTMLButtonElement).disabled).toBe(false));
+    await waitFor(() => expect((screen.getByRole('radio', { name: 'Winter' }) as HTMLButtonElement).disabled).toBe(false));
     expect(screen.queryByTestId('pb-noname')).toBeNull();
-    fireEvent.click(screen.getByRole('radio', { name: 'Northern lights' }));
-    fireEvent.click(screen.getByRole('switch'));
+    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('true');
+    expect((screen.getByTestId('pb-save') as HTMLButtonElement).disabled).toBe(true); // nothing changed yet
+    fireEvent.click(screen.getByRole('radio', { name: 'Winter' }));
     fireEvent.click(screen.getByTestId('pb-save'));
     await waitFor(() => expect(setBg).toHaveBeenCalledTimes(1));
-    expect(setBg).toHaveBeenCalledWith('fx-aurora', true);
+    expect(setBg).toHaveBeenCalledWith('pf-winter', true);
+  });
+
+  it('offers only None and the four seasons (and no "Current" tile when nothing legacy is saved)', async () => {
+    profile = { name: 'Ann' };
+    render(<ProfileBgScreen />);
+    await screen.findByRole('radio', { name: 'Autumn' });
+    expect(screen.getAllByRole('radio').map((r) => r.getAttribute('aria-label'))).toEqual(['No background', 'Autumn', 'Winter', 'Spring', 'Summer']);
+  });
+
+  it('an existing choice keeps its share value (off stays off)', async () => {
+    profile = { name: 'Ann', bg: 'pf-spring', bgShare: false };
+    render(<ProfileBgScreen />);
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Spring' }).getAttribute('aria-checked')).toBe('true'));
+    expect(screen.getByRole('switch').getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('a legacy background stays selected as the first "Current" tile and can be replaced by a season', async () => {
+    profile = { name: 'Ann', bg: 'fx-aurora', bgShare: true };
+    render(<ProfileBgScreen />);
+    const cur = await screen.findByRole('radio', { name: 'Current' });
+    expect(cur.getAttribute('aria-checked')).toBe('true');
+    expect(screen.getAllByRole('radio').map((r) => r.getAttribute('aria-label'))).toEqual(['No background', 'Current', 'Autumn', 'Winter', 'Spring', 'Summer']);
+    fireEvent.click(screen.getByRole('radio', { name: 'Summer' }));
+    fireEvent.click(screen.getByTestId('pb-save'));
+    await waitFor(() => expect(setBg).toHaveBeenCalledWith('pf-summer', true));
   });
 });
 

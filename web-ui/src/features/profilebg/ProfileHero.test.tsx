@@ -1,0 +1,122 @@
+import { cleanup, render, waitFor } from '@testing-library/preact';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { ProfileHero } from './ProfileHero';
+
+afterEach(cleanup);
+
+const realGetContext = HTMLCanvasElement.prototype.getContext;
+let reduce = false;
+beforeEach(() => {
+  reduce = false;
+  localStorage.clear();
+  document.documentElement.removeAttribute('data-lowfx');
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduced-motion') ? reduce : false, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  const g = { addColorStop: () => undefined };
+  const ctx = new Proxy({ createLinearGradient: () => g, createRadialGradient: () => g } as Record<string, unknown>, { get: (t, k: string) => (k in t ? t[k] : () => undefined), set: (t, k: string, v) => ((t[k] = v), true) });
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(private cb: (e: { isIntersecting: boolean }[]) => void) {}
+      observe(): void {
+        this.cb([{ isIntersecting: true }]);
+      }
+      disconnect(): void {}
+      unobserve(): void {}
+    },
+  );
+  HTMLCanvasElement.prototype.getContext = (() => ctx) as unknown as HTMLCanvasElement['getContext'];
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  HTMLCanvasElement.prototype.getContext = realGetContext;
+});
+
+const kids = <span data-testid="kid">Ann</span>;
+
+describe('ProfileHero', () => {
+  it.each([undefined, '', 'pf-monsoon', 'azure', 'x;background:url(//evil)', '<img src=x onerror=alert(1)>', '__proto__'])('no art and a transparent wrapper for bg=%s', (bg) => {
+    const r = render(
+      <ProfileHero bg={bg} variant="info">
+        {kids}
+      </ProfileHero>,
+    );
+    const ph = r.container.querySelector('.ph') as HTMLElement;
+    expect(ph.dataset.hasBg).toBe('0');
+    expect(ph.className).toBe('ph ph-info');
+    expect(r.container.querySelector('.ph-art')).toBeNull();
+    expect(r.container.querySelector('.ph-content [data-testid="kid"]')).not.toBeNull();
+  });
+
+  it.each(['pf-autumn', 'pf-winter', 'pf-spring', 'pf-summer'])('%s: art (aria-hidden) with its sky behind the children', (bg) => {
+    const r = render(
+      <ProfileHero bg={bg} variant="list">
+        {kids}
+      </ProfileHero>,
+    );
+    const ph = r.container.querySelector('.ph') as HTMLElement;
+    expect(ph.className).toBe('ph ph-list');
+    expect(ph.dataset.hasBg).toBe('1');
+    expect(ph.dataset.bg).toBe(bg);
+    const art = ph.querySelector('.ph-art') as HTMLElement;
+    expect(art.getAttribute('aria-hidden')).toBe('true');
+    expect(art.querySelector(`.ph-sky[data-season="${bg.slice(3)}"] canvas`)).not.toBeNull();
+    expect(ph.querySelector('.ph-content [data-testid="kid"]')).not.toBeNull();
+  });
+
+  it('a legacy id keeps rendering (its preset art loads lazily)', async () => {
+    const r = render(
+      <ProfileHero bg="dusk" variant="drawer">
+        {kids}
+      </ProfileHero>,
+    );
+    await waitFor(() => expect(r.container.querySelector('.ph-art .wp-art[data-k="preset"][data-id="dusk"]')).not.toBeNull());
+    cleanup();
+    const c = render(
+      <ProfileHero bg="c-azure" variant="info">
+        {kids}
+      </ProfileHero>,
+    );
+    await waitFor(() => expect(c.container.querySelector('.ph-art .wp-color')).not.toBeNull());
+  });
+});
+
+describe('a season follows the animation rules', () => {
+  const state = async (): Promise<string | undefined> => {
+    const r = render(
+      <ProfileHero bg="pf-summer" variant="info">
+        {kids}
+      </ProfileHero>,
+    );
+    const cv = r.container.querySelector('canvas.ph-cv') as HTMLCanvasElement;
+    await waitFor(() => expect(cv.dataset.fx).toBeTruthy());
+    // the lazy chunk mounts asynchronously: wait until it has painted its first frame decision
+    await waitFor(() => expect(cv.width).toBeGreaterThan(0));
+    const v = cv.dataset.fx;
+    cleanup();
+    return v;
+  };
+  it('auto: runs; still under reduced motion and low-effects mode', async () => {
+    expect(await state()).toBe('run');
+    reduce = true;
+    expect(await state()).toBe('still');
+    reduce = false;
+    document.documentElement.setAttribute('data-lowfx', '');
+    expect(await state()).toBe('still');
+  });
+  it('explicit on wins over reduced motion; explicit off stills it', async () => {
+    reduce = true;
+    localStorage.setItem('wp-animate', '1');
+    expect(await state()).toBe('run');
+    reduce = false;
+    localStorage.setItem('wp-animate', '0');
+    expect(await state()).toBe('still');
+  });
+  it('thumbnails (still) never run', async () => {
+    const { ProfileArt } = await import('../wallpaper/ProfileArt');
+    const r = render(<ProfileArt id="pf-winter" still />);
+    const cv = r.container.querySelector('canvas.ph-cv') as HTMLCanvasElement;
+    await waitFor(() => expect(cv.dataset.fx).toBe('still'));
+    await waitFor(() => expect(cv.width).toBeGreaterThan(0));
+    expect(cv.dataset.fx).toBe('still');
+  });
+});

@@ -4,6 +4,7 @@
  */
 import { bubbleKinds, composerLeft, composerRight } from '../../ui/extensions';
 import './media.css';
+import './blobDelete';
 import './purge';
 import { Attach } from './Attach';
 import { PhotoPlaceholder } from './PhotoGrid';

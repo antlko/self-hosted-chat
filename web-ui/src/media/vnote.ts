@@ -43,7 +43,46 @@ export interface VnoteRecording extends Recording {
   side: number;
 }
 
-/** First frame of a live camera stream as a 64 px centre-cropped JPEG (base64 without the data: prefix). Never throws: undefined when nothing could be drawn. */
+/** Longest base64 thumb we send (the receive cap in engine/body.ts is 3000). */
+export const VNOTE_THUMB_MAX_B64 = 2900;
+const JPEG_PREFIX = 'data:image/jpeg;base64,';
+const SETTLE_MS = 600;
+const POLL_MS = 150;
+const GIVE_UP_MS = 1500;
+const DARK_LUMA = 24;
+
+/** Mean luma (0..255) of RGBA pixels. */
+export function avgLuma(rgba: ArrayLike<number>): number {
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i + 2 < rgba.length; i += 4) {
+    sum += 0.2126 * rgba[i]! + 0.7152 * rgba[i + 1]! + 0.0722 * rgba[i + 2]!;
+    n++;
+  }
+  return n ? sum / n : 0;
+}
+
+/** Base64 JPEG of the canvas: q0.7, then q0.5 when over the size budget; undefined when still too big. */
+export function encodeThumb(c: { toDataURL(type: string, q: number): string }): string | undefined {
+  for (const q of [0.7, 0.5]) {
+    const url = c.toDataURL('image/jpeg', q);
+    if (!url.startsWith(JPEG_PREFIX)) return undefined;
+    const b64 = url.slice(JPEG_PREFIX.length);
+    if (b64.length <= VNOTE_THUMB_MAX_B64) return b64;
+  }
+  return undefined;
+}
+
+/** A camera's first frames are often black: wait ~600 ms, then poll until the frame is not dark (mean luma > 24) or 1.5 s passed. */
+export async function waitBrightFrame(lumaNow: () => number, sleep: (ms: number) => Promise<void>): Promise<void> {
+  await sleep(SETTLE_MS);
+  for (let waited = 0; waited < GIVE_UP_MS; waited += POLL_MS) {
+    if (lumaNow() > DARK_LUMA) return;
+    await sleep(POLL_MS);
+  }
+}
+
+/** A frame of a live camera stream as a 64 px centre-cropped JPEG (base64 without the data: prefix), taken once the picture is lit. Never throws: undefined when nothing could be drawn. */
 export async function grabFirstFrame(stream: MediaStream): Promise<string | undefined> {
   const v = document.createElement('video');
   try {
@@ -61,14 +100,28 @@ export async function grabFirstFrame(stream: MediaStream): Promise<string | unde
       void v.play().catch(rej);
     });
     if (!v.videoWidth || !v.videoHeight) return undefined;
+    const s = Math.min(v.videoWidth, v.videoHeight);
+    const sx = (v.videoWidth - s) / 2;
+    const sy = (v.videoHeight - s) / 2;
+    const probe = document.createElement('canvas');
+    probe.width = probe.height = 8;
+    const pg = probe.getContext('2d', { willReadFrequently: true });
+    const lumaNow = () => {
+      if (!pg) return 255;
+      try {
+        pg.drawImage(v, sx, sy, s, s, 0, 0, 8, 8);
+        return avgLuma(pg.getImageData(0, 0, 8, 8).data);
+      } catch {
+        return 255;
+      }
+    };
+    await waitBrightFrame(lumaNow, (ms) => new Promise((r) => window.setTimeout(r, ms)));
     const c = document.createElement('canvas');
     c.width = c.height = VNOTE_THUMB_PX;
     const g = c.getContext('2d');
     if (!g) return undefined;
-    const s = Math.min(v.videoWidth, v.videoHeight);
-    g.drawImage(v, (v.videoWidth - s) / 2, (v.videoHeight - s) / 2, s, s, 0, 0, VNOTE_THUMB_PX, VNOTE_THUMB_PX);
-    const url = c.toDataURL('image/jpeg', 0.7);
-    return url.startsWith('data:image/jpeg;base64,') ? url.slice('data:image/jpeg;base64,'.length) : undefined;
+    g.drawImage(v, sx, sy, s, s, 0, 0, VNOTE_THUMB_PX, VNOTE_THUMB_PX);
+    return encodeThumb(c);
   } catch {
     return undefined;
   } finally {

@@ -39,7 +39,7 @@ test('Settings > Delete account: the app returns to first run, the peer sees the
   await firstRun(a.page);
   await expect(a.page.getByText('could not be removed from the server')).toHaveCount(0); // the server really deleted it
 
-  await expect(b.page.getByText('Waiting for someone to join').first()).toBeVisible({ timeout: 20_000 }); // Alice left the group: Bob is alone in it now
+  await expect(b.page.getByText('1 member', { exact: true })).toBeVisible({ timeout: 20_000 }); // Alice left the group: Bob is alone in it now (a group with a message shows no "waiting" line any more)
   expect(await status(stack.url, '/api/me', old)).toBe(401);
   // the old cookie cannot come back to life: the account is disabled and deleted on the server
   expect(stack.sql(`select count(*) from users where deleted_at is not null`)).toBe('1');

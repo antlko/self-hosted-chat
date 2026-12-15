@@ -21,7 +21,8 @@ test('message menu: no outline on the bubble, scrim around it, no dividers, narr
   expect(w).toBeLessThanOrEqual(222);
   const borders = await list.locator('.msg-menu-item').evaluateAll((els) => els.map((e) => getComputedStyle(e).borderBlockStartWidth));
   expect(borders.every((x) => x === '0px')).toBe(true);
-  expect(await menu.locator('hr, [role="separator"]').count()).toBe(0);
+  // the only divider is the single hairline above Delete (menu.css .msg-menu-sep, intentional)
+  expect(await menu.locator('hr, [role="separator"]').count()).toBeLessThanOrEqual(1);
   await snap(b.page, 'g1-message-menu-dark');
   await b.page.keyboard.press('Escape');
   await expect(menu).toHaveCount(0);

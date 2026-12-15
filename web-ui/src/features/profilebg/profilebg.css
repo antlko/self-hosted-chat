@@ -1,0 +1,192 @@
+/* ProfileHero + the four seasonal skies (ADR-016). The sky is CSS so it paints before the scene chunk loads; the canvas adds the scene on top. */
+.ph,
+.ph-content {
+  display: contents;
+}
+.ph[data-has-bg='1'] {
+  display: block;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: none;
+  color: #fff;
+  --text: #fff;
+  --text-2: rgba(255, 255, 255, 0.82);
+  --line: rgba(255, 255, 255, 0.22);
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 0 12px rgba(0, 0, 0, 0.25);
+}
+.ph[data-has-bg='1'] > .ph-content {
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  z-index: 1;
+}
+.ph-info[data-has-bg='1'] {
+  min-block-size: 240px;
+  border-radius: var(--r-lg, 16px);
+}
+.ph-info[data-has-bg='1'] > .ph-content {
+  min-block-size: 240px;
+  justify-content: flex-end;
+  align-items: center;
+  padding: 28px 16px 18px;
+  box-sizing: border-box;
+}
+.ph-list[data-has-bg='1'] {
+  border-radius: 0 0 18px 18px;
+}
+.ph-drawer[data-has-bg='1'] {
+  border-radius: 0 0 var(--r-lg, 16px) var(--r-lg, 16px);
+}
+.ph-art {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  contain: paint;
+}
+/* a bottom scrim keeps names and subtitles readable on the brightest sky */
+.ph-art::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(8, 12, 24, 0.5), rgba(8, 12, 24, 0.12) 55%, transparent);
+  pointer-events: none;
+}
+.ph[data-has-bg='1'] .avatar,
+.ph[data-has-bg='1'] .avatar-wrap {
+  border-radius: 50%;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.92), 0 6px 18px rgba(0, 0, 0, 0.3);
+}
+
+/* the sky + canvas (also the picker tiles and the preview) */
+.ph-sky {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: var(--ph-sky);
+}
+.ph-cv {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  display: block;
+}
+/* dark theme: the same sky, dimmer */
+.ph-sky::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: rgba(4, 8, 20, 0);
+  pointer-events: none;
+}
+:root[data-theme='dark'] .ph-sky::after {
+  background: rgba(4, 8, 20, 0.34);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .ph-sky::after {
+    background: rgba(4, 8, 20, 0.34);
+  }
+}
+.ph-sky[data-season='autumn'] {
+  --ph-sky: linear-gradient(172deg, #ffd486 0%, #f7a14c 42%, #d3623b 78%, #a8402c 100%);
+}
+.ph-sky[data-season='winter'] {
+  --ph-sky: linear-gradient(180deg, #0a1a45 0%, #1b3a82 48%, #4a78c0 85%, #86a8dc 100%);
+}
+.ph-sky[data-season='spring'] {
+  --ph-sky: linear-gradient(180deg, #ffd3e4 0%, #fde6ee 42%, #dff5e8 78%, #c4ecd6 100%);
+}
+.ph-sky[data-season='summer'] {
+  --ph-sky: linear-gradient(180deg, #25266a 0%, #7d3b8e 30%, #f0705a 62%, #ffb868 84%, #ffe19a 100%);
+}
+/* a sunlit spring sky is pale: give the scrim a little more weight there */
+.ph[data-bg='pf-spring'] .ph-art::after {
+  background: linear-gradient(to top, rgba(40, 20, 50, 0.52), rgba(40, 20, 50, 0.2) 60%, rgba(40, 20, 50, 0.05));
+}
+/* a season drawn as picker tile art / by ProfileArt */
+.wp-art[data-k='season'] {
+  inset: 0;
+}
+
+/* ---- placements (WP3b) ---- */
+.ph[data-has-bg='1'] {
+  align-self: stretch; /* inside a centred column (Safety) the hero spans the width */
+}
+/* Info / Safety: the whole header block (avatar, name, last seen) sits on the art */
+.ph-info[data-has-bg='1'] .info-head {
+  inline-size: 100%;
+}
+.ph-info[data-has-bg='1'] .muted {
+  color: var(--text-2);
+}
+
+/* Chats list header: bar + search + folder tabs */
+.ph-list[data-has-bg='1'] .bar {
+  background: transparent;
+  border-block-end-color: transparent;
+}
+.ph-list[data-has-bg='1'] .icon-btn {
+  color: #fff;
+  filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4));
+}
+.ph-list[data-has-bg='1'] .sr-field {
+  background: transparent;
+}
+.ph-list[data-has-bg='1'] .sr-input {
+  background: rgba(255, 255, 255, 0.24);
+  color: #fff;
+  text-shadow: none;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
+}
+.ph-list[data-has-bg='1'] .sr-input::placeholder {
+  color: rgba(255, 255, 255, 0.85);
+}
+.ph-list[data-has-bg='1'] .sr-input:focus-visible {
+  box-shadow: 0 0 0 2px #fff;
+}
+.ph-list[data-has-bg='1'] .sr-ico,
+.ph-list[data-has-bg='1'] .sr-clear {
+  color: #fff;
+  z-index: 1; /* the input's backdrop-filter makes it a stacking context that would paint over the icon */
+}
+.ph-list[data-has-bg='1'] .folder-tabs {
+  border-block-end-color: rgba(255, 255, 255, 0.25);
+}
+.ph-list[data-has-bg='1'] .folder-tab,
+.ph-list[data-has-bg='1'] .folder-tab[aria-selected='true'] {
+  color: #fff;
+}
+.ph-list[data-has-bg='1'] .folder-tab:not([aria-selected='true']) {
+  color: rgba(255, 255, 255, 0.82);
+}
+.ph-list[data-has-bg='1'] .folder-underline {
+  background: #fff;
+}
+.ph-list[data-has-bg='1'] .folder-unread {
+  background: #fff;
+  color: #1c2540;
+  text-shadow: none;
+}
+/* a bar-wide scrim (not only the bottom one): the title, the search field and the tabs all need contrast, also on the pale spring sky */
+.ph-list[data-has-bg='1'] .ph-art::after {
+  background: linear-gradient(to bottom, rgba(8, 12, 24, 0.3), rgba(8, 12, 24, 0.42));
+}
+.ph-list[data-bg='pf-spring'] .ph-art::after {
+  background: linear-gradient(to bottom, rgba(40, 20, 50, 0.46), rgba(40, 20, 50, 0.54));
+}
+
+/* Drawer: the profile block */
+.ph-drawer[data-has-bg='1'] .drawer-profile {
+  background: transparent;
+  border-block-end-color: transparent;
+}
+.ph-drawer[data-has-bg='1'] .drawer-name {
+  color: #fff;
+}
+.ph-drawer[data-has-bg='1'] .drawer-profile:hover {
+  background: transparent;
+}

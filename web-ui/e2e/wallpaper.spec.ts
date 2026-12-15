@@ -50,7 +50,7 @@ const closePicker = async (p: Page): Promise<void> => {
   await back.click(); // profile -> chat
   await expect(p.locator('.screen-body')).toHaveCount(0);
 };
-const layer = (p: Page) => p.locator('.chat-body .wp');
+const layer = (p: Page) => p.locator('.chat-stage > .wp');
 
 /** Stored row of the wallpaper database for any chat, read from the page. */
 const rawRows = (p: Page) =>
@@ -131,7 +131,7 @@ test('chat background: pick, blur/dim, persist, per-chat, reset, custom photo, s
   // the chat shows it, on its own static layer behind the list
   await expect(layer(a.page)).toBeVisible();
   const info = await a.page.evaluate(() => {
-    const wp = document.querySelector('.chat-body .wp') as HTMLElement;
+    const wp = document.querySelector('.chat-stage > .wp') as HTMLElement;
     const art = wp.querySelector('.wp-art') as HTMLElement;
     const canvas = art.querySelector('canvas.wp-mesh') as HTMLCanvasElement;
     const list = document.querySelector('.chat-body .msglist') as HTMLElement;
@@ -200,7 +200,7 @@ test('chat background: pick, blur/dim, persist, per-chat, reset, custom photo, s
   await expect(a.page.getByText('Only on this device')).toBeVisible();
   await snap(a.page, '07-picker-photo');
   await applyAndClose(a.page);
-  await expect(a.page.locator('.chat-body .wp[data-wp="photo"]')).toBeVisible();
+  await expect(a.page.locator('.chat-stage > .wp[data-wp="photo"]')).toBeVisible();
   await snap(a.page, '08-chat-photo');
   const rows = await expect.poll(async () => (await rawRows(a.page)).find((r) => r.p > 0)?.p ?? 0).toBeGreaterThan(0).then(() => rawRows(a.page));
   const row = rows.find((r) => r.p > 0)!;

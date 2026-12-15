@@ -14,7 +14,7 @@ import { buildPackage, toJson } from './move/package';
 import { Engine } from './engine';
 import { FakeBackend } from './fake-backend.test-util';
 import { addPeer } from './peer.test-util';
-import { PROFILE_BG_IDS, decodeProfileBg, isKnownProfileBg } from './profilebg';
+import { PROFILE_BG_IDS, SEASON_BG_IDS, decodeProfileBg, isKnownProfileBg } from './profilebg';
 import { enc } from './text';
 import { TestTimers } from './test-timers.test-util';
 
@@ -31,8 +31,10 @@ const dec = (o: unknown) => decodeBody(enc.encode(typeof o === 'string' ? o : JS
 const ctxOf = (e: Engine) => e.internals.ctx;
 
 describe('id table', () => {
-  it('is exactly the wallpaper presets plus c-<palette id>, each at most 16 characters, no duplicates', () => {
-    expect([...PROFILE_BG_IDS].sort()).toEqual([...PRESETS.map((p) => p.id), ...PALETTE.map((p) => `c-${p.id}`)].sort());
+  it('is exactly the wallpaper presets plus c-<palette id> plus the four pf-<season> ids, each at most 16 characters, no duplicates', () => {
+    expect([...PROFILE_BG_IDS].sort()).toEqual([...PRESETS.map((p) => p.id), ...PALETTE.map((p) => `c-${p.id}`), ...SEASON_BG_IDS].sort());
+    expect(SEASON_BG_IDS).toEqual(['pf-autumn', 'pf-winter', 'pf-spring', 'pf-summer']);
+    expect(PROFILE_BG_IDS.slice(-4)).toEqual(SEASON_BG_IDS); // appended at the end, never reordered
     expect(new Set(PROFILE_BG_IDS).size).toBe(PROFILE_BG_IDS.length);
     for (const id of PROFILE_BG_IDS) expect(id.length).toBeLessThanOrEqual(16);
   });
@@ -43,6 +45,11 @@ describe('decodeProfileBg (strict)', () => {
     ['animated preset', 'fx-aurora', 'fx-aurora'],
     ['still preset', 'dusk', 'dusk'],
     ['palette colour', 'c-azure', 'c-azure'],
+    ['season', 'pf-autumn', 'pf-autumn'],
+    ['season', 'pf-winter', 'pf-winter'],
+    ['season', 'pf-spring', 'pf-spring'],
+    ['season', 'pf-summer', 'pf-summer'],
+    ['a season of a newer client', 'pf-monsoon', ''],
     ['empty = none / retracted', '', ''],
     ['well-formed but unknown (a newer client’s) = none', 'fx-future', ''],
     ['palette id without the prefix is not a palette colour', 'azure', ''],

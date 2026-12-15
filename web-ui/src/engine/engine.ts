@@ -26,9 +26,9 @@ import { ProfileSync } from './profsync';
 import { MessageService } from './messages';
 import { type FwdInfo, type MessageBody, type ReplyRef, type TodoItem, type VnoteBody, isValidAvatar, normalizeExtras } from './body';
 import { isKnownProfileBg } from './profilebg';
-import { sendArticle, sendPoll, sendTodo, sendTodoOp, sendVnote, sendVote } from './cards';
+import { sendArticle, sendArticleOp, sendPoll, sendTodo, sendTodoOp, sendVnote, sendVote } from './cards';
 import type { MoveIn, MoveOut } from './move/types';
-import type { ChatSummary, ConnectionState, DeleteChatResult, DeleteResult, EngineEvents, EngineOptions, InviteLinkView, InvitePreview, MessagePage, MessageView, ReactionOutcome, SafetyInfo } from './types';
+import type { ChatInviteView, ChatSummary, ConnectionState, DeleteChatResult, DeleteResult, EngineEvents, EngineOptions, InviteLinkView, InvitePreview, MessagePage, MessageView, ReactionOutcome, SafetyInfo } from './types';
 import { type LockHandle, type LockProvider, defaultLocks, noLocks } from './locks';
 import { Emitter, KeyedMutex, Pacer, type Unsubscribe, b64, randomBytes, realTimers, unb64 } from './util';
 
@@ -906,6 +906,15 @@ export class Engine {
   listInvites(): Promise<InviteLinkView[]> {
     return this.links.list();
   }
+  /** Group admins: every invite of the chat (active, revoked, expired, used up), newest first, with the stored link code where this device has it. */
+  listChatInvites(chatId: string): Promise<ChatInviteView[]> {
+    return this.links.listChat(chatId);
+  }
+  /** Group admins: hard-deletes an inactive invite (revoke an active one with revokeInvite first; an active one throws INVITE_ACTIVE). */
+  purgeInvite(id: string): Promise<void> {
+    this.guard();
+    return this.links.purge(id);
+  }
   /** Fingerprint-checked lookup (throws INVITE_FP_MISMATCH on mismatch). Safe before registration. */
   async previewInvite(code: string): Promise<InvitePreview> {
     const { info: _info, ...p } = await this.ctx.chatsvc.previewInvite(code);
@@ -1284,6 +1293,11 @@ export class Engine {
   sendPoll(chatId: string, p: { q: string; opts: string[]; multi: boolean }, opts?: { reply?: ReplyRef }): Promise<string> {
     this.guard();
     return sendPoll(this, chatId, p, opts);
+  }
+  /** Queues the author's edit of an article (`op:'set'` with the new title and text); `id` = the article's clientMsgId, `from` its real author. Sent hidden (`h:1`). */
+  sendArticleOp(chatId: string, op: Parameters<typeof sendArticleOp>[2]): Promise<string> {
+    this.guard();
+    return sendArticleOp(this, chatId, op);
   }
   /** Queues a vote (`ch` = chosen option indexes, `[]` takes it back) or the poll author's `end: true`. Sent hidden (`h:1`). */
   sendVote(chatId: string, v: Parameters<typeof sendVote>[2]): Promise<string> {

@@ -1066,8 +1066,13 @@
   inline-size: 100%;
   block-size: 100%;
   object-fit: cover;
-  filter: blur(6px);
-  transform: scale(1.1);
+  filter: blur(2px);
+  transform: scale(1.04);
+}
+.vn-ph {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #000));
 }
 .vn .vn-video {
   opacity: 0;

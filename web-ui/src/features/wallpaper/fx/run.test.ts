@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { setAnimatePref } from '../mesh';
+import { ANIM_EVENT, setAnimatePref } from '../mesh';
 import { mountFx } from './run';
 import type { Clock } from './loop';
 
@@ -82,9 +82,12 @@ describe('mountFx pausing rules', () => {
     setHidden(false);
 
     document.documentElement.setAttribute('data-lowfx', '');
-    setAnimatePref(true); // any re-evaluation: low-effects mode wins
+    localStorage.removeItem('wp-animate');
+    window.dispatchEvent(new Event(ANIM_EVENT)); // auto: low-effects mode wins
     expect(overlay.dataset.fx).toBe('still');
     document.documentElement.removeAttribute('data-lowfx');
+    window.dispatchEvent(new Event(ANIM_EVENT));
+    expect(overlay.dataset.fx).toBe('run');
 
     setAnimatePref(false);
     expect(overlay.dataset.fx).toBe('still');
@@ -97,6 +100,19 @@ describe('mountFx pausing rules', () => {
     expect(m.loop.frames).toBeGreaterThan(n2);
     m.stop();
     expect(pending.size).toBe(0);
+  });
+  it('an explicit "on" animates despite reduce-motion and low-effects mode; "off" and auto+reduced stay still', () => {
+    reduce = true;
+    document.documentElement.setAttribute('data-lowfx', '');
+    const a = make();
+    expect(a.overlay.dataset.fx).toBe('still'); // auto + reduced
+    setAnimatePref(true);
+    expect(a.overlay.dataset.fx).toBe('run');
+    tick(20);
+    expect(a.m.loop.frames).toBeGreaterThan(3);
+    setAnimatePref(false);
+    expect(a.overlay.dataset.fx).toBe('still');
+    a.m.stop();
   });
   it('a reduced-motion device never starts the loop (still frame only); a thumbnail never runs', () => {
     reduce = true;

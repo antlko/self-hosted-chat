@@ -6,12 +6,12 @@
  * and with everything else on sign-out / erase (the whole store is cleared).
  */
 import { decodeInvite } from '../crypto';
-import type { WireInviteListItem } from '../api/types';
+import type { WireChatInviteItem, WireInviteListItem } from '../api/types';
 import { ApiError, EngineError } from './errors';
 import { type StoreOp, del, put } from '../store/types';
 import type { Ctx } from './ctx';
 import { dec, enc } from './text';
-import type { InviteLinkView } from './types';
+import type { ChatInviteView, InviteLinkView } from './types';
 import { b64, hex, unb64 } from './util';
 
 const PREFIX = 'link:';
@@ -73,6 +73,51 @@ export class InviteLinks {
       if (stale.length) await this.c.apply(stale.map((k) => del('secrets', k)));
     }
     return out;
+  }
+
+  /** All invites of a chat (admins only) joined with locally stored codes. Never prunes: dead invites stay listed until purged. */
+  async listChat(chatId: string): Promise<ChatInviteView[]> {
+    let items: WireChatInviteItem[];
+    try {
+      items = (await this.c.api.listChatInvites(chatId)).invites ?? [];
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.status === 403 || e.status === 404) throw new EngineError('NOT_ADMIN', `list failed (${e.code})`);
+        throw new EngineError(e.isNetwork ? 'OFFLINE' : e.status === 401 ? 'AUTH' : 'SERVER', `list failed (${e.code})`);
+      }
+      throw e;
+    }
+    const out: ChatInviteView[] = [];
+    for (const it of items) {
+      const rec = it.status === 'active' ? await this.read(label(hex(unb64(it.id)))) : undefined;
+      out.push({
+        id: it.id,
+        createdBy: it.createdBy,
+        createdAt: Date.parse(it.createdAt),
+        expiresAt: Date.parse(it.expiresAt),
+        maxUses: it.maxUses,
+        uses: it.uses,
+        revokedAt: it.revokedAt ? Date.parse(it.revokedAt) : null,
+        status: it.status,
+        code: rec?.code ?? null,
+      });
+    }
+    return out;
+  }
+
+  /** Hard-deletes an inactive invite on the server (404 = already gone) and forgets its stored code. An invite that still works is refused (INVITE_ACTIVE). */
+  async purge(id: string): Promise<void> {
+    try {
+      await this.c.api.deleteInvite(id, true);
+    } catch (e) {
+      if (!(e instanceof ApiError)) throw e;
+      if (e.isNetwork) throw new EngineError('OFFLINE');
+      if (e.status === 401) throw new EngineError('AUTH');
+      if (e.status === 409) throw new EngineError('INVITE_ACTIVE', 'invite still active');
+      if (e.status !== 404) throw new EngineError('SERVER', `request failed (${e.code})`, { code: e.code });
+    }
+    const idHex = hex(unb64(id));
+    await this.c.apply([del('secrets', label(idHex)), del('secrets', `invite:${idHex}`)]);
   }
 
   /** Deletes an invite on the server (404 = already gone) and forgets the stored code and the join-proof secret. Accepts an invite id or a full code. */

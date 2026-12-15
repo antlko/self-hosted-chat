@@ -9,10 +9,10 @@
   will-change: transform;
 }
 .folder-tabs .folder-underline.ready {
-  transition: transform var(--dur-fast) var(--ease-std);
+  transition: transform var(--dur) var(--ease-out); /* about the length of the 200 ms list slide */
 }
 .folder-tab {
-  transition: color var(--dur-fast) var(--ease-std), transform var(--dur-xs) var(--ease-std);
+  transition: color var(--dur) var(--ease-std), transform var(--dur-xs) var(--ease-std);
 }
 .folder-tab:active {
   transform: scale(0.98);

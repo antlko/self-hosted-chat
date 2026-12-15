@@ -1,7 +1,7 @@
 /**
  * Profile background ids (ADR-016, PROTOCOL.md 5c): the ONLY values a `profile` body may carry in `bg`. A built-in wallpaper preset id
- * (still or animated `fx-*`) or `c-<palette id>` (a palette colour; the prefix keeps the two id spaces apart, `sky` / `mint` / `rose` / `slate`
- * exist in both). The list is a copy: `features/wallpaper/model.ts` (PRESETS) and `features/colors/palette.ts` (PALETTE) own the art, and
+ * (still or animated `fx-*`), `c-<palette id>` (a palette colour; the prefix keeps the two id spaces apart, `sky` / `mint` / `rose` / `slate`
+ * exist in both) or `pf-<season>` (the four seasonal animated backgrounds, `features/profilebg`). The list is a copy: `features/wallpaper/model.ts` (PRESETS) and `features/colors/palette.ts` (PALETTE) own the art, and
  * `profilebg.test.ts` fails when the lists drift. An id is never renamed or removed; additions go to the end here AND in the feature.
  * The engine stores and forwards only these strings; the UI maps them to CSS from its own tables, never from the wire value.
  */
@@ -10,7 +10,11 @@ export const PROFILE_BG_IDS: readonly string[] = [
   'lagoon', 'sunset', 'lavender', 'citrus', 'night', 'rose', 'emerald', 'cosmos',
   'fx-aurora', 'fx-shimmer', 'fx-bokeh', 'fx-waves', 'fx-stars', 'fx-snow', 'fx-rain', 'fx-embers',
   'c-azure', 'c-sky', 'c-teal', 'c-mint', 'c-lime', 'c-amber', 'c-coral', 'c-ruby', 'c-rose', 'c-orchid', 'c-violet', 'c-indigo', 'c-slate', 'c-cocoa',
+  'pf-autumn', 'pf-winter', 'pf-spring', 'pf-summer',
 ];
+/** The four seasonal animated profile backgrounds (drawn by `features/profilebg`, not wallpaper presets). Older clients decode them to '' (nothing). */
+export const SEASON_BG_IDS: readonly string[] = ['pf-autumn', 'pf-winter', 'pf-spring', 'pf-summer'];
+export const isSeasonBg = (v: unknown): boolean => typeof v === 'string' && SEASON_BG_IDS.includes(v);
 const KNOWN = new Set(PROFILE_BG_IDS);
 /** Shape of an id on the wire (<= 16 characters). */
 export const PROFILE_BG_SHAPE = /^[a-z][a-z0-9-]{0,15}$/;

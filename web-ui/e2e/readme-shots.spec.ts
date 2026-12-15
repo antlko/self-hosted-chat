@@ -128,10 +128,10 @@ test('README screenshots', async ({ browser, stack }) => {
     await expect(a.page.getByRole('radiogroup', { name: 'Backgrounds' })).toHaveCount(0);
     await a.page.locator('.screen:not(.leaving) .screen-body').getByRole('button', { name: 'Back', exact: true }).click();
     await expect(a.page.locator('.screen-body')).toHaveCount(0);
-    await expect(a.page.locator('.chat-body .wp')).toHaveCount(1);
+    await expect(a.page.locator('.chat-stage > .wp')).toHaveCount(1);
   };
   await applyBackground('Sunset');
-  await expect(b.page.locator('.chat-body .wp')).toHaveCount(1, { timeout: 20_000 });
+  await expect(b.page.locator('.chat-stage > .wp')).toHaveCount(1, { timeout: 20_000 });
   await send(b, 'Love the new background!');
   await expect(bubbles(a).last()).toHaveText('Love the new background!');
   await snap('wallpaper');

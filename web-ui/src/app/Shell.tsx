@@ -10,7 +10,7 @@ import { Lazy } from '../ui/Lazy';
 import { usePresence } from '../ui/motion';
 import { OverlayHost } from '../ui/overlays';
 import { Toasts } from '../ui/Toasts';
-import { loadArchive, loadFolders, loadGroupInfo, loadInvite, loadNewChat, loadProfileBg, loadSafety, loadSettings, loadWallpaperPicker } from './loaders';
+import { loadArchive, loadFolders, loadGroupInfo, loadInvite, loadInviteManager, loadNewChat, loadProfileBg, loadSafety, loadSettings, loadWallpaperPicker } from './loaders';
 import { chatPath, navigate, parse, path, type Route } from './router';
 import { InviteConfirm } from './InviteConfirm';
 import { chats, engine, entry, clearEntry, urlInvite } from './state';
@@ -36,6 +36,8 @@ function renderScreen(r: ScreenRoute) {
       return <Lazy load={loadGroupInfo} pick={(m) => m.GroupInfo} chatId={r.chatId} />;
     case 'invite':
       return <Lazy load={loadInvite} pick={(m) => m.InviteScreen} chatId={r.chatId} />;
+    case 'invites':
+      return <Lazy load={loadInviteManager} pick={(m) => m.InviteManager} chatId={r.chatId} />;
     case 'background':
       return <Lazy load={loadWallpaperPicker} pick={(m) => m.WallpaperPicker} chatId={r.chatId} />;
     case 'safety':

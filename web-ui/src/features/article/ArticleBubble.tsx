@@ -1,7 +1,9 @@
 import './article.css';
 import { useMemo } from 'preact/hooks';
 import type { ArticleBody, MessageView } from '../../engine';
+import { IconMore } from '../../ui/Icons';
 import { cs } from '../cards/ui/strings';
+import { useCards } from '../cards/ui/use';
 import { type Block, blockChars, parseMarkdown } from './md/parse';
 import { Markdown } from './md/render';
 
@@ -29,6 +31,13 @@ export function previewBlocks(md: string): { blocks: Block[] | null; more: boole
   return { blocks: out, more: out.length < all.length || md.length > head.length || chars >= PREVIEW_CHARS };
 }
 
+/** A cheap content tag (djb2) so an edited article does not reuse the reader's cached parse of the old text. */
+const hashOf = (s: string): string => {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+};
+
 export async function openReader(title: string, md: string, key: string): Promise<void> {
   const [{ openOverlay }, { Reader }] = await Promise.all([import('../../ui/overlays'), import('./Reader')]);
   const opener = document.activeElement as HTMLElement | null;
@@ -40,16 +49,27 @@ export async function openReader(title: string, md: string, key: string): Promis
   });
 }
 
-/** The article bubble: title, a faded preview (max 280 px) and a "Read" button that opens the reader. */
+/** The article bubble: title, a faded preview (max 280 px), a "Read" button that opens the reader and, for the author, a 3-dots button that edits it. */
 export function ArticleBubble({ msg }: { msg: MessageView }) {
-  const b = msg.body as ArticleBody | null;
-  const pv = useMemo(() => (b && b.t === 'article' ? previewBlocks(b.md) : null), [b && 'md' in b ? b.md : '']);
-  if (!b || b.t !== 'article' || !pv) return <span class="muted-text">{cs('article')}</span>;
-  const read = () => void openReader(b.title, b.md, `${msg.chatId}:${msg.senderUserId}:${msg.clientMsgId}`);
+  const sent = msg.body as ArticleBody | null;
+  const v = useCards(msg.chatId)?.article(msg) ?? null;
+  // the author's newest edit (feature state) replaces the sent text
+  const b = sent && sent.t === 'article' ? { ...sent, title: v?.title ?? sent.title, md: v?.md ?? sent.md } : null;
+  const pv = useMemo(() => (b ? previewBlocks(b.md) : null), [b?.md ?? '']);
+  if (!b || !pv) return <span class="muted-text">{cs('article')}</span>;
+  const read = () => void openReader(b.title, b.md, `${msg.chatId}:${msg.senderUserId}:${msg.clientMsgId}:${v?.edited ? hashOf(b.md) : ''}`);
+  const edit = () => void import('./ArticleEditor').then((m) => m.openArticleEditor(msg.chatId, b.title, { msg, md: b.md }));
   return (
-    <div class="ab" data-testid="article-card">
-      <div class="ab-title">
-        <bdi>{b.title}</bdi>
+    <div class={`ab${v?.pending ? ' pending' : ''}`} data-testid="article-card">
+      <div class="ab-head">
+        <div class="ab-title">
+          <bdi>{b.title}</bdi>
+        </div>
+        {v?.canEdit && msg.seq !== null && (
+          <button type="button" class="ab-edit" aria-label={cs('artEdit')} onClick={edit}>
+            <IconMore />
+          </button>
+        )}
       </div>
       <div class={`ab-prev${pv.more ? ' cut' : ''}`} dir="auto">
         <Markdown md={b.md.slice(0, 600)} ast={pv.blocks} />
@@ -57,6 +77,7 @@ export function ArticleBubble({ msg }: { msg: MessageView }) {
       <button type="button" class="ab-read" onClick={read} onMouseEnter={() => void import('./Reader')}>
         {cs('artRead')}
       </button>
+      {v?.edited && <span class="ab-edited">{cs('artEdited')}</span>}
     </div>
   );
 }

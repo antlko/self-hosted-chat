@@ -158,7 +158,8 @@
 }
 @media (min-width: 768px) {
   /* avatar-only rail (width <= 150 snaps to 80 px, see features/chats/sidebarWidth.ts) */
-  .app[data-rail] .chatlist > :not(.bar, .netbar, .rows, .fab, .empty, .drawer) {
+  .app[data-rail] .chatlist > :not(.bar, .ph, .netbar, .rows, .fab, .empty, .drawer),
+  .app[data-rail] .chatlist > .ph > .ph-content > :not(.bar, .netbar) {
     display: none;
   }
   .app[data-rail] .chatlist .bar {

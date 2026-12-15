@@ -11,6 +11,7 @@ import { IconCopy, IconForward, IconPin, IconReply, IconSelect, IconTrash, IconU
 import { MenuScrim } from '../../ui/MenuScrim';
 import { usePresence } from '../../ui/motion';
 import { openOverlay } from '../../ui/overlays';
+import { queueBlobDeletes } from '../media/blobDelete';
 import '../pins/pins.css';
 import './menu.css';
 import { ps } from '../pins/strings';
@@ -85,7 +86,7 @@ export function DeleteDialog({ msgs, everyone, close, onDone }: { msgs: MessageV
       const rs = forEveryone ? await engine.deleteMessagesForEveryone(chatId, ids) : await engine.deleteMessagesForMe(chatId, ids);
       if (!rs.length || rs.some((r) => r.outcome !== 'deleted' && r.outcome !== 'not-found')) throw new Error('refused');
       // best effort: the uploader asks the server to drop the encrypted blobs too; failure changes nothing
-      if (forEveryone) for (const m of msgs) for (const id of mediaIdsOf(m.body)) void fetch(`/api/media/${id}`, { method: 'DELETE', credentials: 'same-origin' }).catch(() => undefined);
+      if (forEveryone) queueBlobDeletes(msgs.flatMap((m) => mediaIdsOf(m.body)));
       close();
       onDone?.();
     } catch {
@@ -140,6 +141,8 @@ const MENU_W = 248;
 const ITEM_H = 40; // a 38 px row + the 2 px gap
 /** Height of the reaction row above the action list (44 px + the 8 px gap): added to the clamp height. */
 const TOP_ROW_H = 52;
+/** The hairline above Delete: 1 px line + 2 x 4 px margin, minus the list gap it replaces. */
+const SEP_H = 9;
 
 /** Pin / Unpin is offered on a sequenced, not deleted text / photo / file / voice message of an active chat. */
 const canPin = (m: MessageView): boolean => m.seq !== null && m.state === 'ok' && !m.deleted && PINNABLE.has(m.kind as never) && engine.getChat(m.chatId)?.state === 'active';
@@ -202,7 +205,7 @@ export function MessageMenuHost() {
   const reply = canReplyIn(shown.msg.chatId);
   const fwd = forwardable(shown.msg);
   const count = (reply ? 1 : 0) + (text !== null ? 1 : 0) + (fwd ? 1 : 0) + (pinnable ? 1 : 0) + 2;
-  const h = count * ITEM_H + 12 + TOP_ROW_H;
+  const h = count * ITEM_H + 12 + TOP_ROW_H + SEP_H;
   const vw = innerWidth;
   const vh = Math.min(innerHeight, vv()?.height ?? innerHeight); // with the keyboard open the menu stays above it
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
@@ -223,7 +226,7 @@ export function MessageMenuHost() {
   const refX = shown.anchor ? (shown.msg.outgoing ? a!.right : a!.left) : shown.x;
   const refY = a ? (top >= a.bottom ? a.bottom : a.top) : shown.y;
   const origin = `${clamp(refX - left, 0, MENU_W)}px ${clamp(refY - top, 0, h)}px`;
-  const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]') ?? [])];
+  const items = (sel: string) => [...(ref.current?.querySelectorAll<HTMLElement>(sel) ?? [])];
   return (
     <>
       <MenuScrim rect={shown.target} phase={pres.phase} />
@@ -241,11 +244,25 @@ export function MessageMenuHost() {
             e.stopPropagation();
             closeMenu(true);
           } else if (e.key === 'Tab') closeMenu(false);
-          else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          else if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
+            // two "rows": the reactions (one stop, the chosen / first emoji) and then every action; Left / Right move inside the reactions
             e.preventDefault();
-            const list = items();
-            const i = list.indexOf(document.activeElement as HTMLElement);
-            list[(i + (e.key === 'ArrowDown' ? 1 : -1) + list.length) % list.length]?.focus();
+            const rows = [...(ref.current?.querySelectorAll<HTMLElement>('.msg-menu-list [role="menuitem"]') ?? [])];
+            const rx = ref.current?.querySelector<HTMLElement>('.msg-menu-react .rx-pick.mine') ?? ref.current?.querySelector<HTMLElement>('.msg-menu-react .rx-pick');
+            const stops = rx ? [rx, ...rows] : rows;
+            const cur = document.activeElement as HTMLElement | null;
+            const i = cur?.closest('.msg-menu-react') ? 0 : rows.indexOf(cur as HTMLElement) + (rx ? 1 : 0);
+            const n = stops.length;
+            const next = e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : (i + (e.key === 'ArrowDown' ? 1 : -1) + n) % n;
+            stops[next]?.focus();
+          } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+            const picks = items('.msg-menu-react .rx-pick');
+            const i = picks.indexOf(document.activeElement as HTMLElement);
+            if (i < 0) return;
+            e.preventDefault();
+            const rtl = getComputedStyle(ref.current!).direction === 'rtl';
+            const step = (e.key === 'ArrowRight') !== rtl ? 1 : -1;
+            picks[(i + step + picks.length) % picks.length]?.focus();
           }
         }}
       >
@@ -353,10 +370,11 @@ export function MessageMenuHost() {
             <IconSelect />
             {ms('select')}
           </button>
+          <div class="msg-menu-sep" role="separator" />
           <button
             type="button"
             role="menuitem"
-            class="msg-menu-item"
+            class="msg-menu-item danger"
             onClick={() => {
               closeMenu(false);
               openDeleteDialog(shown.msg, shown.opener);

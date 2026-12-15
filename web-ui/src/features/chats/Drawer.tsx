@@ -5,6 +5,8 @@ import { chooseTheme, theme } from '../../app/prefs';
 import { path } from '../../app/router';
 import { engine } from '../../app/state';
 import { t } from '../../i18n';
+import { useOwnProfile } from '../../app/profile';
+import { ProfileHero } from '../profilebg/ProfileHero';
 import { PhotoControl } from '../profile/PhotoControl';
 import { IconArchive, IconMoon, IconPlus, IconSettings } from '../../ui/Icons';
 import type { Phase } from '../../ui/motion';
@@ -28,6 +30,7 @@ export function Drawer({ trigger, phase = 'open', onAnimationEnd }: { trigger: R
   const root = useRef<HTMLDivElement>(null);
   const [name, setName] = useState<string | null>(null);
   const dark = isDark();
+  const ownBg = useOwnProfile()?.bg; // own profile background, shown locally even when not shared
   const archiveCount = archivedChats.value.length;
   const archiveUnread = archivedUnread.value;
 
@@ -103,6 +106,7 @@ export function Drawer({ trigger, phase = 'open', onAnimationEnd }: { trigger: R
     >
       <div class="drawer-scrim rm-fade" data-phase={phase} onClick={() => closeDrawer()} />
       <nav class="drawer-panel rm-fade" data-phase={phase} aria-label={t('menu.title')} onAnimationEnd={onAnimationEnd}>
+        <ProfileHero bg={ownBg} variant="drawer">
         <div class="drawer-profile">
           <PhotoControl size={64} />
           <button
@@ -116,6 +120,7 @@ export function Drawer({ trigger, phase = 'open', onAnimationEnd }: { trigger: R
             <bdi>{title}</bdi>
           </button>
         </div>
+        </ProfileHero>
         <ul class="drawer-items">
           <li>
             <button type="button" class="drawer-item" onClick={() => closeDrawerTo('/new')}>

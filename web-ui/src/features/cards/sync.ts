@@ -7,6 +7,7 @@
  *   catchUp(chatId): Promise<void>                       chat open: scans stored event rows back to the last scan (<= CATCHUP_CAP rows read)
  *   check(chatId, msg, item, on) / addItems(chatId, msg, texts) / setTodo(chatId, msg, {title, items})   checklist events
  *   vote(chatId, msg, ch) / endPoll(chatId, msg)         poll events
+ *   setArticle(chatId, msg, {title, md})                 the author edits an article
  *   retry(chatId)                                        re-queues my refused events (`TodoCardView.failed` / `PollCardView.failed`)
  *
  * `msg` is the MessageView of the card. Every action checks the same rights the receivers check (a refusal here means a receiver would ignore it
@@ -17,11 +18,12 @@
 import { effect } from '@preact/signals';
 import { lockGeneration } from '../../app/lockCleanup';
 import { engine } from '../../app/state';
-import { EngineError, newItemId, MAX_TODO_ITEMS_TOTAL, MAX_TODO_ADD, MAX_TODO_TEXT, MAX_TODO_TITLE, type MessageBody, type MessageView, type TodoItem } from '../../engine';
+import { EngineError, newItemId, MAX_TODO_ITEMS_TOTAL, MAX_TODO_ADD, MAX_TODO_TEXT, MAX_TODO_TITLE, MAX_ARTICLE_MD, MAX_ARTICLE_TITLE, type MessageBody, type MessageView, type TodoItem } from '../../engine';
 import { cards as store } from './instance';
 import type { Card } from './slots';
 import { EMPTY, MAX_OWN, applyRow, boundPending, highestOwnAt, purge, settle, withOwn, type EventBody, type EventRow, type Resolved, type State, type Target } from './model';
 import { acceptTodoOp, deriveTodo, type TodoView } from './model-todo';
+import { acceptArticleOp, deriveArticle } from './model-article';
 import { acceptVote, ballotOf, derivePoll, validChoice, type PollOptView } from './model-poll';
 import { cardsVersion } from './store';
 
@@ -76,11 +78,24 @@ export interface PollCardView {
   failed: boolean;
 }
 
+export interface ArticleCardView {
+  /** the current title and text: the author's newest edit, else what was sent */
+  title: string;
+  md: string;
+  edited: boolean;
+  /** I am the author and the article is stored: the edit button is offered */
+  canEdit: boolean;
+  pending: boolean;
+  failed: boolean;
+}
+
 /** A read-only snapshot of one chat's card state. Derivations are pure and synchronous. */
 export interface Cards {
   /** null: `msg` is not a readable checklist */
   todo(msg: MessageView): TodoCardView | null;
   poll(msg: MessageView): PollCardView | null;
+  /** null: `msg` is not a readable article */
+  article(msg: MessageView): ArticleCardView | null;
   /** The checklist as a fresh, unchecked copy (title + current rows) for a forward; null when `msg` is not a readable checklist. */
   todoCopy(msg: MessageView): { title: string; items: TodoItem[]; shared: boolean } | null;
 }
@@ -95,6 +110,7 @@ function targetOf(v: MessageView): Target | null {
   const b = v.body;
   if (b.t === 'todo') return { id: v.clientMsgId, kind: 'todo', author: v.senderUserId, body: b };
   if (b.t === 'poll') return { id: v.clientMsgId, kind: 'poll', author: v.senderUserId, body: b };
+  if (b.t === 'article') return { id: v.clientMsgId, kind: 'article', author: v.senderUserId, body: b };
   return null;
 }
 
@@ -124,6 +140,12 @@ function makeCards(chatId: string, s: State): Cards {
       const opts = p.opts.map((o, i) => ({ ...o, pct: p.voters ? Math.round((o.count / p.voters) * 100) : 0, mine: mine.includes(i) }));
       const isAuthor = x.t.author === me_;
       return { q: x.t.body.q, multi: x.t.body.multi, opts, voters: p.voters, closed: p.closed, author: x.t.author, mine, showResults: p.closed || mine.length > 0 || isAuthor, canVote: !p.closed, canEnd: isAuthor && !p.closed, pending: s.own.some((o) => o.id === x.t.id), failed: failed(x.t.id) };
+    },
+    article(msg) {
+      const x = view(msg);
+      if (!x || x.t.kind !== 'article') return null;
+      const v = deriveArticle(x.st.cards.get(x.t.id), x.t.body, x.t.author);
+      return { ...v, canEdit: x.t.author === me_, pending: s.own.some((o) => o.id === x.t.id), failed: failed(x.t.id) };
     },
     todoCopy(msg) {
       const x = view(msg);
@@ -162,8 +184,8 @@ export function subscribe(chatId: string, cb: (c: Cards) => void): () => void {
 
 // ---- feeds -------------------------------------------------------------------------------------------------------------
 
-const isEvent = (k: string): boolean => k === 'todo_op' || k === 'vote';
-const isTarget = (k: string): boolean => k === 'todo' || k === 'poll';
+const isEvent = (k: string): boolean => k === 'todo_op' || k === 'vote' || k === 'article_op';
+const isTarget = (k: string): boolean => k === 'todo' || k === 'poll' || k === 'article';
 
 /** Resolves a target id from the message store. 'skip': the id belongs to something that is not a checklist / poll (rows for it are ignored). */
 async function resolve(chatId: string, id: string): Promise<Resolved | 'skip'> {
@@ -172,7 +194,7 @@ async function resolve(chatId: string, id: string): Promise<Resolved | 'skip'> {
   if (v.deleted) return 'deleted';
   if (v.state !== 'ok') return null;
   if (v.seq === null) return null; // my own card still in the outbox: its events wait
-  return targetOf(v) ?? (v.kind === 'todo' || v.kind === 'poll' ? null : 'skip');
+  return targetOf(v) ?? (v.kind === 'todo' || v.kind === 'poll' || v.kind === 'article' ? null : 'skip');
 }
 
 /** Pure part of `apply`: folds `events` (ascending) with the resolved targets, settles waiting rows of `settleIds`, clears my confirmed events. */
@@ -209,7 +231,7 @@ async function apply(chatId: string, rows: readonly FeedRow[], upTo = 0): Promis
   const events: EventRow[] = [];
   for (const m of evs) {
     const b = m.body as EventBody;
-    if (b.t !== 'todo_op' && b.t !== 'vote') continue;
+    if (b.t !== 'todo_op' && b.t !== 'vote' && b.t !== 'article_op') continue;
     events.push({ seq: m.seq as number, sender: m.senderUserId, device: m.senderDevice ?? m.senderUserId, ts: m.ts ?? 0, body: b });
   }
   const mineAts = events.filter((e) => e.sender === me_).map((e) => e.body.at);
@@ -330,7 +352,7 @@ const errOf = (e: unknown): string => (e instanceof EngineError ? e.code : 'SEND
 async function act(
   chatId: string,
   msg: MessageView,
-  kind: 'todo' | 'poll',
+  kind: 'todo' | 'poll' | 'article',
   build: (t: Target, st: State, at: number) => { body: Record<string, unknown> } | { error: string } | null,
 ): Promise<CardResult> {
   return one(chatId, async () => {
@@ -351,8 +373,8 @@ async function act(
       if (!r) return { ok: true };
       if ('error' in r) return { ok: false, error: r.error };
       const raw = { ...r.body, id: t.id, from: t.author, at };
-      const cmid = t.kind === 'todo' ? await engine.sendTodoOp(chatId, raw as never) : await engine.sendVote(chatId, raw as never);
-      const body = { ...raw, v: 1, t: t.kind === 'todo' ? 'todo_op' : 'vote', h: 1 } as unknown as EventBody;
+      const cmid = t.kind === 'todo' ? await engine.sendTodoOp(chatId, raw as never) : t.kind === 'article' ? await engine.sendArticleOp(chatId, raw as never) : await engine.sendVote(chatId, raw as never);
+      const body = { ...raw, v: 1, t: OP_KIND[t.kind], h: 1 } as unknown as EventBody;
       try {
         await store.update(chatId, (cur) => ({ ...cur, sentAt: Math.max(cur.sentAt, at), own: [...cur.own, { cmid, id: t.id, body }].slice(-MAX_OWN) }));
         await reconcile(chatId); // the ack / a refusal may already have happened
@@ -367,8 +389,10 @@ async function act(
 }
 
 /** Whether `sender` (me) may send this event for the target: the same acceptance the receivers apply. */
-const allowed = (b: EventBody, t: Target, card?: Card): boolean => (b.t === 'todo_op' && t.kind === 'todo' ? !!acceptTodoOp(b, me(), 1, t, card) : b.t === 'vote' && t.kind === 'poll' ? !!acceptVote(b, me(), 1, t) : false);
-const probe = (t: Target, body: Record<string, unknown>): EventBody => ({ ...body, v: 1, t: t.kind === 'todo' ? 'todo_op' : 'vote', id: t.id, from: t.author, at: 0, h: 1 }) as unknown as EventBody;
+const allowed = (b: EventBody, t: Target, card?: Card): boolean =>
+  b.t === 'todo_op' && t.kind === 'todo' ? !!acceptTodoOp(b, me(), 1, t, card) : b.t === 'vote' && t.kind === 'poll' ? !!acceptVote(b, me(), 1, t) : b.t === 'article_op' && t.kind === 'article' ? !!acceptArticleOp(b, me(), 1, t) : false;
+const OP_KIND = { todo: 'todo_op', poll: 'vote', article: 'article_op' } as const;
+const probe = (t: Target, body: Record<string, unknown>): EventBody => ({ ...body, v: 1, t: OP_KIND[t.kind], id: t.id, from: t.author, at: 0, h: 1 }) as unknown as EventBody;
 
 /** Tick / untick one item. NOT_ALLOWED when the list is not shared and I am not the author; ok:true without sending when it already is so. */
 export function check(chatId: string, msg: MessageView, item: string, on: boolean): Promise<CardResult> {
@@ -424,6 +448,18 @@ export function setTodo(chatId: string, msg: MessageView, next: { title: string;
     }
     if (title === cur.title && items.length === cur.items.length && items.every((i, k) => i.id === cur.items[k]!.id && i.text === cur.items[k]!.text)) return null;
     return { body: { op: 'set', title, items } };
+  });
+}
+
+/** The author replaces the title and text of an article. BAD_ARGUMENT: empty / over the limits; MESSAGE_TOO_LARGE: the edit does not fit one message; NOT_ALLOWED for everybody else. ok:true when nothing changes. */
+export function setArticle(chatId: string, msg: MessageView, next: { title: string; md: string }): Promise<CardResult> {
+  return act(chatId, msg, 'article', (t, st) => {
+    if (t.kind !== 'article') return null;
+    if (!allowed(probe(t, { op: 'set', title: 'x', md: 'x' }), t)) return { error: 'NOT_ALLOWED' };
+    const title = next.title.trim();
+    if (!title || !next.md.trim() || title.length > MAX_ARTICLE_TITLE || next.md.length > MAX_ARTICLE_MD) return { error: 'BAD_ARGUMENT' };
+    const cur = deriveArticle(st.cards.get(t.id), t.body, t.author);
+    return title === cur.title && next.md === cur.md ? null : { body: { op: 'set', title, md: next.md } };
   });
 }
 

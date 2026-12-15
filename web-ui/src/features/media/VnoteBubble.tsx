@@ -26,6 +26,8 @@ export function VnoteBubble({ msg }: { msg: MessageView }) {
   const [playing, setPlaying] = useState(false);
   const [shown, setShown] = useState(false); // the first frame is there: the video covers the blurred thumb
   const [pos, setPos] = useState(0);
+  const seeking = useRef(false); // poster seek in flight: the t=0 frame (often black) must not cover the thumb
+  const [, setPoster] = useState(false); // a cached video's own frame covers the thumb (cache only, nothing is fetched)
   const unsupported = useMemo(() => !b || typeof document === 'undefined' || document.createElement('video').canPlayType(b.mime) === '', [b?.mime]);
   useEffect(
     () => () => {
@@ -41,6 +43,29 @@ export function VnoteBubble({ msg }: { msg: MessageView }) {
     },
     [id],
   );
+  useEffect(() => {
+    const v = vid.current;
+    const url = id ? mediaCache.get(id) : undefined;
+    if (!v || !url || v.getAttribute('src')) return;
+    seeking.current = true;
+    v.preload = 'metadata';
+    v.src = url;
+    const seek = () => {
+      v.currentTime = Math.min(0.4, (v.duration || 1) / 3);
+    };
+    const done = () => {
+      seeking.current = false;
+      if (!v.getAttribute('src')) return;
+      setPoster(true);
+      setShown(true);
+    };
+    v.addEventListener('loadedmetadata', seek, { once: true });
+    v.addEventListener('seeked', done, { once: true });
+    return () => {
+      v.removeEventListener('loadedmetadata', seek);
+      v.removeEventListener('seeked', done);
+    };
+  }, [id]);
   if (!b || b.t !== 'vnote') return <span class="muted-text">{t('msg.unsupported')}</span>;
 
   const blob = () => limited(() => fetchMediaBlob(b));
@@ -72,6 +97,10 @@ export function VnoteBubble({ msg }: { msg: MessageView }) {
         setLoading(false);
       }
     }
+    if (held.current !== id && mediaCache.has(id)) {
+      mediaCache.retain(id); // the poster path set src from the cache without pinning it
+      held.current = id;
+    }
     if (current && current !== v) current.pause();
     player().pause(); // a voice message that is playing stops
     current = v;
@@ -87,8 +116,8 @@ export function VnoteBubble({ msg }: { msg: MessageView }) {
   return (
     <div class={`vn${playing ? ' playing' : ''}`} style={{ '--side': '240px' }}>
       <div class="vn-disc">
-        {b.thumb && <img class="vn-thumb" src={`data:image/jpeg;base64,${b.thumb}`} alt="" />}
-        <video ref={vid} class={`vn-video${shown ? ' on' : ''}`} playsInline preload="none" onLoadedData={() => setShown(true)} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); setPos(0); if (vid.current) vid.current.currentTime = 0; }} onTimeUpdate={(e) => setPos(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0)} onError={() => vid.current?.getAttribute('src') && setFailed(true)} />
+        {b.thumb ? <img class="vn-thumb" src={`data:image/jpeg;base64,${b.thumb}`} alt="" /> : <span class="vn-ph" aria-hidden="true" />}
+        <video ref={vid} class={`vn-video${shown ? ' on' : ''}`} playsInline preload="none" onLoadedData={() => seeking.current || setShown(true)} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); setPos(0); if (vid.current) vid.current.currentTime = 0; }} onTimeUpdate={(e) => setPos(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0)} onError={() => vid.current?.getAttribute('src') && setFailed(true)} />
         <button type="button" class="vn-btn" aria-label={label} onClick={() => (failed || unsupported ? void save() : void toggle())}>
           {loading ? <span class="vn-spin" /> : failed || unsupported ? <IconDownload /> : playing ? <IconPause /> : <IconPlay />}
         </button>

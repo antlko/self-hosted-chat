@@ -528,6 +528,22 @@ func TestMediaDeleteRefusedAfterRefWindow(t *testing.T) {
 	if _, err := os.Stat(m.blobPath(id)); err != nil {
 		t.Fatal("blob removed")
 	}
+	// the uploader deleted the message for everyone: the old blob may go, but only for the uploader, and the call is idempotent
+	if r := m.req("DELETE", "/api/media/"+id+"?msg=deleted", nil, m.b.token, nil); r.Status != 404 {
+		t.Fatalf("another member must not delete: %d", r.Status)
+	}
+	if _, err := os.Stat(m.blobPath(id)); err != nil {
+		t.Fatal("blob removed by a non-uploader")
+	}
+	if r := m.req("DELETE", "/api/media/"+id+"?msg=deleted", nil, m.a.token, nil); r.Status != 204 {
+		t.Fatalf("uploader delete of an old blob after its message was deleted: %d", r.Status)
+	}
+	if _, err := os.Stat(m.blobPath(id)); err == nil {
+		t.Fatal("blob still there")
+	}
+	if r := m.req("DELETE", "/api/media/"+id+"?msg=deleted", nil, m.a.token, nil); r.Status != 404 {
+		t.Fatalf("second delete: %d", r.Status)
+	}
 }
 
 func TestMediaStaleMeansInactivityNotAge(t *testing.T) {

@@ -83,4 +83,30 @@ describe('round video bubble', () => {
     const { container } = render(<VnoteBubble msg={{ key: 'x', kind: 'vnote', body: null } as unknown as MessageView} />);
     expect(container.textContent).toContain('Not supported yet');
   });
+  it('no thumb: an accent placeholder, never a bare disc; nothing is fetched before a tap', () => {
+    const m = msg('p0');
+    (m.body as { thumb?: string }).thumb = undefined;
+    const { container } = render(<VnoteBubble msg={m} />);
+    expect(container.querySelector('.vn-thumb')).toBeNull();
+    expect(container.querySelector('.vn-ph')).not.toBeNull();
+    expect(container.querySelector('video')!.getAttribute('src')).toBeNull();
+  });
+  it('an already cached video becomes its own poster: seek, then the video covers the thumb', async () => {
+    mediaCache.put('p1', new Blob(['v']));
+    const { container } = render(<VnoteBubble msg={msg('p1')} />);
+    const v = container.querySelector('video') as HTMLVideoElement;
+    expect(v.getAttribute('src')).toBeTruthy();
+    expect(v.preload).toBe('metadata');
+    Object.defineProperty(v, 'duration', { value: 0.9, configurable: true });
+    v.dispatchEvent(new Event('loadedmetadata'));
+    expect(v.currentTime).toBeCloseTo(0.3);
+    v.dispatchEvent(new Event('loadeddata')); // the t=0 frame must not cover the thumb
+    expect(v.classList.contains('on')).toBe(false);
+    v.dispatchEvent(new Event('seeked'));
+    await waitFor(() => expect(v.classList.contains('on')).toBe(true));
+  });
+  it('an uncached video sets no src (no network before the tap)', () => {
+    const { container } = render(<VnoteBubble msg={msg('p2')} />);
+    expect(container.querySelector('video')!.getAttribute('src')).toBeNull();
+  });
 });

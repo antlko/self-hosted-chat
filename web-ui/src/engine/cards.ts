@@ -5,7 +5,7 @@
  */
 import { EngineError } from './errors';
 import type { Engine } from './engine';
-import { decodeBody, encodeBody, MAX_BODY_BYTES, normalizeExtras, type ArticleBody, type Extras, type PollBody, type TodoBody, type TodoItem, type TodoOpBody, type VnoteBody, type VoteBody } from './body';
+import { decodeBody, encodeBody, MAX_BODY_BYTES, normalizeExtras, type ArticleBody, type ArticleOpBody, type Extras, type PollBody, type TodoBody, type TodoItem, type TodoOpBody, type VnoteBody, type VoteBody } from './body';
 
 const ID_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
 /** A fresh checklist item id: 6 random characters of `[a-z0-9]` (collisions inside one list are the caller's to re-roll). */
@@ -60,6 +60,14 @@ export function sendArticle(engine: Engine, chatId: string, a: { title: string; 
 export function sendTodoOp(engine: Engine, chatId: string, op: { id: string; from: string; at: number } & (OpFields<Extract<TodoOpBody, { op: 'check' }>> | OpFields<Extract<TodoOpBody, { op: 'add' }>> | OpFields<Extract<TodoOpBody, { op: 'set' }>>)): Promise<string> {
   try {
     return engine.enqueueBody(chatId, checked({ ...op, v: 1, t: 'todo_op', h: 1 } as TodoOpBody));
+  } catch (e) {
+    return Promise.reject(e);
+  }
+}
+/** The author's edit of an article (`set`: the new title and text); `h: 1` is added here. The whole body must fit MAX_BODY_BYTES (MESSAGE_TOO_LARGE). */
+export function sendArticleOp(engine: Engine, chatId: string, op: { id: string; from: string; at: number; op: 'set'; title: string; md: string }): Promise<string> {
+  try {
+    return engine.enqueueBody(chatId, checked({ ...op, v: 1, t: 'article_op', h: 1 } as ArticleOpBody));
   } catch (e) {
     return Promise.reject(e);
   }

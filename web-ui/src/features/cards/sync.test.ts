@@ -46,6 +46,7 @@ let listener: ((t: string, p: unknown) => void) | undefined;
 let nextCm: number;
 let sendOp: ReturnType<typeof vi.fn>;
 let sendVote: ReturnType<typeof vi.fn>;
+let sendArt: ReturnType<typeof vi.fn>;
 let retrySend: ReturnType<typeof vi.fn>;
 let scan: ReturnType<typeof vi.fn>;
 
@@ -64,23 +65,25 @@ beforeEach(() => {
       return cm;
     });
   sendOp = queue('todo_op');
+  sendArt = queue('article_op');
   sendVote = queue('vote');
   retrySend = vi.fn(async () => undefined);
-  scan = vi.fn(async (_c: string, upTo: number) => ({ rows: hist.filter((r) => (r.kind === 'todo_op' || r.kind === 'vote') && r.seq! > upTo), newest: Math.max(0, ...hist.map((r) => r.seq!)), capped: false }));
+  scan = vi.fn(async (_c: string, upTo: number) => ({ rows: hist.filter((r) => (r.kind === 'todo_op' || r.kind === 'vote' || r.kind === 'article_op') && r.seq! > upTo), newest: Math.max(0, ...hist.map((r) => r.seq!)), capped: false }));
   setEngineForTests({
     me: { userId: 'me' },
     getChat: (id: string) => (id === 'c' ? { kind: 'group', members: [] } : undefined),
     findMessage: async (_c: string, cm: string) => {
       const r = [...hist, ...outbox].find((x) => x.clientMsgId === cm);
-      return r && (r.kind === 'todo_op' || r.kind === 'vote') ? null : (r ?? null);
+      return r && (r.kind === 'todo_op' || r.kind === 'vote' || r.kind === 'article_op') ? null : (r ?? null);
     },
     findEvent: async (_c: string, cm: string) => {
       const r = [...outbox, ...hist].find((x) => x.clientMsgId === cm);
-      return r && (r.kind === 'todo_op' || r.kind === 'vote') ? r : null;
+      return r && (r.kind === 'todo_op' || r.kind === 'vote' || r.kind === 'article_op') ? r : null;
     },
     scanEvents: scan,
     sendTodoOp: sendOp,
     sendVote,
+    sendArticleOp: sendArt,
     retrySend,
     discardFailed: async (cm: string) => void (outbox = outbox.filter((r) => r.clientMsgId !== cm)),
     subscribe: (l: typeof listener) => ((listener = l), () => undefined),
@@ -341,5 +344,36 @@ describe('poll actions', () => {
     const other = pollMsg(false, 'bob', uid(7));
     await feed(other);
     expect(await sync.endPoll('c', other)).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+  });
+});
+
+describe('article edit actions', () => {
+  const ART = uid(7);
+  const artMsg = (author = 'me'): Row => mkRow(ART, author, 'article', { v: 1, t: 'article', title: 'Title', md: 'first text' });
+  const artOf = async (m: Row) => (await sync.load('c')).article(m);
+  it('the author edits: one hidden event, shown at once, settles when stored; a no-change save sends nothing', async () => {
+    const m = artMsg();
+    await feed(m);
+    expect(await artOf(m)).toMatchObject({ title: 'Title', md: 'first text', edited: false, canEdit: true });
+    expect(await sync.setArticle('c', m, { title: 'Title', md: 'first text' })).toEqual({ ok: true });
+    expect(sendArt).not.toHaveBeenCalled();
+    expect(await sync.setArticle('c', m, { title: ' New title ', md: 'second text' })).toEqual({ ok: true });
+    expect(sendArt.mock.calls[0]![1]).toMatchObject({ id: ART, from: 'me', op: 'set', title: 'New title', md: 'second text' });
+    expect(await artOf(m)).toMatchObject({ title: 'New title', md: 'second text', edited: true, pending: true });
+    await ack();
+    expect(await artOf(m)).toMatchObject({ md: 'second text', edited: true, pending: false });
+  });
+  it('a peer sees the author edit; a non-author cannot edit; bad input is refused', async () => {
+    const m = artMsg('bob');
+    await feed(m);
+    expect(await artOf(m)).toMatchObject({ canEdit: false });
+    expect(await sync.setArticle('c', m, { title: 'x', md: 'y' })).toEqual({ ok: false, error: 'NOT_ALLOWED' });
+    await feed(mkRow('ev1', 'bob', 'article_op', { v: 1, t: 'article_op', id: ART, from: 'bob', at: Date.now(), h: 1, op: 'set', title: 'Edited', md: 'by bob' }));
+    expect(await artOf(m)).toMatchObject({ title: 'Edited', md: 'by bob', edited: true });
+    await feed(mkRow('ev2', 'carol', 'article_op', { v: 1, t: 'article_op', id: ART, from: 'bob', at: Date.now() + 10, h: 1, op: 'set', title: 'Hijack', md: 'no' }));
+    expect(await artOf(m)).toMatchObject({ title: 'Edited' });
+    const mine = artMsg('me');
+    expect(await sync.setArticle('c', { ...mine, clientMsgId: ART }, { title: '', md: 'y' })).toEqual({ ok: false, error: 'BAD_ARGUMENT' });
+    expect(await sync.setArticle('c', { ...mine, clientMsgId: ART }, { title: 'x', md: 'a'.repeat(50_001) })).toEqual({ ok: false, error: 'BAD_ARGUMENT' });
   });
 });

@@ -3,11 +3,46 @@
   inline-size: min(340px, 76vw);
   min-inline-size: 220px;
 }
+.ab-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-block-end: 4px;
+}
 .ab-title {
+  flex: 1;
+  min-inline-size: 0;
   font-weight: 700;
   font-size: 16px;
   overflow-wrap: anywhere;
-  margin-block-end: 4px;
+}
+.ab.pending {
+  opacity: 0.85;
+}
+.ab-edit {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  inline-size: 28px;
+  block-size: 28px;
+  margin-block: -4px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.ab-edit:hover {
+  background: var(--hover);
+}
+.ab-edit:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.ab-edited {
+  margin-inline-start: 10px;
+  font-size: 12px;
+  color: var(--text-2);
 }
 .ab-prev {
   position: relative;

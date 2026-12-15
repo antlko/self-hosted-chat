@@ -9,11 +9,21 @@ const isTouch = (p: Page) => p.evaluate(() => !matchMedia('(hover: hover) and (p
 const todo = (u: User) => u.page.getByTestId('todo-card');
 const poll = (u: User) => u.page.getByTestId('poll-card');
 const article = (u: User) => u.page.getByTestId('article-card');
+const menu = async (c: ReturnType<typeof poll>, item: string) => {
+  await c.getByRole('button', { name: 'Poll actions' }).click();
+  await c.getByRole('menuitem', { name: item }).click();
+};
+const SCRATCH = process.env.CARD_SHOTS;
 const snap = async (p: Page, name: string) => {
   const dir = process.env.SHOTS_DIR;
   if (!dir) return;
   mkdirSync(dir, { recursive: true });
   await shot(p, `${dir}/${name}.png`);
+};
+const scratch = async (p: Page, name: string) => {
+  if (!SCRATCH) return;
+  mkdirSync(SCRATCH, { recursive: true });
+  await shot(p, `${SCRATCH}/${name}.png`);
 };
 
 /** Types a command and runs it: Enter on desktop, a tap on the popup row on touch screens. */
@@ -117,24 +127,63 @@ test('poll: vote, change the vote, take it back, close', async ({ browser, stack
   await expect(poll(a)).toBeVisible();
   await expect(poll(b)).toBeVisible({ timeout: 30_000 });
   await expect(poll(b)).toContainText('No votes yet');
-  expect(await poll(b).locator('.pc-pct').count()).toBe(0); // no results before voting
+  for (const t of await poll(b).locator('.pc-pct').allTextContents()) expect(t).toBe(''); // no results before voting
+  await expect(poll(b).getByRole('button', { name: 'Poll actions' })).toHaveCount(0); // no menu either
+  await scratch(b.page, 'poll-before-vote');
   await poll(b).getByRole('radio', { name: /Pizza/ }).click();
   await expect(poll(b).locator('.pc-pct').first()).toContainText('100%');
+  await expect(poll(b).getByRole('radio')).toHaveCount(0); // voted: no radio controls, results only
+  await expect(poll(b).locator('.pc-mark')).toHaveCount(0);
+  await poll(b).getByRole('button', { name: 'Poll actions' }).click();
+  await scratch(b.page, 'poll-after-vote-menu');
+  await b.page.keyboard.press('Escape');
+  await expect(poll(b).getByRole('menu')).toHaveCount(0);
   await expect(poll(a)).toContainText('1 vote', { timeout: 30_000 });
   await snap(a.page, `poll-card-${touch ? 'mobile' : 'desktop'}`);
+  // the poll scrolled to the very top of the list: the popover must flip downward and stay fully inside the list and the viewport
+  for (let i = 1; i <= 14; i++) {
+    await field(p).fill(`filler ${i}`);
+    await p.keyboard.press('Enter');
+  }
+  await expect(b.page.locator('.vl').getByText('filler 14')).toBeVisible({ timeout: 30_000 });
+  await poll(b).evaluate((el) => {
+    const list = el.closest('.vl') as HTMLElement;
+    list.scrollTop += el.getBoundingClientRect().top - list.getBoundingClientRect().top;
+  });
+  const dots = poll(b).getByRole('button', { name: 'Poll actions' });
+  await dots.click();
+  const pm = poll(b).getByRole('menu');
+  await expect(pm).toBeVisible();
+  await expect(pm.getByRole('menuitem').first()).toBeFocused();
+  await expect.poll(async () => pm.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    const l = (el.closest('.vl') as HTMLElement).getBoundingClientRect();
+    return r.top >= Math.max(0, l.top) - 1 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth + 1;
+  })).toBe(true);
+  await b.page.keyboard.press('Escape');
+  await expect(pm).toHaveCount(0);
+  await expect(dots).toBeFocused();
+  await menu(poll(b), 'Revote');
+  await expect(poll(b).getByRole('radio')).toHaveCount(2);
+  await scratch(b.page, 'poll-revote');
   await poll(b).getByRole('radio', { name: /Sushi/ }).click(); // change the vote
   await expect(poll(a).getByRole('radio', { name: /Sushi/ })).toContainText('100%', { timeout: 30_000 });
-  await poll(b).getByRole('button', { name: 'Take back vote' }).click();
+  await expect(poll(b).getByRole('radio')).toHaveCount(0);
+  await menu(poll(b), 'Take back vote');
   await expect(poll(a)).toContainText('No votes yet', { timeout: 30_000 });
   await poll(b).getByRole('radio', { name: /Pizza/ }).click();
   await expect(poll(a)).toContainText('1 vote', { timeout: 30_000 });
   // only the author closes it
-  await expect(poll(b).getByRole('button', { name: 'Close poll' })).toHaveCount(0);
-  await poll(a).getByRole('button', { name: 'Close poll' }).click();
+  await poll(b).getByRole('button', { name: 'Poll actions' }).click();
+  await expect(poll(b).getByRole('menuitem', { name: 'Close poll' })).toHaveCount(0);
+  await b.page.keyboard.press('Escape');
+  await menu(poll(a), 'Close poll');
   await poll(a).getByRole('alertdialog').getByRole('button', { name: 'Close poll' }).click();
   await expect(poll(a)).toContainText('Poll closed');
   await expect(poll(b)).toContainText('Poll closed', { timeout: 30_000 });
-  await expect(poll(b).getByRole('button', { name: 'Take back vote' })).toHaveCount(0);
+  await expect(poll(b).getByRole('button', { name: 'Poll actions' })).toHaveCount(0);
+  await expect(poll(b).getByRole('radio')).toHaveCount(0);
+  await scratch(b.page, 'poll-closed');
 });
 
 test('article: editor, preview in the chat, reader overlay, safe links, no images', async ({ browser, stack }) => {
@@ -158,6 +207,16 @@ test('article: editor, preview in the chat, reader overlay, safe links, no image
   await snap(b.page, `article-card-${touch ? 'mobile' : 'desktop'}`);
   const h = (await article(b).locator('.ab-prev').boundingBox())!.height;
   expect(h).toBeLessThanOrEqual(281);
+  await expect(article(b).getByRole('button', { name: 'Edit article' })).toHaveCount(0); // only the author edits
+  await scratch(a.page, 'article-menu');
+  await article(a).getByRole('button', { name: 'Edit article' }).click();
+  await expect(p.getByLabel('Title', { exact: true })).toHaveValue('Release notes');
+  await expect(p.getByLabel('Text in Markdown')).toHaveValue(md);
+  await p.getByLabel('Title', { exact: true }).fill('Release notes v2');
+  await p.getByRole('button', { name: 'Save changes' }).click();
+  await expect(article(a)).toContainText('Release notes v2');
+  await expect(article(b)).toContainText('Release notes v2', { timeout: 30_000 });
+  await expect(article(b)).toContainText('edited');
   await article(b).getByRole('button', { name: 'Read' }).click();
   const reader = b.page.locator('.rd');
   await expect(reader).toBeVisible();

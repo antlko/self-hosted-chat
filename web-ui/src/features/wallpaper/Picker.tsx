@@ -9,6 +9,8 @@ import { WallpaperArt } from './Layer';
 import { processPhoto } from './image';
 import { animatePref, setAnimatePref } from './mesh';
 import { reducedMotion } from '../../ui/motion';
+import { lowFx } from '../../app/lowfx';
+import { animateAllowed } from './fx/loop';
 import { FX_PRESETS, MAX_DIM, NONE, STILL_PRESETS, isFxPreset, sameWallpaper, type Preset, type Wallpaper } from './model';
 import { ChatColorSection } from '../colors/ChatColorSection';
 import type { Loaded } from './store';
@@ -29,7 +31,7 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
   const [w, setW] = useState<Wallpaper>({ ...NONE }); // the draft
   const [fresh, setFresh] = useState<{ url: string; bytes: Uint8Array } | null>(null); // a photo chosen in this session (never sent)
   const [pref, setPref] = useState(true); // the "For both" switch
-  const [animate, setAnimate] = useState(animatePref); // local switch: never part of the draft, never sent
+  const [animate, setAnimate] = useState(animatePref); // local switch (auto / on / off): never part of the draft, never sent
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [sent, setSent] = useState<number | null>(null); // upload progress 0..1 while a photo is being sent for both
@@ -226,17 +228,21 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
         <label class="wp-check">
           <input
             type="checkbox"
-            checked={animate && !reducedMotion()}
-            disabled={reducedMotion()}
+            checked={animateAllowed(animate, reducedMotion(), lowFx())}
             data-testid="wp-animate"
             onChange={(e) => {
               const on = (e.target as HTMLInputElement).checked;
               setAnimatePref(on);
-              setAnimate(on);
+              setAnimate(on ? 'on' : 'off');
             }}
           />
           <span>{wp('animate')}</span>
         </label>
+        {reducedMotion() && (
+          <p class="wp-note muted" data-testid="wp-animate-hint">
+            {wp('animateHint')}
+          </p>
+        )}
       </div>
 
       {direct && (

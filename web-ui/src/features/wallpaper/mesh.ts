@@ -157,16 +157,24 @@ export function putPixels(canvas: HTMLCanvasElement, bytes: Uint8ClampedArray<Ar
 // ---- the local "Animate background" switch ------------------------------------------------------------------------------
 
 const ANIM_KEY = 'wp-animate';
-/** The user's choice (this device only, never sent): default on. */
-export const animatePref = (): boolean => lsGet(ANIM_KEY) !== '0';
-/** Fired on `window` when the switch changes, so a running animated background re-evaluates at once (fx/run.ts). */
+/** The choice (this device only, never sent): absent = auto (animate unless the system asks for less motion or the device is weak), '1' = on, '0' = off. */
+export type AnimPref = 'auto' | 'on' | 'off';
+export const animatePref = (): AnimPref => {
+  const v = lsGet(ANIM_KEY);
+  return v === '1' ? 'on' : v === '0' ? 'off' : 'auto';
+};
+/** Fired on `window` when the switch changes, so a running animated background re-evaluates at once (fx/watch.ts). */
 export const ANIM_EVENT = 'wp-animate-change';
+/** An explicit choice: "on" also wins over the system's reduce-motion and low-effects mode. */
 export const setAnimatePref = (on: boolean): void => {
   lsSet(ANIM_KEY, on ? '1' : '0');
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(ANIM_EVENT));
 };
-/** Effective: the choice AND the system does not ask for reduced motion. */
-export const animateOn = (): boolean => animatePref() && !reducedMotion();
+/** Effective for the colour-point shift: explicit on, or auto while the system does not ask for reduced motion. */
+export const animateOn = (): boolean => {
+  const p = animatePref();
+  return p === 'on' || (p === 'auto' && !reducedMotion());
+};
 
 /** `--dur-xl` etc. in ms (falls back when the variable is missing, e.g. in tests). */
 export function tokenMs(name: string, fallback: number): number {

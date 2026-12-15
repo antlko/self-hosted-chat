@@ -1,3 +1,5 @@
+import type { AnimPref } from '../mesh';
+
 /**
  * When an animated background may run (ADR-016), and the frame-capped loop that runs it. The rules are pure so they are tested without a
  * browser; the loop takes an injectable clock. A background that may not run shows its still frame (drawn once by the caller).
@@ -11,11 +13,13 @@ export interface FxConditions {
   hidden: boolean;
   /** The canvas is on screen (an IntersectionObserver; false for display:none, scrolled away, another screen on top). */
   visible: boolean;
-  /** The local "Animate background" switch. */
-  pref: boolean;
+  /** The local "Animate background" switch: auto / on / off. */
+  pref: AnimPref;
 }
-/** True only when none of the stop reasons applies. */
-export const fxRunning = (c: FxConditions): boolean => c.pref && !c.reduced && !c.lowfx && !c.hidden && c.visible;
+/** Motion allowed by the switch: "on" overrides the system's reduce-motion and low-effects mode, "auto" respects them, "off" never. */
+export const animateAllowed = (pref: AnimPref, reduced: boolean, lowfx: boolean): boolean => pref === 'on' || (pref === 'auto' && !reduced && !lowfx);
+/** True only when motion is allowed and the page is shown and the canvas is on screen. */
+export const fxRunning = (c: FxConditions): boolean => animateAllowed(c.pref, c.reduced, c.lowfx) && !c.hidden && c.visible;
 
 export interface Clock {
   raf(cb: (t: number) => void): number;
@@ -25,7 +29,7 @@ export interface Clock {
 export const realClock: Clock = { raf: (cb) => requestAnimationFrame(cb), caf: (id) => cancelAnimationFrame(id), now: () => performance.now() };
 
 /** Frames per second the background is drawn at (the display may call us at 60/120 Hz: the extra ticks are skipped). */
-export const FX_FPS = 24;
+export const FX_FPS = 30;
 /** A long gap (a stalled tab, a debugger) never makes the effect jump: dt is clamped. */
 export const MAX_DT = 0.1;
 

@@ -146,3 +146,30 @@ test('select several messages (menu "Select", then a click on another row) and d
     await expect(bubbleOf(u, 'three')).toBeVisible();
   }
 });
+
+test('A deletes a FILE message for everyone: the receiver bubble goes and the encrypted blob is gone from the server (404)', async ({ browser, stack }) => {
+  test.setTimeout(120_000);
+  const { a, b } = await pair(browser, stack);
+  const up = a.page.waitForRequest((r) => r.method() === 'POST' && /\/api\/media\?/.test(r.url()));
+  await a.page.getByRole('button', { name: 'Attach' }).click();
+  const chooser = a.page.waitForEvent('filechooser');
+  await a.page.getByRole('menuitem', { name: 'File' }).click();
+  await (await chooser).setFiles([{ name: 'report-data.csv', mimeType: 'text/csv', buffer: Buffer.from('a,b\n1,2\n'.repeat(500)) }]);
+  await a.page.getByRole('button', { name: 'Send' }).click();
+  const mediaId = new URL((await up).url()).searchParams.get('id')!;
+  expect(mediaId).toMatch(/^[0-9a-f-]{36}$/);
+  await expect(b.page.locator('.msg.in .fb')).toHaveCount(1, { timeout: 30_000 });
+  // the receiver is a member: the blob is there
+  expect((await b.page.request.get(`/api/media/${mediaId}`)).status()).toBe(200);
+
+  const msg = a.page.locator('.msg.out');
+  await expect(msg.locator('.bubble.can-act')).toHaveCount(1, { timeout: 30_000 }); // sequenced by the server
+  const del = a.page.waitForRequest((r) => r.method() === 'DELETE' && r.url().includes(`/api/media/${mediaId}`));
+  await msg.locator('.bubble').click({ button: 'right' });
+  await a.page.getByRole('menuitem', { name: 'Delete' }).click();
+  await a.page.getByRole('button', { name: 'Delete for everyone' }).click();
+  await del;
+  await expect(b.page.locator('.msg.in .fb')).toHaveCount(0);
+  await expect(a.page.locator('.msg.out .fb')).toHaveCount(0);
+  await expect.poll(async () => (await b.page.request.get(`/api/media/${mediaId}`)).status(), { timeout: 15_000 }).toBe(404);
+});

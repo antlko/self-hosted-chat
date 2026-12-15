@@ -642,10 +642,44 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request, p store.Principal)
 	writeJSON(w, http.StatusOK, map[string]any{"chat": res.Chat, "inviter": inviter})
 }
 
+// chatInvites lists every invite of a group chat (any status) to its active admins.
+func (s *Server) chatInvites(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	chatID, ok := store.NormUUID(r.PathValue("chatId"))
+	if !ok {
+		writeErr(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	items, err := s.c.Store.ListChatInvites(r.Context(), chatID, p.UserID)
+	switch {
+	case errors.Is(err, store.ErrNotMember):
+		writeErr(w, http.StatusNotFound, "not_found")
+	case errors.Is(err, store.ErrForbidden):
+		writeErr(w, http.StatusForbidden, "forbidden")
+	case err != nil:
+		s.internal(w, err)
+	default:
+		writeJSON(w, http.StatusOK, map[string]any{"invites": items})
+	}
+}
+
+// revoke revokes an invite; with ?purge=1 it instead hard-deletes an already inactive one (409 "invite_active" otherwise).
 func (s *Server) revoke(w http.ResponseWriter, r *http.Request, p store.Principal) {
 	id, err := b64.DecodeString(r.PathValue("id"))
 	if err != nil || len(id) != 16 {
 		writeErr(w, http.StatusBadRequest, "bad_request")
+		return
+	}
+	if r.URL.Query().Get("purge") == "1" {
+		switch err := s.c.Store.PurgeInvite(r.Context(), id, p.UserID, p.Role == "admin"); {
+		case errors.Is(err, store.ErrNotFound):
+			writeErr(w, http.StatusNotFound, "not_found")
+		case errors.Is(err, store.ErrConflict):
+			writeErr(w, http.StatusConflict, "invite_active")
+		case err != nil:
+			s.internal(w, err)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
 		return
 	}
 	switch err := s.c.Store.RevokeInvite(r.Context(), id, p.UserID, p.Role == "admin"); {

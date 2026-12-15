@@ -1,5 +1,6 @@
 import '../cards/ui/cards.css';
 import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { MessageView } from '../../engine';
 import { engine } from '../../app/state';
 import { toast } from '../../app/toast';
 import { MAX_ARTICLE_MD, MAX_ARTICLE_TITLE } from '../../engine';
@@ -22,10 +23,16 @@ function bytesOf(title: string, md: string): number {
   }
 }
 
+/** Editing the author's own article: the card and the current text (the title comes as `title`). Save sends an `article_op` set. */
+export interface ArticleEdit {
+  msg: MessageView;
+  md: string;
+}
+
 /** Article editor (full overlay): title, Markdown textarea, Write / Preview tabs (side by side from 900 px), Import .md, byte meter, "send as .md". */
-export function ArticleEditor({ chatId, title: t0 = '', close }: { chatId: string; title?: string; close: () => void }) {
+export function ArticleEditor({ chatId, title: t0 = '', edit, close }: { chatId: string; title?: string; edit?: ArticleEdit; close: () => void }) {
   const [title, setTitle] = useState(t0);
-  const [md, setMd] = useState('');
+  const [md, setMd] = useState(edit ? edit.md : '');
   const [tab, setTab] = useState<'write' | 'preview'>('write');
   const [pv, setPv] = useState(md);
   const [busy, setBusy] = useState(false);
@@ -43,12 +50,19 @@ export function ArticleEditor({ chatId, title: t0 = '', close }: { chatId: strin
   const bytes = useMemo(() => bytesOf(title.trim(), md), [title, md]);
   const tooLong = bytes > MAX_BODY_BYTES || md.length > MAX_ARTICLE_MD;
   const canSend = !!title.trim() && !!md.trim() && !tooLong;
-  const dirty = !!title.trim() || !!md.trim();
+  const dirty = edit ? title.trim() !== t0 || md !== edit.md : !!title.trim() || !!md.trim();
   const ratio = bytes / MAX_BODY_BYTES;
 
   const send = async () => {
     if (!canSend || busy) return;
     setBusy(true);
+    if (edit) {
+      const { setArticle } = await import('../cards/sync');
+      const r = await setArticle(chatId, edit.msg, { title: title.trim(), md });
+      if (r.ok) return close();
+      toast(r.error === 'MESSAGE_TOO_LARGE' ? cs('artTooLong') : cs('failed'));
+      return setBusy(false);
+    }
     const { extras, restore } = takeReply(chatId);
     try {
       await engine.sendArticle(chatId, { title: title.trim(), md }, extras);
@@ -102,7 +116,7 @@ export function ArticleEditor({ chatId, title: t0 = '', close }: { chatId: strin
         </button>
         <h2 class="ae-h">{cs('article')}</h2>
         <button type="button" class="btn primary small" disabled={!canSend || busy} onClick={() => void send()}>
-          {cs('artSend')}
+          {edit ? cs('editSave') : cs('artSend')}
         </button>
       </div>
       <div class="ae-main" hidden={ask}>
@@ -125,7 +139,7 @@ export function ArticleEditor({ chatId, title: t0 = '', close }: { chatId: strin
             </span>
           )}
         </div>
-        {tooLong && (
+        {tooLong && !edit && (
           <div class="ae-long" role="alert">
             <span>{cs('artTooLong')}</span>
             <button type="button" class="btn secondary small" onClick={asFile}>
@@ -155,12 +169,12 @@ export function ArticleEditor({ chatId, title: t0 = '', close }: { chatId: strin
   );
 }
 
-export function openArticleEditor(chatId: string, title: string): void {
+export function openArticleEditor(chatId: string, title: string, edit?: ArticleEdit): void {
   const opener = document.activeElement as HTMLElement | null;
   openOverlay({
     id: 'article-editor',
     label: cs('article'),
-    render: (close) => <ArticleEditor chatId={chatId} title={title} close={close} />,
+    render: (close) => <ArticleEditor chatId={chatId} title={title} {...(edit ? { edit } : {})} close={close} />,
     onClose: () => setTimeout(() => opener?.isConnected && opener.focus({ preventScroll: true }), 0),
   });
 }

@@ -10,7 +10,10 @@ export const MAX_OPS_PER_SENDER_SLOT = 6;
 /** The structure slot (`add` / `set`) is a log replayed in order: dropping an old op would lose rows, so it is never trimmed. Each sender may keep this many; further ones are refused. */
 export const STRUCT_SLOT = 's';
 export const MAX_STRUCT_OPS_PER_SENDER = 100;
-export const capOf = (slot: string): number => (slot === STRUCT_SLOT ? MAX_STRUCT_OPS_PER_SENDER : MAX_OPS_PER_SENDER_SLOT);
+/** The article edit slot: every op carries the whole text (up to 50 000 units), so only a few are kept per sender (the newest decides; the older feed the `at` guard). */
+export const ARTICLE_SLOT = 'a';
+export const MAX_ARTICLE_OPS_PER_SENDER = 3;
+export const capOf = (slot: string): number => (slot === STRUCT_SLOT ? MAX_STRUCT_OPS_PER_SENDER : slot === ARTICLE_SLOT ? MAX_ARTICLE_OPS_PER_SENDER : MAX_OPS_PER_SENDER_SLOT);
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const USER_RE = /^[A-Za-z0-9_.:-]{1,64}$/;
@@ -27,7 +30,7 @@ export interface Op {
 /** slot -> sender -> ops ascending by seq. */
 export type Slots = ReadonlyMap<string, ReadonlyMap<string, readonly Op[]>>;
 export interface Card {
-  kind: 'todo' | 'poll';
+  kind: 'todo' | 'poll' | 'article';
   slots: Slots;
   /** seq of the newest row applied (cards are evicted least recently touched first) */
   touched: number;

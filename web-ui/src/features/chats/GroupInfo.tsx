@@ -18,10 +18,9 @@ import { appVersionText } from './appVersion';
 import { ph } from '../profile/strings';
 import { openPhotoEditor, openPresetPhotoEditor } from '../profile/PhotoControl';
 import { cc } from '../colors/strings';
-import { Lazy } from '../../ui/Lazy';
+import { ProfileHero } from '../profilebg/ProfileHero';
+import { InviteManagerEntry } from './InviteManagerEntry';
 import './appver.css';
-
-const loadBackdrop = () => import('../wallpaper/InfoBackdrop');
 
 function memberName(m: MemberView): string {
   return m.self ? t('common.you') : (m.name ?? t('common.unknown'));
@@ -62,7 +61,7 @@ export function GroupInfo({ chatId }: { chatId: string }) {
 
   return (
     <Screen title={t('info.title')} back={chatPath(chatId)}>
-      {!group && <Lazy load={loadBackdrop} pick={(m) => m.InfoBackdrop} chatId={chatId} bg={peerBackground(peerId)} />}
+      <ProfileHero bg={group ? undefined : peerBackground(peerId)} variant="info">
       <div class="info-head">
         <PresenceAvatar peerId={peerId} id={chatId} name={title} size={88} src={group ? avatarSrc(chatId, chat.avatar, chat.avatarKey) : peerAvatarSrc(chat.members.find((m) => !m.self && !m.left)?.userId)} />
         <h3>
@@ -105,6 +104,7 @@ export function GroupInfo({ chatId }: { chatId: string }) {
           </div>
         )}
       </div>
+      </ProfileHero>
       {/* every ACTIVE member of a group may invite (the server enforces it); in a direct chat only the creator, while nobody has joined */}
       {(group || (chat.waitingForJoin && isAdmin)) && chat.state === 'active' && (
         <button type="button" class="btn secondary wide" onClick={() => navigate(`${chatPath(chatId)}/invite`)}>
@@ -112,6 +112,7 @@ export function GroupInfo({ chatId }: { chatId: string }) {
           {t('info.add')}
         </button>
       )}
+      <InviteManagerEntry chatId={chatId} />
       <button type="button" class="btn secondary wide" onClick={() => navigate(`${chatPath(chatId)}/background`)}>
         {wp('row')}
       </button>

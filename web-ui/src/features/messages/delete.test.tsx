@@ -42,6 +42,7 @@ beforeEach(() => {
   setEngineForTests({ getChat: () => ({ state: chatState }), deleteMessagesForEveryone: forEveryone, deleteMessagesForMe: forMe } as unknown as Engine);
 });
 afterEach(() => {
+  localStorage.clear();
   closeMenu(false);
   clearSelection();
   overlays.value = [];
@@ -230,15 +231,16 @@ describe('delete confirmation', () => {
     fireEvent.click(screen.getByText('Delete for everyone'));
     await waitFor(() => expect(forEveryone).toHaveBeenCalledWith('c', ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa']));
     await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-    expect(fetchMock).toHaveBeenCalledWith(`/api/media/${MID}`, expect.objectContaining({ method: 'DELETE' }));
+    expect(fetchMock).toHaveBeenCalledWith(`/api/media/${MID}?msg=deleted`, expect.objectContaining({ method: 'DELETE' }));
     expect(forMe).not.toHaveBeenCalled();
   });
 
-  it('a failing media delete does not fail the operation', async () => {
+  it('a failing media delete does not fail the operation and is kept for a retry', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('offline'); }));
     await open(view({ outgoing: true, kind: 'voice', body: { v: 1, t: 'voice', mediaId: MID } as never }));
     fireEvent.click(screen.getByText('Delete for everyone'));
     await waitFor(() => expect(overlays.value).toHaveLength(0));
+    expect(localStorage.getItem('chat.blobDeletes')).toContain(MID);
   });
 
   it('"Delete only for me" never sends anything to everyone', async () => {

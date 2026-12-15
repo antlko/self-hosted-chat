@@ -293,12 +293,17 @@
   flex: 1;
   min-inline-size: 0;
   overflow-wrap: anywhere;
-  transition: color var(--dur-fast);
+  /* the strike-through is always there and only fades in (text-decoration itself cannot animate): the label is "crossed out" smoothly */
+  text-decoration: line-through;
+  text-decoration-color: transparent;
+  transition: color var(--dur) var(--ease-out), text-decoration-color var(--dur) var(--ease-out);
 }
 .tc-row.done .tc-text {
   color: var(--text-2);
-  text-decoration: line-through;
   text-decoration-color: var(--text-2);
+}
+.tc-row:active:not([aria-disabled='true']) .tc-box {
+  transform: scale(0.88);
 }
 .tc-by {
   flex: none;
@@ -444,7 +449,117 @@
   gap: 8px;
   margin-block-start: 8px;
 }
+.pc-opt.static {
+  cursor: default;
+}
+.pc-opt.static[data-mine] .pc-text {
+  font-weight: 600;
+}
+.pc-pct {
+  transition: opacity var(--dur) var(--ease-out);
+}
+.pc-opt:not(.res) .pc-pct {
+  opacity: 0;
+}
+/* the close settles the hint in (fade + 4 px rise); a still-open poll shows its controls, a closed one only the results */
+.pc-hint.closed {
+  animation: pc-settle var(--dur) var(--ease-out);
+}
+.pc.closed .pc-q {
+  color: var(--text-2);
+  transition: color var(--dur) var(--ease-out);
+}
+@keyframes pc-settle {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.pc-more {
+  position: relative;
+  margin-inline-start: auto;
+}
+.pc-dots {
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.pc-dots:hover,
+.pc-dots[aria-expanded='true'] {
+  background: var(--hover);
+}
+.pc-dots:focus-visible,
+.pc-mi:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.pc-menu {
+  position: absolute;
+  inset-inline-end: 0;
+  inset-block-end: calc(100% + 4px);
+  z-index: 5;
+  min-inline-size: 160px;
+  padding: 4px;
+  border-radius: var(--r-sm);
+  background: var(--surface, var(--bg));
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.25);
+  display: flex;
+  flex-direction: column;
+  transform-origin: bottom right;
+  animation: pc-menu-in var(--dur-fast) var(--ease-out);
+}
+[dir='rtl'] .pc-menu {
+  transform-origin: bottom left;
+}
+.vl-row:has(.pc-menu) {
+  content-visibility: visible; /* the paint containment of an off-screen-skipping row would clip (and hide under the next row) the popover */
+}
+.pc-menu.down {
+  inset-block-end: auto;
+  inset-block-start: calc(100% + 4px);
+  transform-origin: top right;
+}
+[dir='rtl'] .pc-menu.down {
+  transform-origin: top left;
+}
+@keyframes pc-menu-in {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+.pc-mi {
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  padding: 8px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.pc-mi:hover {
+  background: var(--hover);
+}
+.pc-mi.danger {
+  color: var(--danger);
+}
 :root[data-lowfx] .pc-fill,
-:root[data-lowfx] .tc-bar i {
+:root[data-lowfx] .tc-bar i,
+:root[data-lowfx] .tc-box,
+:root[data-lowfx] .tc-box .tc-path,
+:root[data-lowfx] .tc-text,
+:root[data-lowfx] .pc-pct {
   transition: none;
+}
+:root[data-lowfx] .pc-hint.closed,
+:root[data-lowfx] .pc-menu {
+  animation: none;
 }

@@ -682,7 +682,9 @@ func (s *Service) remove(w http.ResponseWriter, r *http.Request, p store.Princip
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
-	if rw.complete && rw.completedAt != nil && s.o.Now().Sub(*rw.completedAt) > refWindow {
+	// `?msg=deleted`: the uploader deleted the message that referenced the blob for everyone, so the window (which only protects a blob a
+	// message may still reference, e.g. against a stray upload cancel) does not apply. Still the uploader only; the server cannot verify the claim.
+	if rw.complete && rw.completedAt != nil && s.o.Now().Sub(*rw.completedAt) > refWindow && r.URL.Query().Get("msg") != "deleted" {
 		writeErr(w, http.StatusConflict, "conflict") // a message may reference it by now
 		return
 	}

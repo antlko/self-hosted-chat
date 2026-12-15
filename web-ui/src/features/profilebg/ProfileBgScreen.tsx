@@ -5,25 +5,23 @@ import { toast } from '../../app/toast';
 import { t } from '../../i18n';
 import { Avatar } from '../../ui/Avatar';
 import { Screen } from '../../ui/Screen';
-import { PALETTE } from '../colors/palette';
-import { cc, type CcKey } from '../colors/strings';
+import { SEASON_BG_IDS, isKnownProfileBg } from '../../engine/profilebg';
 import { SwitchRow } from '../settings/ui';
 import { ProfileArt } from '../wallpaper/ProfileArt';
-import { FX_PRESETS, STILL_PRESETS } from '../wallpaper/model';
-import { wp, type WpKey } from '../wallpaper/strings';
-import { pb } from './strings';
+import { ProfileHero } from './ProfileHero';
+import { pb, type PbKey } from './strings';
 import '../settings/settings.css';
 import '../wallpaper/wallpaper.css';
 
 /**
- * "My profile background" (ADR-016): one background for MY profile, chosen from the built-in presets, the animated ones and the palette colours.
- * It is kept on this device; with the switch on, only its id is sent to people I share a chat with (engine.setProfileBackground), who then see it on my
+ * "My profile background" (ADR-016): one background for MY profile: none or one of the four seasons (a background saved earlier from the older
+ * list keeps rendering and is offered as the "Current" tile while it is the saved one). It is kept on this device; with the switch on, only its id is sent to people I share a chat with (engine.setProfileBackground), who then see it on my
  * profile screen. Nothing is applied until Save.
  */
 export function ProfileBgScreen() {
   const own = useOwnProfile();
   const [bg, setBg] = useState<string | null>(null); // null = not loaded yet
-  const [share, setShare] = useState(false);
+  const [share, setShare] = useState(true);
   const [saved, setSaved] = useState<{ bg: string; share: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [noName, setNoName] = useState(false); // no profile yet (no display name): the choice has nothing to ride on
@@ -33,7 +31,8 @@ export function ProfileBgScreen() {
       (p) => {
         if (!live) return;
         if (!p?.name) return setNoName(true);
-        const s = { bg: p.bg ?? '', share: !!p.bgShare };
+        // sharing is ON until the person has saved a background and turned it off
+        const s = { bg: p.bg ?? '', share: p.bg ? !!p.bgShare : true };
         setNoName(false);
         setSaved(s);
         setBg(s.bg);
@@ -79,21 +78,20 @@ export function ProfileBgScreen() {
       </span>
     </button>
   );
-  const preset = (p: { id: string }) => tile(p.id, wp(p.id as WpKey), <ProfileArt id={p.id} still />);
+  const legacy = saved && saved.bg && isKnownProfileBg(saved.bg) && !SEASON_BG_IDS.includes(saved.bg) ? saved.bg : '';
   const name = own?.name ?? t('common.you');
   return (
     <Screen title={pb('title')} back="/settings">
       <div class="wp-page pb-page">
         <div class="pb-preview" role="img" aria-label={pb('preview')} data-testid="pb-preview">
-          <div class="info-backdrop" data-testid="pb-preview-art" data-bg={cur} aria-hidden="true">
-            <ProfileArt id={cur} />
-          </div>
-          <div class="info-head">
-            <Avatar id={engine.me.userId} name={name} size={88} src={avatarSrc(engine.me.userId, own?.avatar)} />
-            <h3>
-              <bdi>{name}</bdi>
-            </h3>
-          </div>
+          <ProfileHero bg={cur} variant="info">
+            <div class="info-head" data-testid="pb-preview-art" data-bg={cur}>
+              <Avatar id={engine.me.userId} name={name} size={88} src={avatarSrc(engine.me.userId, own?.avatar)} />
+              <h3>
+                <bdi>{name}</bdi>
+              </h3>
+            </div>
+          </ProfileHero>
         </div>
 
         {noName && (
@@ -101,20 +99,13 @@ export function ProfileBgScreen() {
             {pb('needName')}
           </p>
         )}
-        <h4 class="section">{pb('backgrounds')}</h4>
-        <div class="wp-grid" role="radiogroup" aria-label={pb('backgrounds')}>
+        <h4 class="section">{pb('seasons')}</h4>
+        <div class="wp-grid" role="radiogroup" aria-label={pb('seasons')}>
           <button type="button" role="radio" aria-checked={cur === ''} aria-label={pb('none')} data-bg="" class={`wp-tile wp-tile-none${cur === '' ? ' on' : ''}`} disabled={!ready} onClick={() => setBg('')}>
             <span aria-hidden="true">∅</span>
           </button>
-          {STILL_PRESETS.map(preset)}
-        </div>
-        <h4 class="section">{pb('animated')}</h4>
-        <div class="wp-grid" role="radiogroup" aria-label={pb('animated')} data-testid="pb-fx-grid">
-          {FX_PRESETS.map(preset)}
-        </div>
-        <h4 class="section">{pb('colors')}</h4>
-        <div class="wp-grid" role="radiogroup" aria-label={pb('colors')}>
-          {PALETTE.map((p) => tile(`c-${p.id}`, cc(p.id as CcKey), <ProfileArt id={`c-${p.id}`} />))}
+          {legacy && tile(legacy, pb('current'), <ProfileArt id={legacy} still />)}
+          {SEASON_BG_IDS.map((id) => tile(id, pb(id.slice(3) as PbKey), <ProfileArt id={id} still />))}
         </div>
 
         <div class="sg-card pb-share">

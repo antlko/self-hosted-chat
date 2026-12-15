@@ -11,11 +11,21 @@ import { ArticleEditor } from './ArticleEditor';
 import { Reader } from './Reader';
 import { clearAstCache, astOf } from './md/render';
 
+const cardView = vi.hoisted(() => ({ v: null as unknown }));
+vi.mock('../cards/sync', () => ({
+  subscribe: (_c: string, cb: (c: unknown) => void) => {
+    cb({ article: () => cardView.v });
+    return () => undefined;
+  },
+  setArticle: vi.fn(async (...args: unknown[]) => (void args, { ok: true as const })),
+}));
+
 const sendArticle = vi.fn(async (...args: unknown[]) => (void args, 'id'));
 beforeEach(() => {
   setDict(en, 'en');
   sendArticle.mockClear();
   clearAstCache();
+  cardView.v = null;
   setEngineForTests({ getChat: () => ({ chatId: 'c', members: [] }) as unknown as ChatSummary, sendArticle } as never);
 });
 afterEach(cleanup);
@@ -42,6 +52,39 @@ describe('preview', () => {
     expect(screen.getByRole('button', { name: 'Read' })).toBeTruthy();
     expect(container.querySelector('img,script')).toBeNull();
     expect(container.querySelector('.md-img-chip')?.textContent).toBe('Image: x');
+  });
+});
+
+describe('edit', () => {
+  const art = { v: 1, t: 'article', title: 'T', md: 'old text' };
+  const av = (over = {}) => ({ title: 'T', md: 'old text', edited: false, canEdit: true, pending: false, failed: false, ...over });
+  it('the author gets a 3-dots Edit button, others do not; the edited text replaces the sent one', async () => {
+    cardView.v = av({ title: 'T2', md: 'new text', edited: true });
+    render(<ArticleBubble msg={view('article', art)} />);
+    expect(await screen.findByRole('button', { name: 'Edit article' })).toBeTruthy();
+    expect(screen.getByText('T2')).toBeTruthy();
+    expect(screen.getByText('new text')).toBeTruthy();
+    expect(screen.getByText('edited')).toBeTruthy();
+    cleanup();
+    cardView.v = av({ canEdit: false });
+    render(<ArticleBubble msg={view('article', art)} />);
+    await screen.findByText('old text');
+    expect(screen.queryByRole('button', { name: 'Edit article' })).toBeNull();
+    expect(screen.queryByText('edited')).toBeNull();
+  });
+  it('the editor opens prefilled and Save sends an edit, not a new article', async () => {
+    const close = vi.fn();
+    const msg = view('article', art);
+    render(<ArticleEditor chatId="c" title="T" edit={{ msg, md: 'old text' }} close={close} />);
+    expect((screen.getByLabelText('Text in Markdown') as HTMLTextAreaElement).value).toBe('old text');
+    expect((screen.getByLabelText('Title') as HTMLInputElement).value).toBe('T');
+    const save = screen.getByRole('button', { name: 'Save changes' }) as HTMLButtonElement;
+    fireEvent.input(screen.getByLabelText('Text in Markdown'), { target: { value: 'better' } });
+    fireEvent.click(save);
+    const { setArticle } = await import('../cards/sync');
+    await waitFor(() => expect(setArticle).toHaveBeenCalledWith('c', msg, { title: 'T', md: 'better' }));
+    expect(sendArticle).not.toHaveBeenCalled();
+    expect(close).toHaveBeenCalled();
   });
 });
 

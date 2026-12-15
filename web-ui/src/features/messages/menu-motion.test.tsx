@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/preact';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setEngineForTests } from '../../app/state';
 import type { Engine, MessageView } from '../../engine';
@@ -93,5 +93,41 @@ describe('message menu placement: never over the bubble it belongs to', () => {
     expect(left).toBeGreaterThanOrEqual(12);
     expect(left + 248).toBeLessThanOrEqual(375 - 12);
     expect(top).toBeLessThanOrEqual(b.top - 8 - 224);
+  });
+});
+
+describe('message menu keyboard and structure', () => {
+  it('a hairline separates Delete (the danger row), which is last', async () => {
+    const { container } = render(<MessageMenuHost />);
+    act(() => openMenu(msg, { x: 20, y: 20 }, null, false, false));
+    await screen.findByRole('menu');
+    const list = container.querySelector('.msg-menu-list')!;
+    const kids = [...list.children];
+    expect(kids[kids.length - 2]!.getAttribute('role')).toBe('separator');
+    expect(kids[kids.length - 1]!.classList.contains('danger')).toBe(true);
+  });
+
+  it('arrow keys: the reactions are one stop, Left / Right move inside them, Up / Down / Home / End cycle the rest', async () => {
+    const { container } = render(<MessageMenuHost />);
+    act(() => openMenu(msg, { x: 20, y: 20 }, null, true, false));
+    const menuEl = await screen.findByRole('menu');
+    const key = (k: string) => act(() => void fireEvent.keyDown(document.activeElement ?? menuEl, { key: k }));
+    const first = screen.getAllByRole('menuitem')[0]!;
+    expect(document.activeElement).toBe(first);
+    key('ArrowUp'); // above the first action: the reaction row
+    expect(document.activeElement?.classList.contains('rx-pick')).toBe(true);
+    const start = document.activeElement;
+    key('ArrowRight');
+    expect(document.activeElement).not.toBe(start);
+    expect(document.activeElement?.classList.contains('rx-pick')).toBe(true);
+    key('ArrowDown'); // out of the reactions: first action
+    expect(document.activeElement).toBe(first);
+    key('End');
+    expect(document.activeElement?.textContent).toBe('Delete');
+    key('ArrowDown'); // wraps to the reactions
+    expect(document.activeElement?.classList.contains('rx-pick')).toBe(true);
+    key('Home');
+    expect(document.activeElement?.classList.contains('rx-pick')).toBe(true);
+    expect(container.querySelectorAll('.msg-menu-list [role="menuitem"]').length).toBeGreaterThan(2);
   });
 });

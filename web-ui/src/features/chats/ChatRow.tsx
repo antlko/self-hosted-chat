@@ -22,8 +22,11 @@ export interface RowProps {
   pinned?: boolean;
 }
 
+/** A group stops "waiting for someone to join" once its first message exists (it is then a personal chat). */
+export const stillWaiting = (c: ChatSummary): boolean => c.waitingForJoin && !(c.kind === 'group' && c.lastMessage);
+
 export function previewOf(c: ChatSummary): string {
-  if (c.waitingForJoin) return t('chats.waiting');
+  if (stillWaiting(c)) return t('chats.waiting');
   const lm = c.lastMessage;
   if (!lm) return '';
   if (lm.kind === 'call') return t('msg.call');
@@ -42,7 +45,7 @@ export function previewOf(c: ChatSummary): string {
  */
 export function previewParts(c: ChatSummary): { label: string; text: string } {
   const lm = c.lastMessage;
-  if (c.waitingForJoin || !lm) return { label: '', text: previewOf(c) };
+  if (stillWaiting(c) || !lm) return { label: '', text: previewOf(c) };
   if (lm.kind === 'photo') return { label: t('msg.photo'), text: lm.preview };
   if (lm.kind === 'file') return { label: ms('file'), text: lm.preview };
   if (lm.kind === 'voice') return { label: t('msg.voice'), text: lm.preview };
@@ -55,7 +58,7 @@ function RowView({ chat, selected, rail, pinned }: RowProps) {
   const peer = chat.kind === 'direct' ? chat.members.find((m) => !m.self && !m.left) : undefined;
   const lm = chat.lastMessage;
   const preview = previewParts(chat);
-  const showDraft = !!chat.draft && !selected && !chat.waitingForJoin;
+  const showDraft = !!chat.draft && !selected && !stillWaiting(chat);
   const gestures = useRowGestures(chat);
   const cc = chatColorOf(chat.chatId); // this device's colour for the chat (features/colors); '' = none
   const badge = chat.unread > 0 && (

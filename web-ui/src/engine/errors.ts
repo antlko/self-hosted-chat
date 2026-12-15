@@ -8,6 +8,7 @@ export type EngineErrorCode =
   | 'BAD_INVITE' // malformed invite code
   | 'INVITE_INVALID' // expired / revoked / used / unknown
   | 'INVITE_FP_MISMATCH' // inviter key does not match the fingerprint prefix in the code: HARD STOP
+  | 'INVITE_ACTIVE' // purge refused: the invite still works (revoke it first)
   | 'ALREADY_MEMBER'
   | 'CHAT_FULL'
   | 'REGISTRATION_REJECTED' // setup token / invite refused by the server

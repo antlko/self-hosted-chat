@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { lowFx } from '../../app/lowfx';
 import { engine } from '../../app/state';
 import { theme } from '../../app/prefs';
 import type { StoredBatch } from '../../engine';
@@ -28,9 +29,9 @@ function useDark(): boolean {
 }
 
 /** Inline style of the art box: the blur and the bleed that hides its blurred edge. */
-function frame(wp: Wallpaper): Record<string, string> {
+function frame(wp: Wallpaper, onMeshOnly = false): Record<string, string> {
   const b = blurPx(wp.blur);
-  return { filter: b ? `blur(${b}px)` : 'none', inset: `${-bleedPx(wp.blur)}px` };
+  return { filter: b && !onMeshOnly ? `blur(${b}px)` : 'none', inset: `${-bleedPx(wp.blur)}px` };
 }
 
 /**
@@ -75,21 +76,36 @@ function PresetArt({ wp, pulse, still }: { wp: Wallpaper; pulse?: number; still?
     if (!fx || !look) return;
     let live = true;
     let stop: (() => void) | undefined;
-    void import('./fx/run').then((m) => {
-      const meshes = [canvas.current, base.current].filter((c): c is HTMLCanvasElement => !!c);
-      if (!live || !host.current || !overlay.current) return;
-      stop = m.mountFx({ host: host.current, meshes, overlay: overlay.current, id: wp.id, colors: colors.current, dark, still })?.stop;
-    });
+    void import('./fx/run')
+      .then((m) => {
+        const meshes = [canvas.current, base.current].filter((c): c is HTMLCanvasElement => !!c);
+        if (!live || !host.current || !overlay.current) return;
+        stop = m.mountFx({ host: host.current, meshes, overlay: overlay.current, id: wp.id, colors: colors.current, dark, still })?.stop;
+      })
+      .catch((e: unknown) => {
+        console.warn('animated background failed to load', e);
+        if (overlay.current) overlay.current.dataset.fx = 'error';
+      });
     return () => {
       live = false;
       stop?.();
     };
   }, [fx, wp.id, dark, still, key]);
   if (!look) return null;
+  // an animated preset: only the mesh is blurred (the sharp overlay must never be re-blurred); the art box keeps just the bleed
+  const meshStyle = fx && blurPx(wp.blur) && !lowFx() ? { filter: `blur(${blurPx(wp.blur)}px)` } : undefined;
   return (
-    <div ref={host} class="wp-art" data-k="preset" data-id={wp.id} data-dark={dark ? '1' : '0'} data-pat={look.pattern ? '1' : '0'} style={{ ...frame(wp), ...(look.pattern ? { '--wp-pat': look.pattern } : {}) }}>
-      <canvas ref={base} class="wp-mesh wp-base" width={MESH} height={MESH} />
-      <canvas ref={canvas} class="wp-mesh" width={MESH} height={MESH} />
+    <div
+      ref={host}
+      class="wp-art"
+      data-k="preset"
+      data-id={wp.id}
+      data-dark={dark ? '1' : '0'}
+      data-pat={look.pattern ? '1' : '0'}
+      style={{ ...frame(wp, fx), ...(look.pattern ? { '--wp-pat': look.pattern } : {}) }}
+    >
+      <canvas ref={base} class="wp-mesh wp-base" width={MESH} height={MESH} style={meshStyle} />
+      <canvas ref={canvas} class="wp-mesh" width={MESH} height={MESH} style={meshStyle} />
       {look.pattern && <div class="wp-pat" />}
       {fx && <canvas ref={overlay} class="wp-fx" width={2} height={2} />}
     </div>

@@ -85,6 +85,20 @@ export interface WireInviteListItem {
   uses: number;
 }
 
+/** One invite of a chat as the admin list returns it (GET /api/chats/{id}/invites): live and dead ones, newest first. */
+export interface WireChatInviteItem {
+  id: string;
+  kind: 'chat';
+  chatId: string;
+  createdBy: string;
+  createdAt: string;
+  expiresAt: string;
+  maxUses: number;
+  uses: number;
+  revokedAt: string | null;
+  status: 'active' | 'revoked' | 'expired' | 'exhausted';
+}
+
 export type ChatKind = 'direct' | 'group';
 
 export interface WireMember {

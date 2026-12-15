@@ -49,6 +49,16 @@
 .msg-menu.out .msg-menu-list {
   align-self: flex-end;
 }
+/* the action card follows the reaction pill by a beat (both grow from the same corner) */
+.msg-menu[data-phase='enter'] .msg-menu-list {
+  animation: msg-list-in 200ms var(--ease-pop) 30ms backwards;
+}
+@keyframes msg-list-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.96);
+  }
+}
 .msg-menu-item {
   display: flex;
   align-items: center;
@@ -74,8 +84,27 @@
 .msg-menu-item:focus-visible {
   background: var(--hover);
 }
+.msg-menu-item:focus-visible,
+.msg-menu-react .rx-pick:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+/* Delete: a hairline above it (the one destructive action) and a red-tinted hover / press instead of the neutral grey */
+.msg-menu-sep {
+  block-size: 1px;
+  margin: 4px 6px 2px;
+  background: var(--line);
+}
+.msg-menu-item.danger:hover,
+.msg-menu-item.danger:focus-visible {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.msg-menu-item.danger:active {
+  background: color-mix(in srgb, var(--danger) 20%, transparent);
+}
 .msg-menu-item:active {
   transform: scale(0.98);
+  background: var(--hover);
 }
 /* reserved row while the async pin state is read: no late pop of the "Pin" label */
 .msg-menu-item-ph {
@@ -191,17 +220,25 @@
   margin: 0;
   inline-size: 34px;
   block-size: 38px;
-  animation: rx-pop 240ms var(--ease-pop) backwards;
+  animation: msg-rx-pop 240ms var(--ease-pop) backwards;
   animation-delay: calc(var(--i, 0) * 20ms + 40ms);
+  transition: transform var(--dur-xs) var(--ease-pop), background-color var(--dur-xs);
 }
-@keyframes rx-pop {
+.msg-menu-react .rx-pick:hover {
+  transform: scale(1.18);
+}
+:root[data-lowfx] .msg-menu-react .rx-pick,
+:root[data-lowfx] .msg-menu[data-phase='enter'] .msg-menu-list {
+  animation: none;
+}
+@keyframes msg-rx-pop {
   from {
     opacity: 0;
     transform: scale(0.4);
   }
 }
 .msg-menu-react .rx-pick:active {
-  transform: scale(0.9);
+  transform: scale(0.92);
 }
 .row-menu {
   inline-size: 216px;
@@ -212,4 +249,9 @@
 }
 .msg-menu-item .icon-down {
   transform: rotate(90deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .msg-menu-react .rx-pick:hover {
+    transform: none;
+  }
 }

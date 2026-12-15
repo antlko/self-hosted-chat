@@ -15,7 +15,7 @@ export const FEATURE = 'cards';
 export const checkBody: BodyCheck = (b) => {
   if (!b || typeof b !== 'object') return null;
   const d = decodeBody(encodeBody(b as never));
-  return d && (d.t === 'todo_op' || d.t === 'vote') ? (d as EventBody) : null;
+  return d && (d.t === 'todo_op' || d.t === 'vote' || d.t === 'article_op') ? (d as EventBody) : null;
 };
 const STORE = 'c';
 

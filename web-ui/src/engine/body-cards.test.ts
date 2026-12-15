@@ -204,6 +204,7 @@ describe('hidden unknown (h:1)', () => {
     expect(isHiddenRow({ kind: 'reaction' })).toBe(true);
     expect(isHiddenRow({ kind: 'todo_op' })).toBe(true);
     expect(isHiddenRow({ kind: 'vote' })).toBe(true);
+    expect(isHiddenRow({ kind: 'article_op' })).toBe(true);
     expect(isHiddenRow({ kind: 'unknown', body: { v: 1, t: 'unknown', h: 1 } })).toBe(true);
     expect(isHiddenRow({ kind: 'unknown', body: { v: 1, t: 'unknown' } })).toBe(false);
     expect(isHiddenRow({ kind: 'unknown', body: null })).toBe(false);
@@ -216,8 +217,8 @@ describe('kind sets', () => {
   const cards = ['todo', 'poll', 'article', 'vnote'] as const;
   it('visible cards are previewable, deletable, reactable, pinnable and quotable; events are none of those', () => {
     for (const k of cards) for (const set of [PREVIEWABLE, DELETABLE, REACTABLE, PINNABLE, QUOTABLE, CARD_KINDS]) expect(set.has(k), k).toBe(true);
-    for (const k of ['todo_op', 'vote'] as const) for (const set of [PREVIEWABLE, DELETABLE, REACTABLE, PINNABLE, QUOTABLE, FORWARDABLE, CARD_KINDS]) expect(set.has(k), k).toBe(false);
-    expect([...EVENT_KINDS].sort()).toEqual(['todo_op', 'vote']);
+    for (const k of ['todo_op', 'vote', 'article_op'] as const) for (const set of [PREVIEWABLE, DELETABLE, REACTABLE, PINNABLE, QUOTABLE, FORWARDABLE, CARD_KINDS]) expect(set.has(k), k).toBe(false);
+    expect([...EVENT_KINDS].sort()).toEqual(['article_op', 'todo_op', 'vote']);
   });
   it('a poll is not forwardable, the other cards are', () => {
     expect(FORWARDABLE.has('poll')).toBe(false);

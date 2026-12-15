@@ -6,9 +6,10 @@
  * yet wait in `pending` (2000 per chat, 100 per sender device, 120 days) and are folded when the target shows up. A target deleted for
  * everyone purges its state and pending rows; later rows for it are dropped.
  */
-import type { PollBody, TodoBody, TodoOpBody, VoteBody } from '../../engine/body';
+import type { ArticleBody, ArticleOpBody, PollBody, TodoBody, TodoOpBody, VoteBody } from '../../engine/body';
 import { acceptTodoOp, compactStruct, validTodoOp } from './model-todo';
 import { acceptVote, validVoteOp } from './model-poll';
+import { acceptArticleOp, validArticleOp } from './model-article';
 import { MAX_CARDS, MAX_SLOTS, STRUCT_SLOT, capOf, isId, isInt, isUser, putOp, type Card, type Op } from './slots';
 
 export { type Card, type Op } from './slots';
@@ -23,7 +24,7 @@ export const MAX_OWN = 40;
 /** Virtual seq base of my own queued events (always newer than anything stored). */
 export const OWN_SEQ_BASE = 2 ** 40;
 
-export type EventBody = TodoOpBody | VoteBody;
+export type EventBody = TodoOpBody | VoteBody | ArticleOpBody;
 
 /** A received event row. `device` bounds the pending queue per sender device; `ts` is the server timestamp (ms). */
 export interface EventRow {
@@ -57,7 +58,8 @@ export const EMPTY: State = { cards: new Map(), pending: [], upTo: 0, sentAt: 0,
 /** What a row needs to know about its target (resolved by the caller from the message store). */
 export type Target =
   | { id: string; kind: 'todo'; author: string; body: Pick<TodoBody, 'title' | 'items' | 'shared'> }
-  | { id: string; kind: 'poll'; author: string; body: Pick<PollBody, 'q' | 'opts' | 'multi'> };
+  | { id: string; kind: 'poll'; author: string; body: Pick<PollBody, 'q' | 'opts' | 'multi'> }
+  | { id: string; kind: 'article'; author: string; body: Pick<ArticleBody, 'title' | 'md'> };
 
 /** null = the target is not known here (yet); 'deleted' = deleted for everyone (state is purged, rows are dropped). */
 export type Resolved = Target | null | 'deleted';
@@ -117,6 +119,7 @@ function foldKnown(s: State, row: EventRow, t: Target): State {
   let acc: { slot: string; op: Op } | null = null;
   if (b.t === 'todo_op' && t.kind === 'todo') acc = acceptTodoOp(b, row.sender, row.seq, t, s.cards.get(t.id));
   else if (b.t === 'vote' && t.kind === 'poll') acc = acceptVote(b, row.sender, row.seq, t);
+  else if (b.t === 'article_op' && t.kind === 'article') acc = acceptArticleOp(b, row.sender, row.seq, t);
   if (!acc) return s;
   let cur: Card = s.cards.get(t.id) ?? { kind: t.kind, slots: new Map(), touched: 0 };
   if (acc.slot === STRUCT_SLOT && row.sender === t.author && t.kind === 'todo') cur = compactStruct(cur, t);
@@ -199,9 +202,9 @@ export function parse(text: string, check: BodyCheck): State {
     const cards = new Map<string, Card>();
     if (Array.isArray(o.cards)) {
       for (const r of (o.cards as unknown[]).slice(0, MAX_CARDS)) {
-        if (!Array.isArray(r) || !isId(r[0]) || (r[1] !== 'todo' && r[1] !== 'poll') || !isInt(r[2]) || !Array.isArray(r[3])) continue;
-        const kind = r[1] as 'todo' | 'poll';
-        const valid = kind === 'todo' ? validTodoOp : validVoteOp;
+        if (!Array.isArray(r) || !isId(r[0]) || (r[1] !== 'todo' && r[1] !== 'poll' && r[1] !== 'article') || !isInt(r[2]) || !Array.isArray(r[3])) continue;
+        const kind = r[1] as 'todo' | 'poll' | 'article';
+        const valid = kind === 'todo' ? validTodoOp : kind === 'poll' ? validVoteOp : validArticleOp;
         const slots = new Map<string, Map<string, Op[]>>();
         for (const sl of (r[3] as unknown[]).slice(0, MAX_SLOTS)) {
           if (!Array.isArray(sl) || typeof sl[0] !== 'string' || sl[0].length > 16 || !Array.isArray(sl[1])) continue;

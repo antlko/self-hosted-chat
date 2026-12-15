@@ -227,3 +227,74 @@ func (s *Store) ListInvites(ctx context.Context, userID string) ([]InviteListIte
 	}
 	return out, rows.Err()
 }
+
+// ChatInvite is one invite of a group chat as listed to its admins (GET /api/chats/{id}/invites). Status is derived:
+// revoked | expired | exhausted | active (checked in that order). The secret is not known to the server.
+type ChatInvite struct {
+	ID        B64        `json:"id"`
+	Kind      string     `json:"kind"`
+	ChatID    string     `json:"chatId"`
+	CreatedBy string     `json:"createdBy"`
+	CreatedAt time.Time  `json:"createdAt"`
+	ExpiresAt time.Time  `json:"expiresAt"`
+	MaxUses   int        `json:"maxUses"`
+	Uses      int        `json:"uses"`
+	RevokedAt *time.Time `json:"revokedAt"`
+	Status    string     `json:"status"`
+}
+
+// ListChatInvites returns ALL invites of a group chat (any status), newest first, capped at MaxListedInvites.
+// Only an ACTIVE chat admin may call it: non-members/ex-members get ErrNotMember, plain members and direct chats ErrForbidden.
+func (s *Store) ListChatInvites(ctx context.Context, chatID, userID string) ([]ChatInvite, error) {
+	var kind, role string
+	err := s.Pool.QueryRow(ctx, `SELECT c.kind, m.role FROM chats c JOIN chat_members m ON m.chat_id=c.id
+		WHERE c.id=$1 AND m.user_id=$2 AND m.left_at IS NULL`, chatID, userID).Scan(&kind, &role)
+	if isNoRows(err) {
+		return nil, ErrNotMember
+	}
+	if err != nil {
+		return nil, err
+	}
+	if kind != "group" || role != "admin" {
+		return nil, ErrForbidden
+	}
+	rows, err := s.Pool.Query(ctx, `SELECT id, kind, chat_id, created_by, created_at, expires_at, max_uses, uses, revoked_at,
+		CASE WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at<=now() THEN 'expired' WHEN uses>=max_uses THEN 'exhausted' ELSE 'active' END
+		FROM invites WHERE chat_id=$1 ORDER BY created_at DESC, id LIMIT $2`, chatID, MaxListedInvites)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []ChatInvite{}
+	for rows.Next() {
+		var it ChatInvite
+		if err := rows.Scan(&it.ID, &it.Kind, &it.ChatID, &it.CreatedBy, &it.CreatedAt, &it.ExpiresAt, &it.MaxUses, &it.Uses, &it.RevokedAt, &it.Status); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// PurgeInvite hard-deletes an INACTIVE (revoked, expired or exhausted) invite and, by cascade, its redemptions. Permissions are
+// those of RevokeInvite (creator, global admin, active admin of the invite's chat); anything else is ErrNotFound (no existence
+// leak). An active invite is ErrConflict (revoke first). Check and delete are one statement, so a concurrent join cannot slip in.
+func (s *Store) PurgeInvite(ctx context.Context, id []byte, userID string, isAdmin bool) error {
+	const allowed = `(i.created_by=$2 OR $3 OR EXISTS(SELECT 1 FROM chat_members m WHERE m.chat_id=i.chat_id AND m.user_id=$2 AND m.role='admin' AND m.left_at IS NULL))`
+	ct, err := s.Pool.Exec(ctx, `DELETE FROM invites i WHERE i.id=$1 AND `+allowed+`
+		AND (i.revoked_at IS NOT NULL OR i.expires_at<=now() OR i.uses>=i.max_uses)`, id, userID, isAdmin)
+	if err != nil {
+		return err
+	}
+	if ct.RowsAffected() == 1 {
+		return nil
+	}
+	var exists bool
+	if err := s.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM invites i WHERE i.id=$1 AND `+allowed+`)`, id, userID, isAdmin).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return ErrConflict
+	}
+	return ErrNotFound
+}

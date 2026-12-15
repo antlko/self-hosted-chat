@@ -4,7 +4,7 @@ import { setEngineForTests } from '../../../app/state';
 import type { ChatSummary, MessageView } from '../../../engine';
 import { setDict } from '../../../i18n';
 import en from '../../../i18n/en.json';
-import { PollCard } from './PollCard';
+import { PollCard, placeMenu } from './PollCard';
 import { PollEditor } from './PollEditor';
 import { TodoCard } from './TodoCard';
 import { TodoEditor } from './TodoEditor';
@@ -219,7 +219,7 @@ describe('poll card', () => {
     const m = msg('poll', body);
     render(<PollCard msg={m} />);
     await waitFor(() => expect(screen.getByRole('radio', { name: /Sushi/ }).getAttribute('aria-disabled')).toBe('false'));
-    expect(document.querySelector('.pc-pct')).toBeNull();
+    expect(document.querySelector('.pc-pct')?.textContent).toBe(''); // no results yet: the percentage slot is empty (and hidden)
     fireEvent.click(screen.getByRole('radio', { name: /Sushi/ }));
     await waitFor(() => expect(sync.vote).toHaveBeenCalledWith('c', m, [1]));
   });
@@ -229,14 +229,105 @@ describe('poll card', () => {
     render(<PollCard msg={m} />);
     await screen.findByText('100%');
     expect(document.querySelector('.pc-ppl')).toBeTruthy();
-    fireEvent.click(screen.getByText('Take back vote'));
+    // after voting there are no radio / checkbox controls; the 3-dots menu holds Revote and Take back vote
+    expect(screen.queryByRole('radio')).toBeNull();
+    expect(screen.queryByRole('checkbox')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Poll actions' }));
+    expect(screen.getByRole('menuitem', { name: 'Revote' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Take back vote' }));
     await waitFor(() => expect(sync.vote).toHaveBeenCalledWith('c', m, []));
+  });
+  it('Revote brings the choice controls back; the next choice replaces the vote (single choice)', async () => {
+    sync.poll = pv({ voters: 2, mine: [0], showResults: true, opts: [{ text: 'Pizza', count: 2, voters: ['u', 'me'], pct: 100, mine: true }, { text: 'Sushi', count: 0, voters: [], pct: 0, mine: false }] });
+    const m = msg('poll', body);
+    render(<PollCard msg={m} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Poll actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Revote' }));
+    expect(sync.vote).not.toHaveBeenCalled(); // nothing is withdrawn by opening the choice
+    const sushi = await screen.findByRole('radio', { name: /Sushi/ });
+    expect(screen.getByRole('radio', { name: /Pizza/ }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(sushi);
+    await waitFor(() => expect(sync.vote).toHaveBeenCalledWith('c', m, [1]));
+    await waitFor(() => expect(screen.queryByRole('radio')).toBeNull()); // back to results only
+  });
+  it('Revote with multiple answers: tick, then Vote sends the whole new ballot; Cancel leaves the vote alone', async () => {
+    sync.poll = pv({ multi: true, voters: 1, mine: [0], showResults: true, opts: [{ text: 'Pizza', count: 1, voters: ['me'], pct: 100, mine: true }, { text: 'Sushi', count: 0, voters: [], pct: 0, mine: false }] });
+    const m = msg('poll', { ...body, multi: true });
+    render(<PollCard msg={m} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Poll actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Revote' }));
+    fireEvent.click(await screen.findByRole('checkbox', { name: /Sushi/ }));
+    expect(sync.vote).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Vote' }));
+    await waitFor(() => expect(sync.vote).toHaveBeenCalledWith('c', m, [0, 1]));
+    fireEvent.click(screen.getByRole('button', { name: 'Poll actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Revote' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('checkbox')).toBeNull());
+  });
+  it('the 3-dots menu: focus on the first item, arrows / Home / End, Esc and Tab close and return focus to the button', async () => {
+    sync.poll = pv({ canEnd: true, voters: 1, mine: [0], showResults: true });
+    render(<PollCard msg={msg('poll', body, { outgoing: true })} />);
+    const btn = await screen.findByRole('button', { name: 'Poll actions' });
+    expect(btn.getAttribute('aria-haspopup')).toBe('menu');
+    expect(btn.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(btn);
+    expect(btn.getAttribute('aria-expanded')).toBe('true');
+    const items = screen.getAllByRole('menuitem');
+    expect(items.length).toBe(3);
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0]!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[1]);
+    fireEvent.keyDown(items[1]!, { key: 'End' });
+    expect(document.activeElement).toBe(items[2]);
+    fireEvent.keyDown(items[2]!, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0]!, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(items[2]);
+    fireEvent.keyDown(items[2]!, { key: 'Home' });
+    expect(document.activeElement).toBe(items[0]);
+    fireEvent.keyDown(items[0]!, { key: 'Escape' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(document.activeElement).toBe(btn);
+    fireEvent.click(btn);
+    fireEvent.keyDown(screen.getAllByRole('menuitem')[0]!, { key: 'Tab' });
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+    expect(document.activeElement).toBe(btn);
+    fireEvent.click(btn);
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Revote' }));
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  });
+  it('an outside pointerdown closes the menu', async () => {
+    sync.poll = pv({ canEnd: true });
+    render(<PollCard msg={msg('poll', body, { outgoing: true })} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Poll actions' }));
+    fireEvent.pointerDown(document.body);
+    await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  });
+  it('placeMenu flips downward without room above and nudges inside the viewport', () => {
+    const m = { left: 100, right: 260, width: 160, height: 120 };
+    const view = { top: 0, bottom: innerHeight, width: innerWidth };
+    expect(placeMenu({ top: 400, bottom: 424 }, m, view)).toEqual({ down: false, dx: 0 });
+    expect(placeMenu({ top: 40, bottom: 64 }, m, view).down).toBe(true);
+    expect(placeMenu({ top: 40, bottom: 64 }, m, { ...view, top: 30 }).down).toBe(true); // the list starts under the header
+    expect(placeMenu({ top: 400, bottom: 424 }, m, { ...view, top: 350 }).down).toBe(true);
+    expect(placeMenu({ top: 10, bottom: innerHeight - 4 }, m, view).down).toBe(false); // no room below either: stay up
+    expect(placeMenu({ top: 400, bottom: 424 }, { ...m, left: -20, right: 140 }, view).dx).toBe(28);
+    expect(placeMenu({ top: 400, bottom: 424 }, { ...m, left: innerWidth - 100, right: innerWidth + 60 }, view).dx).toBe(-68);
+  });
+  it('a closed poll has no controls and no menu for a plain member', async () => {
+    sync.poll = pv({ closed: true, mine: [0], showResults: true, canVote: false });
+    render(<PollCard msg={msg('poll', body)} />);
+    await screen.findByText('Poll closed');
+    expect(screen.queryByRole('button', { name: 'Poll actions' })).toBeNull();
+    expect(screen.queryByRole('radio')).toBeNull();
   });
   it('the author closes the poll after a confirmation', async () => {
     sync.poll = pv({ canEnd: true });
     const m = msg('poll', body, { outgoing: true });
     render(<PollCard msg={m} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Close poll' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Poll actions' }));
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Close poll' }));
     expect(sync.endPoll).not.toHaveBeenCalled();
     fireEvent.click(screen.getAllByRole('button', { name: 'Close poll' }).at(-1)!);
     await waitFor(() => expect(sync.endPoll).toHaveBeenCalled());

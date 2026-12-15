@@ -1,5 +1,5 @@
 import { ApiError } from '../engine/errors';
-import type { ChatKind, InviteInfo, JoinResponse, MeResponse, PutRecoveryRequest, RecoveryCompleteRequest, RecoveryStartResponse, RecoveryStatusResponse, RegisterRequest, RegisterResponse, RestoreCompleteRequest, WireBundle, WireInviteListItem, WirePresence, WireSpk } from './types';
+import type { ChatKind, InviteInfo, JoinResponse, MeResponse, PutRecoveryRequest, RecoveryCompleteRequest, RecoveryStartResponse, RecoveryStatusResponse, RegisterRequest, RegisterResponse, RestoreCompleteRequest, WireBundle, WireChatInviteItem, WireInviteListItem, WirePresence, WireSpk } from './types';
 
 export type FetchLike = (url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal; credentials?: 'same-origin' | 'include' | 'omit' }) => Promise<{
   ok: boolean;
@@ -146,8 +146,13 @@ export class ApiClient {
   setShowPresence(show: boolean): Promise<void> {
     return this.authed('PUT', '/api/me/presence', { show });
   }
-  deleteInvite(id: string): Promise<void> {
-    return this.authed('DELETE', `/api/invites/${id}`);
+  /** `purge` hard-deletes an inactive invite (409 `invite_active` while it still works); without it the invite is revoked. */
+  deleteInvite(id: string, purge = false): Promise<void> {
+    return this.authed('DELETE', `/api/invites/${id}${purge ? '?purge=1' : ''}`);
+  }
+  /** Admins only: every invite of the chat, including revoked / expired / used-up ones, newest first. */
+  listChatInvites(chatId: string): Promise<{ invites: WireChatInviteItem[] }> {
+    return this.authed('GET', `/api/chats/${chatId}/invites`);
   }
   leaveChat(chatId: string): Promise<void> {
     return this.authed('DELETE', `/api/chats/${chatId}/members/me`);

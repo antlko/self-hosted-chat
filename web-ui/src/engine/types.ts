@@ -264,4 +264,17 @@ export interface InviteLinkView {
   code: string | null;
 }
 
+/** One invite of a chat for its admins (Engine.listChatInvites), live or not. `code` is the locally stored link code (null: created on another device or before it was kept). */
+export interface ChatInviteView {
+  id: string;
+  createdBy: string;
+  createdAt: number;
+  expiresAt: number;
+  maxUses: number;
+  uses: number;
+  revokedAt: number | null;
+  status: 'active' | 'revoked' | 'expired' | 'exhausted';
+  code: string | null;
+}
+
 export type { PresenceInfo } from './presence';

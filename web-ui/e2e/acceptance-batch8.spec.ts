@@ -794,7 +794,7 @@ for (const vp of ['d', 'm'] as const) {
     const { a, b } = await pair(browser, stack, 'Alice', 'Bob', dark(vp));
     await send(a, 'hi');
     await expect(b.page.locator('.msg .text', { hasText: 'hi' })).toBeVisible({ timeout: 30_000 });
-    const banner = () => b.page.locator('.screen:not(.leaving) [data-testid="info-backdrop"]');
+    const banner = () => b.page.locator('.screen:not(.leaving) .ph-info[data-has-bg="1"]');
     const open = async () => {
       await b.page.locator('.chat-bar .who').click();
       await expect(b.page.getByRole('heading', { level: 3 }).first()).toBeVisible();
@@ -803,15 +803,15 @@ for (const vp of ['d', 'm'] as const) {
     await openSettingsFromMenu(a.page);
     await a.page.getByRole('button', { name: /My profile background/ }).click();
     await expect(a.page.getByTestId('pb-preview')).toBeVisible();
-    const fx = await a.page.getByRole('radiogroup', { name: 'Animated' }).getByRole('radio').allInnerTexts().catch(() => []);
-    const names = await a.page.getByRole('radiogroup', { name: 'Animated' }).getByRole('radio').evaluateAll((e) => e.map((x) => x.getAttribute('aria-label') ?? x.textContent));
-    const cols = await a.page.getByRole('radiogroup', { name: 'Colours' }).getByRole('radio').evaluateAll((e) => e.map((x) => x.getAttribute('aria-label') ?? x.textContent));
-    const built = await a.page.getByRole('radiogroup', { name: 'Backgrounds' }).getByRole('radio').count().catch(() => 0);
-    note(`item10 ${vp}: animated=${JSON.stringify(names)} colours=${cols.length} builtin backgrounds=${built} (fx text ${fx.length})`);
-    await a.page.getByRole('radiogroup', { name: 'Animated' }).getByRole('radio', { name: 'Northern lights' }).click();
+    const names = await a.page.getByRole('radiogroup', { name: 'Seasons' }).getByRole('radio').evaluateAll((e) => e.map((x) => x.getAttribute('aria-label') ?? x.textContent));
+    note(`item10 ${vp}: tiles=${JSON.stringify(names)}`);
+    expect(names).toEqual(['No background', 'Autumn', 'Winter', 'Spring', 'Summer']);
+    await expect(a.page.getByRole('switch', { name: 'Show my background to my contacts' })).toBeChecked(); // default ON while nothing is saved
+    await a.page.getByRole('switch', { name: 'Show my background to my contacts' }).click(); // this step checks that OFF sends nothing
+    await a.page.getByRole('radiogroup', { name: 'Seasons' }).getByRole('radio', { name: 'Autumn' }).click();
     await a.page.getByTestId('pb-preview').scrollIntoViewIfNeeded();
     await snap(a.page, `10-picker-${vp}`);
-    await a.page.getByTestId('pb-save').click(); // sharing OFF by default
+    await a.page.getByTestId('pb-save').click();
     await expect(a.page.getByTestId('pb-save')).toBeDisabled();
     await open();
     await calm(b.page);
@@ -822,14 +822,14 @@ for (const vp of ['d', 'm'] as const) {
     await a.page.getByTestId('pb-save').click();
     await expect(a.page.getByTestId('pb-save')).toBeDisabled();
     await open();
-    await expect(banner()).toHaveAttribute('data-bg', 'fx-aurora', { timeout: 20_000 });
+    await expect(banner()).toHaveAttribute('data-bg', 'pf-autumn', { timeout: 20_000 });
     await calm(b.page);
-    await snap(b.page, `10-friend-sees-aurora-${vp}`);
-    await a.page.getByRole('radiogroup', { name: 'Colours' }).getByRole('radio', { name: 'Ruby' }).click();
+    await snap(b.page, `10-friend-sees-autumn-${vp}`);
+    await a.page.getByRole('radiogroup', { name: 'Seasons' }).getByRole('radio', { name: 'Spring' }).click();
     await a.page.getByTestId('pb-save').click();
-    await expect(banner()).toHaveAttribute('data-bg', 'c-ruby', { timeout: 20_000 });
+    await expect(banner()).toHaveAttribute('data-bg', 'pf-spring', { timeout: 20_000 });
     await calm(b.page);
-    await snap(b.page, `10-friend-sees-ruby-${vp}`);
+    await snap(b.page, `10-friend-sees-spring-${vp}`);
     await a.page.getByRole('switch', { name: 'Show my background to my contacts' }).click();
     await a.page.getByTestId('pb-save').click();
     await expect(banner()).toHaveCount(0, { timeout: 20_000 });

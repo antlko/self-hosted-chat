@@ -11,7 +11,7 @@ const snap = async (p: Page, name: string): Promise<void> => {
 };
 
 const lines = (u: User) => u.page.locator('.msglist .wp-line');
-const layer = (u: User) => u.page.locator('.chat-body .wp');
+const layer = (u: User) => u.page.locator('.chat-stage > .wp');
 const msgOf = (u: User, text: string) => u.page.locator('.msg', { has: u.page.locator('.text', { hasText: new RegExp(`^${text}$`) }) });
 
 /** What the layer paints: the same strings on both sides mean the same background and effects. */

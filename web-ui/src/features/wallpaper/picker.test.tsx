@@ -389,6 +389,22 @@ describe('Animate background (local switch)', () => {
     fireEvent.click(box);
     expect(localStorage.getItem('wp-animate')).toBe('1');
   });
+  it('under the system reduce-motion setting the box is unchecked but clickable, a hint shows, and clicking turns animation on', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduced-motion'), addEventListener: () => undefined, removeEventListener: () => undefined }));
+    try {
+      render(<WallpaperPicker chatId="a" />);
+      await ready();
+      const box = screen.getByRole('checkbox', { name: 'Animate background' }) as HTMLInputElement;
+      expect(box.disabled).toBe(false);
+      expect(box.checked).toBe(false);
+      expect(screen.getByTestId('wp-animate-hint').textContent).toContain('less motion');
+      fireEvent.click(box);
+      expect(localStorage.getItem('wp-animate')).toBe('1');
+      expect(box.checked).toBe(true);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it('the grids hold the 20 still presets + none and the 8 animated ones, each tile named, thumbnails drawn once as mesh canvases', async () => {
     render(<WallpaperPicker chatId="a" />);
     await ready();

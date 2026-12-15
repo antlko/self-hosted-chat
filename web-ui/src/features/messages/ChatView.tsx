@@ -20,6 +20,7 @@ import { MessageList } from './MessageList';
 import { MovedNotice } from './MovedNotice';
 import { PendingNotice } from './PendingNotice';
 import { clearSelection, isSelecting } from './selection';
+import { iv } from '../chats/inviteStrings';
 import { chatColorOf } from '../colors/state';
 
 // module-level loaders: Lazy and the chunk cache key on function identity, so a re-mount renders in the same frame
@@ -35,7 +36,8 @@ export function isVerified(chat: ChatSummary): boolean {
 function statusLine(chat: ChatSummary, conn: string, presence = ''): string {
   if (chat.state === 'left') return t('chat.closedLeft');
   if (chat.state === 'removed') return t('chat.closedRemoved');
-  if (chat.waitingForJoin) return t('chats.waiting');
+  // a group that has its first message is a personal chat (notes to self) even with nobody else in it: no "waiting" line any more
+  if (chat.waitingForJoin && !(chat.kind === 'group' && chat.lastMessage)) return t('chats.waiting');
   if (isUnreachable()) return t('chat.unreachable'); // 2+ failed attempts in a row: say it instead of an endless "Connecting"
   if (conn === 'waiting') return t('chat.offline');
   if (conn === 'connecting') return t('chat.connecting');
@@ -69,6 +71,9 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
   const blocked = chat.blockedBy.length > 0;
   const blockedName = chat.members.find((m) => m.userId === chat.blockedBy[0])?.name ?? t('common.unknown');
   const closed = chat.state !== 'active';
+  // a direct chat nobody has joined yet: whatever is sent now is never shown to the joiner (no pre-join history), so writing waits for the join.
+  // A peer who joined and LEFT leaves a member record behind (members.length > 1): that case is unchanged.
+  const awaitingPeer = chat.kind === 'direct' && chat.waitingForJoin && chat.members.every((m) => m.self);
 
   const acceptAll = async () => {
     try {
@@ -113,8 +118,9 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
       </header>
       )}
       <Lazy key="pinbar" load={loadPinBar} pick={(m) => m.PinBar} chatId={chatId} />
+      <div class="chat-stage">
+      <Lazy load={loadWallpaperLayer} pick={(m) => m.WallpaperLayer} chatId={chatId} />
       <div class="chat-body">
-        <Lazy load={loadWallpaperLayer} pick={(m) => m.WallpaperLayer} chatId={chatId} />
         {chat.state === 'active' || chat.lastMessage ? <MessageList key={chatId} chat={chat} apiRef={api} active={active} /> : <div class="vl" />}
         {chat.waitingForJoin && chat.kind === 'direct' && !closed && parse(path.value).name === 'chat' && (
           <div class="waiting-cta">
@@ -141,9 +147,14 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
             {ar('del')}
           </button>
         </div>
+      ) : awaitingPeer ? (
+        <div class="banner plain awaiting-peer" data-testid="awaiting-peer" role="status">
+          <span class="banner-text">{iv('waitingDirect')}</span>
+        </div>
       ) : (
         <Composer key={chatId} chatId={chatId} initialDraft={chat.draft} onSent={() => api.current?.scrollToBottom(true)} focusOnOpen={active && parse(path.value).name === 'chat'} />
       )}
+      </div>
     </section>
   );
 }
