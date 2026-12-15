@@ -5,6 +5,7 @@ import { EngineError } from './errors';
 import { type ChatRecord, type MessageRecord, type OutboxRecord, type PendingRef, type StoreOp, del, put } from '../store/types';
 import type { DecryptGroup } from '../sync/decrypt';
 import { outgoingStatus } from '../sync/status';
+import { SliceYielder } from '../sync/yield';
 import { DELETABLE, EVENT_KINDS, MAX_BODY_BYTES, MAX_DELETE_IDS, type MessageBody, PREVIEWABLE, REACTABLE, REACTIONS_KNOWN, decodeBody, encodeBody, isHiddenRow, isUuid, mediaIdsOf, previewOf } from './body';
 import type { Ctx } from './ctx';
 import { defaultHighWater } from './highwater';
@@ -160,12 +161,37 @@ export class MessageService {
     this.stateSeen.clear();
     this.openChat = null;
     this.helloDone = false;
+    this.lastCatchUp = 0;
     this.c.profsync.reset();
   }
 
   /** True once the hello burst has been processed (nothing is sent before that). */
   ready(): boolean {
     return this.helloDone;
+  }
+
+  /**
+   * Messages the server has beyond our cursors in chats that are actively catching up (connected, not stalled, not backed off).
+   * 0 when offline: "catching up" is only claimed while a pull can really make progress.
+   */
+  catchUpOutstanding(): number {
+    const c = this.c;
+    if (!c.online()) return 0;
+    let n = 0;
+    for (const chat of c.chats.values()) {
+      if (chat.state !== 'active' || this.stalled.has(chat.chatId) || this.overflow.has(chat.chatId)) continue;
+      if (chat.serverLastSeq > chat.cursor) n += chat.serverLastSeq - chat.cursor;
+    }
+    return n;
+  }
+
+  private lastCatchUp = 0;
+  /** Emits `catchUp` when the outstanding count changed (cheap: one pass over the chat map). */
+  emitCatchUp(): void {
+    const n = this.catchUpOutstanding();
+    if (n === this.lastCatchUp) return;
+    this.lastCatchUp = n;
+    this.c.events.emit('catchUp', { outstanding: n });
   }
 
   /** Connected and every active chat is caught up (no pull in flight, cursor at the server's last seq): the QR move may start. */
@@ -594,6 +620,7 @@ export class MessageService {
     this.readSent.clear();
     this.probePending = true;
     this.helloDone = false;
+    this.emitCatchUp();
     this.c.send({ t: 'ping' }); // sentinel: its pong marks the end of the hello burst
   }
 
@@ -602,6 +629,7 @@ export class MessageService {
     this.helloDone = false;
     this.inflight.clear();
     this.syncing.clear();
+    this.emitCatchUp();
   }
 
   noteChatState(chatId: string): void {
@@ -617,6 +645,7 @@ export class MessageService {
     this.acked.set(chatId, Math.max(this.acked.get(chatId) ?? 0, me.deliveredSeq));
     this.readSent.set(chatId, Math.max(this.readSent.get(chatId) ?? 0, me.readSeq));
     if (chat.cursor < chat.serverLastSeq && !this.watch.has(chatId)) this.armWatchdog(chatId, 0); // the hello page must arrive
+    this.emitCatchUp();
     if (chat.cursor > (this.acked.get(chatId) ?? 0)) this.scheduleAck(chatId);
     if (chat.readSeq > (this.readSent.get(chatId) ?? 0)) this.sendRead(chatId, chat.readSeq);
     this.kick();
@@ -655,6 +684,7 @@ export class MessageService {
       this.syncing.delete(f.chatId);
       this.syncAfter.delete(f.chatId);
     }
+    this.emitCatchUp();
     await this.trySeal(f.chatId);
   }
 
@@ -740,7 +770,13 @@ export class MessageService {
           this.c.chats.set(chatId, chat);
         }
       }
-      for (let i = 0; i < fresh.length; i += BATCH) chat = await this.processBatch(chat, fresh.slice(i, i + BATCH), effects);
+      // Long catch-up: hand the thread back to the browser between batches (time-budgeted), never reordering anything.
+      const slice = fresh.length > BATCH ? new SliceYielder() : null;
+      for (let i = 0; i < fresh.length; i += BATCH) {
+        chat = await this.processBatch(chat, fresh.slice(i, i + BATCH), effects);
+        this.emitCatchUp();
+        if (slice && i + BATCH < fresh.length) await slice.maybeYield();
+      }
       if (!fresh.length && sorted.length) await this.c.apply([put('chats', this.c.chats.get(chatId)!)]);
     });
     for (const e of effects) {

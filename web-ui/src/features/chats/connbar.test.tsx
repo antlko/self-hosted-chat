@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/preact';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { connection, connectionDiag, setEngineForTests } from '../../app/state';
+import { CATCHUP_OFF, CATCHUP_ON, catchingUp, connection, connectionDiag, nextCatchingUp, setEngineForTests } from '../../app/state';
 import { setDict } from '../../i18n';
 import { ConnBar, isUnreachable } from './ConnBar';
 
@@ -16,6 +16,7 @@ beforeEach(() => {
   reconnect.mockClear();
   setEngineForTests({ retryConnection, reconnect } as never);
   connection.value = 'connecting';
+  catchingUp.value = false;
   diag(0);
 });
 
@@ -62,5 +63,26 @@ describe('connection strip', () => {
     connection.value = 'connected';
     expect(isUnreachable()).toBe(false);
     expect(render(<ConnBar offline />).container.textContent).toBe('');
+  });
+});
+
+describe('catching-up strip', () => {
+  it('has hysteresis around the thresholds', () => {
+    expect(nextCatchingUp(false, CATCHUP_ON)).toBe(false);
+    expect(nextCatchingUp(false, CATCHUP_ON + 1)).toBe(true);
+    expect(nextCatchingUp(true, CATCHUP_OFF + 1)).toBe(true);
+    expect(nextCatchingUp(true, CATCHUP_OFF)).toBe(false);
+  });
+
+  it('shows "Catching up" on the list while connected, never on a chat header bar, and never offline', () => {
+    connection.value = 'connected';
+    catchingUp.value = true;
+    const a = render(<ConnBar offline />);
+    expect(a.container.textContent).toBe('Catching up…');
+    expect(a.container.querySelector('[role=status]')).toBeTruthy();
+    a.unmount();
+    expect(render(<ConnBar />).container.textContent).toBe('');
+    connection.value = 'waiting';
+    expect(render(<ConnBar offline />).container.textContent).not.toContain('Catching up');
   });
 });

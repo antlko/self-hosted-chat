@@ -84,6 +84,7 @@ Lock and the UI layer: lock clears UI-layer plaintext (decrypted media, previews
 | Event | Payload | Use |
 |---|---|---|
 | `connection` | `{state: 'stopped'\|'connecting'\|'connected'\|'waiting', attempt, retryInMs?, failures, lastFailure}` | offline banner; `failures` / `lastFailure` are the connection diagnostic (section 15) |
+| `catchUp` | `{outstanding}` | history catch-up progress (changes only, about once per 100 messages); drives the "Catching up" strip; `Engine.catchUpOutstanding` is the same number |
 | `session` | `{state}` | lock screen |
 | `chats` | `{chatIds}` | re-read `listChats()`/`getChat()` (order, title, unread, preview, members, trust, blocked, draft) |
 | `messages` | `{chatId, change: 'added'\|'updated'\|'status', seqs, clientMsgIds}` | refresh the open chat; `status` = ticks only |
@@ -229,8 +230,23 @@ to these; `ApiError` (status 0 = network) is internal.
   loop sends (<= 64 unacked, <= 25 frames/s, nothing before the hello burst is processed). Retransmission re-sends identical bytes with the
   same clientMsgId; the server answers `sent` idempotently. A UI "retry" for failed items is `retrySend`.
 * **Receive:** `hello` carries contiguous cursors; pages (<= 500) are pulled with `sync_more`; decrypt+verify runs in batches of 100 through
-  `DecryptBackend` (inline now; job/result are structured-cloneable for a Worker); each batch is committed, then acked. Gap (`seq > cursor+1`)
-  -> `sync_more`. Dedupe by `(chatId, seq)`.
+  `DecryptBackend`; each batch is committed, then acked. Gap (`seq > cursor+1`) -> `sync_more`. Dedupe by `(chatId, seq)`.
+  **Decrypt backend (2026-12-15).** The app passes `createDefaultDecryptBackend()` (`sync/worker-default.ts`): a lazily started same-origin
+  module worker (`sync/decrypt.worker.ts`, own 7 KB chunk, Trusted-Types policy `chat-decrypt-worker`, fetched on the first job of 8+ messages)
+  that runs the same `runDecryptJob`; Node/jsdom and engines without Worker use `inlineDecryptBackend` (the engine default). No CryptoKey crosses
+  the boundary: a job is bytes only (the engine decrypts the at-rest chain blob with the LDK first, so the LDK never leaves the main thread; the
+  worker only needs ECDSA verify, HKDF and AES-GCM). The chain state travels in the message and is cloned; the caller's job is never mutated and
+  the result is applied on the main thread exactly as before (store, then ack), so cursors, acks and persistence are unchanged. The worker zeroes
+  its copies of chain state and plaintexts after each reply, is terminated after 20 s idle, and `lock()` / `logoutAndWipe()` call
+  `decrypt.terminate()`. Any transport failure (cannot construct, `error`, timeout 15 s + 50 ms/message, nonsense reply) kills the worker and
+  re-runs the SAME job inline (the failed worker's late result is dropped with it), then keeps the worker off for 5 minutes: chain state is
+  consumed exactly once. A job-level error (bad stored state) is raised as inline would and does not switch the worker off.
+  Diagnostic switch for baselines: `localStorage['chat.decrypt'] = 'inline'`.
+  **Yield and progress.** `ingest` hands the thread back between batches (`sync/yield.ts`: `scheduler.yield` -> `MessageChannel` -> `setTimeout`,
+  10 ms slice budget) when a page holds more than one batch; order is unchanged. The open chat is NOT pulled first: hello pages come from the server
+  in its order and the engine's frame loop is serial, so reordering would need a queue change (not done). The `catchUp` event / `catchUpOutstanding`
+  getter report messages the server has beyond our cursors in actively pulling chats (0 offline, stalled or backed-off chats excluded); the app's
+  `catchingUp` signal turns on above 200 and off at 20 or fewer, and the chat list's `ConnBar` shows "Catching up…" (`conn.catchingUp`, no animation).
 * **Keys:** per-chat sender chain; rotated on removal/leave/key change (mandatory), after 1000 messages or 7 days, and when our own
   messages on the server prove the local chain state was rolled back (restore from backup). SKDs travel via `send_dm`; receiver chains are keyed
   `(senderDevice, skId)` and the last 3 per sender are kept. The SKD rewind rule (`shouldInstallSkd`) is enforced.

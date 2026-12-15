@@ -178,6 +178,7 @@
   "conn.offline": "Waiting for network",
   "conn.unreachable": "Can't reach the server. Check the network.",
   "chat.unreachable": "Can't reach the server",
+  "conn.catchingUp": "Catching up…",
   "conn.retry": "Try again",
   "media.attach": "Attach",
   "media.photo": "Photo",

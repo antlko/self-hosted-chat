@@ -40,6 +40,25 @@ export interface DecryptResult {
 
 export interface DecryptBackend {
   decryptBatch(job: DecryptJob): Promise<DecryptResult>;
+  /** Optional: release any worker (and the key material it may still hold). The backend recreates it lazily when used again. */
+  terminate?(): void;
+}
+
+/** Zero the secret-carrying buffers of a job (chain state). Only for copies nobody else reads (a Worker's cloned input). */
+export function wipeJob(job: DecryptJob): void {
+  for (const g of job.groups) {
+    g.chainState.fill(0);
+    g.senderIk.fill(0);
+    for (const it of g.items) it.envelope.fill(0);
+  }
+}
+
+/** Zero the secret-carrying buffers of a result (updated chain state, plaintexts). Only after the result has been posted (cloned) elsewhere. */
+export function wipeResult(res: DecryptResult): void {
+  for (const g of res.groups) {
+    g.chainState.fill(0);
+    for (const o of g.outcomes) if (o.ok) o.plaintext.fill(0);
+  }
 }
 
 /** Pure function: the body a Worker would run for each posted DecryptJob. */

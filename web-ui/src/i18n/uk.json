@@ -178,6 +178,7 @@
   "conn.offline": "Очікування мережі",
   "conn.unreachable": "Не вдається зв'язатися із сервером. Перевірте мережу.",
   "chat.unreachable": "Немає зв'язку із сервером",
+  "conn.catchingUp": "Завантаження історії…",
   "conn.retry": "Повторити",
   "media.attach": "Прикріпити",
   "media.photo": "Фото",

@@ -223,6 +223,10 @@ export class Engine {
   get sessionState(): SessionState {
     return this.session.state;
   }
+  /** Messages still to be pulled/decrypted in actively catching-up chats (0 when offline or idle). The `catchUp` event reports changes. */
+  get catchUpOutstanding(): number {
+    return this.ctx.msgs.catchUpOutstanding();
+  }
   get connectionState(): ConnectionState {
     return this.ws.connectionState;
   }
@@ -429,6 +433,7 @@ export class Engine {
     if (!this.session.appLockEnabled) throw new EngineError('BAD_ARGUMENT', 'app-lock is not enabled');
     await this.stop();
     const c = this.ctx;
+    c.decrypt.terminate?.(); // no worker (and no chain keys in it) survives a lock
     c.chats.clear();
     c.members.clear();
     c.contacts.clear();
@@ -452,6 +457,7 @@ export class Engine {
   /** Server logout + wipe of all local data (identity included: the account is unrecoverable afterwards in v1). */
   async logoutAndWipe(): Promise<void> {
     await this.stop();
+    this.ctx.decrypt.terminate?.();
     // features holding their own local data (e.g. the search index) erase it BEFORE the engine's own store goes; never blocks the logout
     for (const h of [...this.wipeHooks]) await Promise.resolve().then(h).catch(() => undefined);
     // server session revoke is best effort: offline or slow servers must never keep the local data alive

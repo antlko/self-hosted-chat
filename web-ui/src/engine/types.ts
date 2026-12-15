@@ -87,6 +87,8 @@ export interface EngineEvents {
   session: { state: 'unregistered' | 'locked' | 'ready' };
   /** The server refuses this device for good: 'missing' (account unknown after 3 clean 401 logins) or 'disabled' (turned off / deleted) or 'moved' (401 device_retired: the account continues on another device). `null` = fine again. See Engine.accountGone. */
   accountGone: { reason: 'missing' | 'disabled' | 'moved' | null };
+  /** History catch-up progress: messages the server has beyond our cursors, in chats that are actively pulling (0 when idle or offline). Re-read with Engine.catchUpOutstanding. Emitted when the number changes (about once per 100 messages while catching up). */
+  catchUp: { outstanding: number };
   /** Chat list data changed (order, previews, unread, members, trust, titles). Re-read with listChats()/getChat(). */
   chats: { chatIds: string[] };
   /** Pins or folders changed (Engine.getChatFolders()). Pinned chats' `chats` events follow. */

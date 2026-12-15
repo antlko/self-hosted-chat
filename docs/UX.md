@@ -202,7 +202,7 @@ Done (cheap, no behaviour change on normal devices):
 
 Deliberately not done (need device measurements first, listed in `docs/research/2026-12-14-perf-survey.md`):
 * PBKDF2 stays at 1,000,000 iterations (security margin; the cost is paid once per unlock).
-* Decrypt/verify in a Worker (see ARCHITECTURE.md section 3: seam in `sync/decrypt.ts`), chat-list virtualization above ~200 rows, a display-size photo variant, a pre-blurred wallpaper bitmap.
+* (Decrypt/verify in a Worker: DONE, CLIENT-ENGINE.md "Receive".) Chat-list virtualization above ~200 rows, a display-size photo variant, a pre-blurred wallpaper bitmap.
 * A shell-only service-worker precache: the full precache keeps every screen available on a first offline session (PUSH.md); it runs after load, off the first-paint path.
 
 ## Pinned chat order, menus, previews (2026-12-14)

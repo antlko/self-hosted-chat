@@ -2,6 +2,7 @@ import { signal } from '@preact/signals';
 import { APP_BUILD, APP_VERSION } from '../pwa/version';
 import { Engine, openIdbStore, type ChatFoldersState, type ChatSummary, type ConnectionState } from '../engine';
 import { t } from '../i18n';
+import { createDefaultDecryptBackend } from '../sync/worker-default';
 import { loadEraseNote } from './eraseNote';
 import { runLockCleanup } from './lockCleanup';
 import { presenceVersion } from './presence';
@@ -27,6 +28,14 @@ export const connection = signal<ConnectionState>('stopped');
 export interface ConnDiag {
   failures: number;
   lastFailure: 'api' | 'socket' | 'welcome' | null;
+}
+/** A big history is being pulled and decrypted (see `nextCatchingUp`): the chat list shows a quiet "Catching up" strip. */
+export const catchingUp = signal(false);
+/** More than this many messages outstanding turns the strip on; it stays on until at most CATCHUP_OFF are left (no flicker at the edge). */
+export const CATCHUP_ON = 200;
+export const CATCHUP_OFF = 20;
+export function nextCatchingUp(was: boolean, outstanding: number): boolean {
+  return was ? outstanding > CATCHUP_OFF : outstanding > CATCHUP_ON;
 }
 export const connectionDiag = signal<ConnDiag>({ failures: 0, lastFailure: null });
 /** "Try again": connect now instead of waiting for the back-off (falls back to the normal reconnect path on an engine without `retryConnection`). */
@@ -209,6 +218,11 @@ export function wire(e: Engine): void {
         schedule();
         break;
       }
+      case 'catchUp': {
+        const next = nextCatchingUp(catchingUp.peek(), (p as { outstanding: number }).outstanding);
+        if (next !== catchingUp.peek()) catchingUp.value = next;
+        break;
+      }
       case 'connection': {
         const c = p as { state: ConnectionState; failures?: number; lastFailure?: ConnDiag['lastFailure'] };
         connection.value = c.state;
@@ -282,7 +296,7 @@ export async function bootstrap(): Promise<void> {
   // the secret fragment must not linger in the address bar / history
   if (location.hash) history.replaceState({ depth: 0 }, '', location.pathname);
   const store = await openIdbStore('chat');
-  engine = await Engine.create({ store, appVersion: { tag: APP_VERSION, build: APP_BUILD } });
+  engine = await Engine.create({ store, appVersion: { tag: APP_VERSION, build: APP_BUILD }, decrypt: createDefaultDecryptBackend() });
   wire(engine);
   tabState.value = engine.tabState;
   appLock.value = { enabled: engine.appLockEnabled };

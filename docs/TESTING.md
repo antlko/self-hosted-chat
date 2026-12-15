@@ -131,6 +131,8 @@ Not a test or product defect: with 8 parallel WebKit workers on an overloaded ma
 
 ## Measured numbers (copied from the design docs; re-run to refresh)
 
+Catch-up of an offline history (`e2e/catchup.spec.ts`; 1500 messages sent while the reader was offline, chromium, 4x CPU throttle, long tasks via `PerformanceObserver`, 2026-12-15, macOS arm64 dev machine, one run each so rough): worker backend 906 ms, 0 long tasks; inline backend (`E2E_CATCHUP_INLINE=1`) 1517 ms, 15 long tasks, 851 ms total, longest 65 ms. The spec also asserts completeness and order (walks the whole chat), that the "Catching up…" strip showed, that `decrypt.worker-*.js` loaded with no CSP / Trusted Types violation. `E2E_CATCHUP_N` sets the size. Unit: `sync/worker-backend.test.ts` (inline vs worker through a structured-clone fake Worker: plaintexts, chain state, TOO_FAR_AHEAD, bad signature, REPLAY; fallback on error / bad reply / construct failure / timeout / terminate; yield helper), `engine/catchup.test.ts` (450-message page through the worker backend, in order, progress events). Not covered here: Safari/iOS workers and truly large histories (real devices).
+
 Search ([SEARCH.md](SEARCH.md); synthetic 1,000,000 messages, 200 chats, en/ru/uk; headless Chromium; macOS arm64 dev machine; `node web-ui/scripts/bench-search.mjs`):
 
 | | desktop 1x | 4x CPU throttle |

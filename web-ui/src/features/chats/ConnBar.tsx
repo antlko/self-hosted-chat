@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'preact/hooks';
-import { connection, connectionDiag, retryConnection } from '../../app/state';
+import { catchingUp, connection, connectionDiag, retryConnection } from '../../app/state';
 import { t } from '../../i18n';
 
 /** After this many failed attempts in a row we stop saying "Connecting" and say what is true. */
@@ -46,6 +46,13 @@ export function ConnBar({ offline = false }: { offline?: boolean }) {
     return (
       <div class="netbar" role="status">
         {t('conn.offline')}
+      </div>
+    );
+  }
+  if (offline && catchingUp.value && connection.value === 'connected') {
+    return (
+      <div class="netbar catchup" role="status">
+        {t('conn.catchingUp')}
       </div>
     );
   }
