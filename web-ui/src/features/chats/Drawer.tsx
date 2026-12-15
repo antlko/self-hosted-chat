@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { RefObject } from 'preact';
 import { closeDrawer, closeDrawerTo, drawerOpen, restoreFocus, settingsTarget } from '../../app/drawer';
-import { chooseTheme, theme } from '../../app/prefs';
+import { chooseTheme, theme, themeKind } from '../../app/prefs';
 import { path } from '../../app/router';
 import { engine } from '../../app/state';
 import { t } from '../../i18n';
 import { useOwnProfile } from '../../app/profile';
 import { ProfileHero } from '../profilebg/ProfileHero';
+import { pb } from '../profilebg/strings';
 import { PhotoControl } from '../profile/PhotoControl';
 import { IconArchive, IconMoon, IconPlus, IconSettings } from '../../ui/Icons';
 import type { Phase } from '../../ui/motion';
@@ -18,7 +19,7 @@ import './drawer.css';
 
 const prefersDark = (): boolean => typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches;
 /** The theme actually on screen: an explicit choice, else the system's. */
-export const isDark = (): boolean => theme.value === 'dark' || (theme.value === 'system' && prefersDark());
+export const isDark = (): boolean => themeKind(theme.value) === 'dark' || (theme.value === 'system' && prefersDark());
 
 /**
  * Telegram-style side menu. A dialog over the chat list (inside the sidebar column; the whole screen on phones) with a scrim.
@@ -109,6 +110,12 @@ export function Drawer({ trigger, phase = 'open', onAnimationEnd }: { trigger: R
         <ProfileHero bg={ownBg} variant="drawer">
         <div class="drawer-profile">
           <PhotoControl size={64} />
+          <button type="button" class="drawer-editbg" aria-label={pb('editBg')} title={pb('editBg')} data-testid="drawer-editbg" onClick={() => closeDrawerTo('/settings/profile-background')}>
+            <svg class="icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M4 20h4L19.5 8.5a2.1 2.1 0 000-3l-1-1a2.1 2.1 0 00-3 0L4 16z" />
+              <path d="M13.5 6.5l4 4" />
+            </svg>
+          </button>
           <button
             type="button"
             class="drawer-name"

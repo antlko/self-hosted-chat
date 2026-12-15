@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { askLock, formatWait, lockAsked } from '../../app/applock';
 import { eraseThisDevice } from '../../app/erase';
-import { chooseLang, chooseTheme, type Theme } from '../../app/prefs';
+import { chooseLang, chooseTheme } from '../../app/prefs';
+import { isTheme } from '../themes/palettes';
 import { boot, clearEntry, engine, onboarded } from '../../app/state';
 import { lsSet } from '../../app/storage';
 import { toast } from '../../app/toast';
@@ -21,7 +22,7 @@ async function enter(st: MoveInState): Promise<void> {
     if (k === 'lang') {
       if ((LANGS as readonly string[]).includes(v)) await chooseLang(v as Lang);
     } else if (k === 'theme') {
-      if (v === 'system' || v === 'light' || v === 'dark') chooseTheme(v as Theme);
+      if (isTheme(v)) chooseTheme(v);
     } else if (v === '1') lsSet(k, '1');
   }
   clearEntry('/');

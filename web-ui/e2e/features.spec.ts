@@ -23,21 +23,28 @@ test('language switch (ru, uk) applies at once, persists, times are 24 h', async
   await expect(a.page.locator('.row time').first()).toHaveText(/^\d{2}:\d{2}$/);
 });
 
-test('theme switch: dark, light, system', async ({ browser, stack }) => {
+test('theme switch (Settings > Themes): dark, light, system', async ({ browser, stack }) => {
   const { a } = await pair(browser, stack);
-  await openSettings(a.page);
+  const themes = async () => {
+    await openSettings(a.page);
+    await a.page.getByRole('button', { name: 'Themes' }).click();
+    await expect(a.page.getByRole('radio', { name: 'Light', exact: true })).toBeVisible();
+  };
+  await themes();
   const bg = () => a.page.evaluate(() => getComputedStyle(document.body).backgroundColor);
-  await a.page.getByRole('radio', { name: 'Light' }).click();
+  await a.page.getByRole('radio', { name: 'Light', exact: true }).click();
   await expect(a.page.locator('html')).toHaveAttribute('data-theme', 'light');
+  await expect(a.page.locator('html')).toHaveAttribute('data-palette', 'light');
   const light = await bg();
-  await a.page.getByRole('radio', { name: 'Dark' }).click();
+  await a.page.getByRole('radio', { name: 'Dark', exact: true }).click();
   await expect(a.page.locator('html')).toHaveAttribute('data-theme', 'dark');
   expect(await bg()).not.toBe(light);
   await a.page.reload();
   await expect(a.page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  await openSettings(a.page);
-  await a.page.getByRole('radio', { name: 'System' }).click();
+  await themes();
+  await a.page.getByRole('radio', { name: /^System/ }).click();
   await expect(a.page.locator('html')).not.toHaveAttribute('data-theme', /.*/);
+  await expect(a.page.locator('html')).toHaveAttribute('data-palette', 'system');
 });
 
 test('app lock: set, reload asks for the passphrase, wrong/right, lock now', async ({ browser, stack }) => {

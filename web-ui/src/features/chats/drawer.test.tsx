@@ -178,6 +178,20 @@ describe('side menu (drawer)', () => {
     expect(state()).toEqual({ depth: 0 });
   });
 
+  it('"Edit background" (a round icon button in the profile block, also with no background set) opens the profile background screen; it replaces the drawer entry like the other items', async () => {
+    render(<ChatList />);
+    const d = await openIt();
+    const btn = within(d).getByRole('button', { name: 'Edit background' });
+    expect(btn.tagName).toBe('BUTTON');
+    expect(btn.closest('.drawer-profile')).not.toBeNull(); // in the profile block, next to the avatar button and the name, not inside either
+    expect(btn.closest('.photo-btn')).toBeNull();
+    expect(btn.closest('.drawer-name')).toBeNull();
+    fireEvent.click(btn);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(path.value).toBe('/settings/profile-background');
+    expect(state()).toEqual({ depth: 1 });
+  });
+
   it('New chat goes to /new; the profile card opens Settings at the name field', async () => {
     render(<ChatList />);
     const d = await openIt();

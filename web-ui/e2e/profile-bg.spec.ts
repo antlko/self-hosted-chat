@@ -13,6 +13,7 @@ const snap = async (p: Page, name: string): Promise<void> => {
 
 const banner = (u: User) => u.page.locator('.screen:not(.leaving) .ph-info[data-has-bg="1"]');
 const seasons = (u: User) => u.page.getByRole('radiogroup', { name: 'Seasons' });
+const variations = (u: User) => u.page.getByRole('radiogroup', { name: 'Variations' });
 const msgOf = (u: User, text: string) => u.page.locator('.msg', { has: u.page.locator('.text', { hasText: new RegExp(`^${text}$`) }) });
 
 /** B opens the profile (safety) screen of the person in the open direct chat. */
@@ -61,8 +62,10 @@ test("profile background: a first choice is shared by default, turning sharing o
   await a.page.getByRole('switch', { name: 'Show my background to my contacts' }).click();
   await expect(a.page.getByRole('switch', { name: 'Show my background to my contacts' })).not.toBeChecked();
   await seasons(a).getByRole('radio', { name: 'Autumn' }).click();
-  await expect(a.page.getByTestId('pb-preview-art')).toHaveAttribute('data-bg', 'pf-autumn');
-  await expect(a.page.getByTestId('pb-preview').locator('.ph-info[data-has-bg="1"][data-bg="pf-autumn"]')).toHaveCount(1);
+  await expect(a.page.getByTestId('pb-preview-art')).toHaveAttribute('data-bg', 'pf-autumn-1');
+  await expect(a.page.getByTestId('pb-preview').locator('.ph-info[data-has-bg="1"][data-bg="pf-autumn-1"]')).toHaveCount(1);
+  await expect(variations(a).getByRole('radio')).toHaveCount(3);
+  await expect(variations(a).getByRole('radio', { name: 'Variation 1' })).toBeChecked();
   await expect(a.page.getByTestId('pb-hint')).toContainText('nothing is sent');
   await save(a);
   // a later message from A reaches B after any profile item would have (same sender chain, in order): that order is the proof that nothing was sent
@@ -78,18 +81,23 @@ test("profile background: a first choice is shared by default, turning sharing o
   await a.page.getByRole('switch', { name: 'Show my background to my contacts' }).click();
   await expect(a.page.getByTestId('pb-hint')).toContainText('Only the name of the background is sent');
   await save(a);
-  await expect(banner(b)).toHaveAttribute('data-bg', 'pf-autumn', { timeout: 20_000 });
+  await expect(banner(b)).toHaveAttribute('data-bg', 'pf-autumn-1', { timeout: 20_000 });
   await expect(banner(b).locator('.ph-art canvas.ph-cv')).toHaveCount(1);
 
   // reload B (it reopens on the profile screen): stored (sealed) per contact
   await b.page.reload();
-  await expect(banner(b)).toHaveAttribute('data-bg', 'pf-autumn', { timeout: 20_000 });
+  await expect(banner(b)).toHaveAttribute('data-bg', 'pf-autumn-1', { timeout: 20_000 });
 
-  // another season replaces it
+  // another season replaces it (a variation chosen before the season change is kept), then a variation of it
+  await variations(a).getByRole('radio', { name: 'Variation 2' }).click();
   await seasons(a).getByRole('radio', { name: 'Winter' }).click();
+  await expect(a.page.getByTestId('pb-preview-art')).toHaveAttribute('data-bg', 'pf-winter-2');
   await save(a);
-  await expect(banner(b)).toHaveAttribute('data-bg', 'pf-winter', { timeout: 20_000 });
-  await expect(banner(b).locator('.ph-sky[data-season="winter"]')).toHaveCount(1);
+  await expect(banner(b)).toHaveAttribute('data-bg', 'pf-winter-2', { timeout: 20_000 });
+  await expect(banner(b).locator('.ph-sky[data-s="winter-2"]')).toHaveCount(1);
+  await variations(a).getByRole('radio', { name: 'Variation 3' }).click();
+  await save(a);
+  await expect(banner(b)).toHaveAttribute('data-bg', 'pf-winter-3', { timeout: 20_000 });
 
   // sharing off: the banner disappears at B; A keeps the choice across a reload
   await a.page.getByRole('switch', { name: 'Show my background to my contacts' }).click();
@@ -97,8 +105,73 @@ test("profile background: a first choice is shared by default, turning sharing o
   await expect(banner(b)).toHaveCount(0, { timeout: 20_000 });
   await a.page.reload();
   await expect(a.page.getByTestId('pb-preview')).toBeVisible();
-  await expect(a.page.getByTestId('pb-preview-art')).toHaveAttribute('data-bg', 'pf-winter');
+  await expect(a.page.getByTestId('pb-preview-art')).toHaveAttribute('data-bg', 'pf-winter-3');
   await expect(a.page.getByRole('switch', { name: 'Show my background to my contacts' })).not.toBeChecked();
+});
+
+/** Feedback 2026-12-15: the chat-list header is square and fades into the list; the drawer has an "Edit background" button (also with no background set). */
+test('profile background: chat-list header is square and fades out; the drawer button opens the picker, with or without a background', async ({ browser, stack }) => {
+  test.setTimeout(120_000);
+  const { a } = await pair(browser, stack);
+  await a.page.setViewportSize({ width: 375, height: 740 });
+  await a.page.goto('/');
+  const drawerBtn = a.page.getByRole('button', { name: 'Edit background' });
+  // no background yet: the button is there and offers to add one; the header has no hero
+  await a.page.getByRole('button', { name: 'Open menu' }).click();
+  await expect(drawerBtn).toBeVisible();
+  await expect(a.page.locator('.drawer .ph[data-has-bg="1"]')).toHaveCount(0);
+  await drawerBtn.click();
+  await expect(a.page.getByTestId('pb-preview')).toBeVisible();
+  await expect(a.page).toHaveURL(/\/settings\/profile-background$/);
+  await seasons(a).getByRole('radio', { name: 'Summer' }).click();
+  await variations(a).getByRole('radio', { name: 'Variation 3' }).click();
+  await save(a);
+  await a.page.goto('/');
+  const hero = a.page.locator('.chatlist .ph-list[data-has-bg="1"]');
+  await expect(hero).toHaveAttribute('data-bg', 'pf-summer-3');
+  expect(await hero.evaluate((e) => getComputedStyle(e).borderRadius)).toMatch(/^0(px)?$/);
+  const mask = await hero.locator('.ph-art').evaluate((e) => getComputedStyle(e).maskImage || getComputedStyle(e).webkitMaskImage);
+  expect(mask).toContain('linear-gradient');
+  await a.page.getByRole('button', { name: 'Open menu' }).click();
+  await expect(a.page.locator('.drawer .ph-drawer[data-has-bg="1"]')).toHaveAttribute('data-bg', 'pf-summer-3');
+  // the pencil sits in the corner: it overlaps neither the avatar button nor the name
+  const box = async (sel: string) => a.page.locator(sel).first().boundingBox();
+  const [e, av, nm] = [await box('.drawer-editbg'), await box('.drawer .photo-btn'), await box('.drawer-name')];
+  const hit = (p: NonNullable<typeof e>, q: NonNullable<typeof e>) => p.x < q.x + q.width && q.x < p.x + p.width && p.y < q.y + q.height && q.y < p.y + p.height;
+  expect(e && av && nm).toBeTruthy();
+  expect(hit(e!, av!)).toBe(false);
+  expect(hit(e!, nm!)).toBe(false);
+  await a.page.getByRole('button', { name: 'Edit background' }).click();
+  await expect(variations(a).getByRole('radio', { name: 'Variation 3' })).toBeChecked();
+});
+
+/** All twelve ids are choosable and shown in the list header and the preview, in both theme kinds (24 looks); screenshots with E2E_SHOTS. */
+test('profile background: all 12 season ids render in the list header, light and dark', async ({ browser, stack }) => {
+  test.setTimeout(240_000);
+  const { a } = await pair(browser, stack);
+  await a.page.setViewportSize({ width: 1280, height: 800 });
+  await openOwn(a);
+  for (const season of ['Autumn', 'Winter', 'Spring', 'Summer'] as const) {
+    await seasons(a).getByRole('radio', { name: season }).click();
+    for (const n of [1, 2, 3]) {
+      await variations(a).getByRole('radio', { name: `Variation ${n}` }).click();
+      const id = `pf-${season.toLowerCase()}-${n}`;
+      await expect(a.page.getByTestId('pb-preview-art')).toHaveAttribute('data-bg', id);
+      await save(a);
+      await expect(a.page.locator('.chatlist .ph-list[data-has-bg="1"]')).toHaveAttribute('data-bg', id);
+      for (const scheme of ['light', 'dark'] as const) {
+        await a.page.emulateMedia({ colorScheme: scheme });
+        await a.page.getByTestId('pb-preview').scrollIntoViewIfNeeded();
+        await snap(a.page, `look-${id}-${scheme}`);
+        // the drawer shows the same background (its own copy of the hero)
+        await a.page.getByRole('button', { name: 'Open menu' }).click();
+        await expect(a.page.locator('.drawer .ph-drawer[data-has-bg="1"]')).toHaveAttribute('data-bg', id);
+        await snap(a.page, `drawer-${id}-${scheme}`);
+        await a.page.keyboard.press('Escape');
+        await expect(a.page.locator('.drawer')).toHaveCount(0);
+      }
+    }
+  }
 });
 
 for (const [scheme, width] of [['dark', 1280], ['light', 1280], ['dark', 375], ['light', 375]] as const) {
@@ -111,16 +184,17 @@ for (const [scheme, width] of [['dark', 1280], ['light', 1280], ['dark', 375], [
     }
     await openOwn(a);
     await seasons(a).getByRole('radio', { name: 'Winter' }).click(); // sharing is on by default
+    await variations(a).getByRole('radio', { name: 'Variation 2' }).click();
     await save(a);
     await a.page.getByTestId('pb-preview').scrollIntoViewIfNeeded();
     await snap(a.page, `a-picker-${scheme}-${width}`);
     await seasons(a).getByRole('radio', { name: 'Summer' }).scrollIntoViewIfNeeded();
     await openProfile(b);
-    await expect(banner(b)).toHaveAttribute('data-bg', 'pf-winter', { timeout: 20_000 });
+    await expect(banner(b)).toHaveAttribute('data-bg', 'pf-winter-2', { timeout: 20_000 });
     await snap(b.page, `b-sees-${scheme}-${width}`);
     // the member (safety) screen shows it too
     await b.page.locator('.screen:not(.leaving) .member-main').first().click();
-    await expect(b.page.locator('.screen:not(.leaving) .safety .ph[data-has-bg="1"]')).toHaveAttribute('data-bg', 'pf-winter');
+    await expect(b.page.locator('.screen:not(.leaving) .safety .ph[data-has-bg="1"]')).toHaveAttribute('data-bg', 'pf-winter-2');
     await snap(b.page, `b-member-${scheme}-${width}`);
   });
 }

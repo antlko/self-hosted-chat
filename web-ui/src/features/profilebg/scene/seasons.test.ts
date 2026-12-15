@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
-import { SEASON_BG_IDS } from '../../../engine/profilebg';
+import { LEGACY_SEASON_BG_IDS, SEASON_BG_IDS } from '../../../engine/profilebg';
 import { MAX_PRIMS, STILL_T, createScene, flashAt, hash01, seedOf, type MkSprite } from './seasons';
 import { sceneSize, MAX_PIXELS } from './mount';
 
@@ -61,11 +61,19 @@ describe('seasons', () => {
   });
   it('an unknown id has no scene', () => {
     expect(createScene('pf-monsoon', 100, 100, false, 1, mk)).toBeNull();
+    expect(createScene('pf-winter-4', 100, 100, false, 1, mk)).toBeNull();
     expect(createScene('fx-snow', 100, 100, false, 1, mk)).toBeNull();
   });
   it('seedOf is stable and differs per id', () => {
     expect(seedOf('pf-winter')).toBe(seedOf('pf-winter'));
-    expect(new Set(SEASON_BG_IDS.map(seedOf)).size).toBe(4);
+    expect(new Set(SEASON_BG_IDS.map(seedOf)).size).toBe(12);
+  });
+  it('a bare v1.12.0 id draws exactly variation 1; the 12 canonical ids draw 12 different pictures in each kind', () => {
+    for (const id of LEGACY_SEASON_BG_IDS) for (const dark of [false, true]) expect(drawAt(id, 4, 720, 480, 5, dark).log).toBe(drawAt(`${id}-1`, 4, 720, 480, 5, dark).log);
+    for (const dark of [false, true]) expect(new Set(SEASON_BG_IDS.map((id) => drawAt(id, 4, 720, 480, 5, dark).log)).size).toBe(12);
+  });
+  it('the light and the dark kind are different pictures of the same id', () => {
+    for (const id of SEASON_BG_IDS) expect(drawAt(id, 4, 720, 480, 5, false).log).not.toBe(drawAt(id, 4, 720, 480, 5, true).log);
   });
 });
 

@@ -63,7 +63,7 @@ describe('invite manager', () => {
     await waitFor(() => expect(container.querySelectorAll('.im-row')).toHaveLength(2));
     fireEvent.click(container.querySelector('[data-act="deactivate"]')!);
     expect(revokeInvite).not.toHaveBeenCalled();
-    fireEvent.click(await waitFor(() => { const b = document.querySelector<HTMLElement>('.erase-dialog .btn.danger'); expect(b).toBeTruthy(); return b!; }));
+    fireEvent.click(await waitFor(() => { const b = document.querySelector<HTMLElement>('.dlg .dlg-act[data-tone="danger"]'); expect(b).toBeTruthy(); return b!; }));
     await waitFor(() => expect(revokeInvite).toHaveBeenCalledWith('a'));
     await waitFor(() => expect(listChatInvites).toHaveBeenCalledTimes(2));
   });
@@ -79,7 +79,7 @@ describe('invite manager', () => {
     await waitFor(() => expect(container.querySelectorAll('.im-row')).toHaveLength(1));
     fireEvent.click(container.querySelector('[data-act="delete"]')!);
     expect(purgeInvite).not.toHaveBeenCalled();
-    fireEvent.click(await waitFor(() => { const b = document.querySelector<HTMLElement>('.erase-dialog .btn.danger'); expect(b).toBeTruthy(); return b!; }));
+    fireEvent.click(await waitFor(() => { const b = document.querySelector<HTMLElement>('.dlg .dlg-act[data-tone="danger"]'); expect(b).toBeTruthy(); return b!; }));
     await waitFor(() => expect(purgeInvite).toHaveBeenCalledWith('c'));
   });
 

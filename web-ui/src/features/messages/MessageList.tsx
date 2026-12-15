@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { engine, onChatMessages } from '../../app/state';
 import { dayLabel } from '../../app/format';
 import { EngineError, type ChatSummary, type MessageView } from '../../engine';
@@ -258,8 +258,31 @@ export function MessageList({ chat, apiRef, active = true }: { chat: ChatSummary
     reveal(j.key, j.cmid);
   }, [items]);
 
+  const rootEl = useRef<HTMLDivElement | null>(null);
+  const atEnd = useRef(true);
+  // a list opens at the bottom: the last bubble must not be blurred before the first viewport report, and the mark must not outlive the list (chat switch / unmount)
+  const stageEl = useRef<Element | null>(null);
+  const setRoot = useCallback((el: HTMLDivElement | null) => {
+    rootEl.current = el;
+    if (el) {
+      atEnd.current = true;
+      stageEl.current = el.closest('.chat-stage');
+      stageEl.current?.setAttribute('data-at-bottom', '');
+    } else {
+      stageEl.current?.removeAttribute('data-at-bottom');
+      stageEl.current = null;
+    }
+  }, []); // stable: a changing ref callback would reset the mark on every render
   const onViewport = (v: VListViewport) => {
     setAtBottom(v.atBottom);
+    // the composer's blur ramp is off while the list sits at the very bottom (the last bubble stays crisp); hysteresis: off at <= 2 px, back on above 10 px
+    const end = atEnd.current ? v.gap <= 10 : v.gap <= 2;
+    atEnd.current = end;
+    const stage = rootEl.current?.closest('.chat-stage');
+    if (stage) {
+      if (end) stage.setAttribute('data-at-bottom', '');
+      else stage.removeAttribute('data-at-bottom');
+    }
     const its = itemsRef.current;
     // read cursor: highest sequenced message in view
     for (let i = Math.min(v.last, its.length - 1); i >= v.first && i >= 0; i--) {
@@ -333,7 +356,7 @@ export function MessageList({ chat, apiRef, active = true }: { chat: ChatSummary
   if (!messages) return <div class="vl" />;
   const initial = unreadFrom ? ({ key: 'unread', offset: 48 } as const) : 'bottom';
   return (
-    <div class={selecting ? 'msglist selecting' : 'msglist'} onClickCapture={onPick} onClick={onClick} onKeyDown={onKey}>
+    <div ref={setRoot} class={selecting ? 'msglist selecting' : 'msglist'} onClickCapture={onPick} onClick={onClick} onKeyDown={onKey}>
       <VirtualList<Item>
         key={chatId}
         items={items}

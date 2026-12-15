@@ -348,6 +348,91 @@ h4.section .hint {
   position: relative;
   z-index: 1;
 }
+.chat-stage > .composer-zone {
+  flex: none;
+  z-index: 3; /* its own stacking context; the ramp inside (z -1) paints above the list and the wallpaper but below the composer */
+}
+/* progressive blur: the list and the wallpaper behind the composer and up to --ramp above it blur more toward the bottom.
+   Five stacked backdrop layers (1, 2, 4, 8, 12 px) with staggered, overlapping masks: no visible upper edge, no flat band, nothing painted.
+   --ramp is how far it reaches above the composer (the field starts 8 px below that); the strong part is under the field. While the list is at the very bottom
+   (MessageList sets data-at-bottom on .chat-stage, with hysteresis) the layers go to blur(0), so the last bubble is crisp; scrolling up eases the blur in.
+   Static, no per-frame work of its own. The field sits above; off under lowfx, reduced transparency and without backdrop-filter. */
+.composer-zone {
+  --ramp: 24px;
+}
+.blur-ramp {
+  display: none;
+}
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .blur-ramp {
+    display: block;
+    position: absolute;
+    inset-inline: 0;
+    inset-block-end: 0;
+    block-size: calc(100% + var(--ramp));
+    z-index: -1;
+    pointer-events: none;
+  }
+  .blur-ramp > i {
+    position: absolute;
+    inset: 0;
+    transition: backdrop-filter var(--dur-fast), -webkit-backdrop-filter var(--dur-fast); /* not opacity: that would make the ramp a backdrop root and blur nothing */
+  }
+  .chat-stage[data-at-bottom] .blur-ramp > i {
+    -webkit-backdrop-filter: blur(0px);
+    backdrop-filter: blur(0px);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .blur-ramp > i {
+      transition: none;
+    }
+  }
+  .blur-ramp > i:nth-child(1) {
+    -webkit-backdrop-filter: blur(1px);
+    backdrop-filter: blur(1px);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 30%);
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 30%);
+  }
+  .blur-ramp > i:nth-child(2) {
+    -webkit-backdrop-filter: blur(2px);
+    backdrop-filter: blur(2px);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 36%);
+    mask-image: linear-gradient(to bottom, transparent 0%, #000 36%);
+  }
+  .blur-ramp > i:nth-child(3) {
+    -webkit-backdrop-filter: blur(4px);
+    backdrop-filter: blur(4px);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 4%, #000 44%);
+    mask-image: linear-gradient(to bottom, transparent 4%, #000 44%);
+  }
+  .blur-ramp > i:nth-child(4) {
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 8%, #000 52%);
+    mask-image: linear-gradient(to bottom, transparent 8%, #000 52%);
+  }
+  .blur-ramp > i:nth-child(5) {
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    -webkit-mask-image: linear-gradient(to bottom, transparent 12%, #000 60%);
+    mask-image: linear-gradient(to bottom, transparent 12%, #000 60%);
+  }
+  :root[data-lowfx] .blur-ramp {
+    display: none;
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    .blur-ramp {
+      display: none;
+    }
+  }
+}
+.chat-stage > .banner {
+  z-index: 3;
+}
+/* no stacking context of its own: the jump button (.jump, z 5) and other floating controls sit above the composer zone and its blur (z 3) */
+.chat-stage > .chat-body {
+  z-index: auto;
+}
 .chat-body {
   flex: 1;
   min-block-size: 0;
@@ -370,7 +455,7 @@ h4.section .hint {
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding-block: 6px;
+  padding-block: 6px 10px; /* + the composer's own 8 px top padding: the last bubble sits about 16 px above the field */
   /* the rows' glide / slide-in is a transform: its overflow must not extend the scroll range (it would shrink back while animating, the browser
      clamps scrollTop and fires scroll events that close an open message menu). The list's own box is the visible edge anyway. */
   overflow-y: clip;
@@ -606,7 +691,7 @@ h4.section .hint {
   text-overflow: ellipsis;
 }
 .bubble a {
-  color: var(--accent);
+  color: var(--link);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -679,10 +764,7 @@ h4.section .hint {
   display: flex;
   align-items: flex-end;
   gap: 6px;
-  background: var(--panel); /* opaque fallback */
-  background: color-mix(in srgb, var(--panel) 80%, transparent);
-  -webkit-backdrop-filter: blur(14px) saturate(1.3);
-  backdrop-filter: blur(14px) saturate(1.3);
+  background: var(--panel); /* opaque: reads against any wallpaper */
   border-radius: 24px;
   /* one rhythm: the border and --fp surround every round button (mic, send, and the recording strip's send) with equal space */
   --fb: 1px; /* whole pixel: the strip must cover the border box exactly at any pixel ratio */
@@ -690,26 +772,9 @@ h4.section .hint {
   padding-block: var(--fp);
   padding-inline: 16px var(--fp);
   min-block-size: 46px;
-  border: var(--fb) solid transparent;
-  box-shadow: var(--shadow);
+  border: var(--fb) solid color-mix(in srgb, var(--text) 14%, transparent); /* the edge reads on busy and on same-coloured wallpapers */
+  box-shadow: var(--shadow), 0 1px 3px rgb(0 0 0 / 0.16);
   transition: border-color var(--dur-fast);
-}
-:root[data-lowfx] .composer .field {
-  background: var(--panel);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-}
-@media (prefers-reduced-transparency: reduce) {
-  .composer .field {
-    background: var(--panel);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .composer .field {
-    background: var(--panel);
-  }
 }
 .composer .field:focus-within {
   border-color: var(--accent-soft);
@@ -1038,7 +1103,7 @@ h4.section .hint {
   display: grid;
   place-items: center;
   padding: max(16px, var(--safe-t)) max(16px, var(--safe-r)) max(16px, var(--safe-b)) max(16px, var(--safe-l));
-  background: rgba(0, 0, 0, 0.5);
+  background: var(--scrim);
 }
 .dlg-card {
   inline-size: min(100%, 400px);

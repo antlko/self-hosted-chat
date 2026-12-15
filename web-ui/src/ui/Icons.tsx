@@ -225,3 +225,20 @@ export const IconSparkle = (p: P) => (
     <path d="M11 4l1.9 5.1L18 11l-5.1 1.9L11 18l-1.9-5.1L4 11l5.1-1.9zM19 3v4M17 5h4" />
   </svg>
 );
+export const IconEyeOff = (p: P) => (
+  <svg {...base} {...p} class={ic(p, 'icon')}>
+    <path d="M3 3l18 18M10.6 6.2A10 10 0 0112 6c6.4 0 10 6 10 6a17 17 0 01-3.2 3.9M6.6 7.7A16.6 16.6 0 002 12s3.6 7 10 7a9.6 9.6 0 003.4-.6M9.9 9.9a3 3 0 004.2 4.2" />
+  </svg>
+);
+export const IconInfo = (p: P) => (
+  <svg {...base} {...p} class={ic(p, 'icon')}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 11v5M12 7.8v.2" />
+  </svg>
+);
+export const IconUserMinus = (p: P) => (
+  <svg {...base} {...p} class={ic(p, 'icon')}>
+    <circle cx="9.5" cy="8" r="3.5" />
+    <path d="M3 20c0-3.6 2.9-6 6.5-6s6.5 2.4 6.5 6M17.5 10.5h4" />
+  </svg>
+);

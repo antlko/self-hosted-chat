@@ -21,7 +21,6 @@ import { MovedNotice } from './MovedNotice';
 import { PendingNotice } from './PendingNotice';
 import { clearSelection, isSelecting } from './selection';
 import { iv } from '../chats/inviteStrings';
-import { chatColorOf } from '../colors/state';
 
 // module-level loaders: Lazy and the chunk cache key on function identity, so a re-mount renders in the same frame
 const loadSelectionBar = () => import('./SelectionBar');
@@ -84,7 +83,7 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
   };
 
   return (
-    <section class="chatview" aria-label={title} data-cc={chatColorOf(chatId) || undefined}>
+    <section class="chatview" aria-label={title}>
       {isSelecting(chatId) ? (
         <Lazy load={loadSelectionBar} pick={(m) => m.SelectionBar} chatId={chatId} />
       ) : (
@@ -152,7 +151,16 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
           <span class="banner-text">{iv('waitingDirect')}</span>
         </div>
       ) : (
-        <Composer key={chatId} chatId={chatId} initialDraft={chat.draft} onSent={() => api.current?.scrollToBottom(true)} focusOnOpen={active && parse(path.value).name === 'chat'} />
+        <div class="composer-zone">
+          <div class="blur-ramp" aria-hidden="true">
+            <i />
+            <i />
+            <i />
+            <i />
+            <i />
+          </div>
+          <Composer key={chatId} chatId={chatId} initialDraft={chat.draft} onSent={() => api.current?.scrollToBottom(true)} focusOnOpen={active && parse(path.value).name === 'chat'} />
+        </div>
       )}
       </div>
     </section>

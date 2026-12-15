@@ -32,11 +32,21 @@
   padding: 28px 16px 18px;
   box-sizing: border-box;
 }
-.ph-list[data-has-bg='1'] {
-  border-radius: 0 0 18px 18px;
-}
+/* the chat list and the drawer: square, full bleed; the art fades out at the bottom into the list's own background (a mask, so it fits any colour);
+   the extra padding keeps the tabs on the solid part of the art */
+.ph-list[data-has-bg='1'],
 .ph-drawer[data-has-bg='1'] {
-  border-radius: 0 0 var(--r-lg, 16px) var(--r-lg, 16px);
+  border-radius: 0;
+  overflow: visible;
+}
+.ph-list[data-has-bg='1'] > .ph-content,
+.ph-drawer[data-has-bg='1'] > .ph-content {
+  padding-block-end: 22px;
+}
+.ph-list[data-has-bg='1'] .ph-art,
+.ph-drawer[data-has-bg='1'] .ph-art {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 38px), rgba(0, 0, 0, 0.55) calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 38px), rgba(0, 0, 0, 0.55) calc(100% - 22px), transparent);
 }
 .ph-art {
   position: absolute;
@@ -50,7 +60,7 @@
   content: '';
   position: absolute;
   inset: 0;
-  background: linear-gradient(to top, rgba(8, 12, 24, 0.5), rgba(8, 12, 24, 0.12) 55%, transparent);
+  background: linear-gradient(to top, rgba(8, 12, 24, 0.4), rgba(8, 12, 24, 0.08) 55%, transparent);
   pointer-events: none;
 }
 .ph[data-has-bg='1'] .avatar,
@@ -64,7 +74,6 @@
   position: absolute;
   inset: 0;
   overflow: hidden;
-  background: var(--ph-sky);
 }
 .ph-cv {
   position: absolute;
@@ -73,37 +82,81 @@
   block-size: 100%;
   display: block;
 }
-/* dark theme: the same sky, dimmer */
+/* The 24 skies: `--l` (light theme kind) and `--d` (dark theme kind) of each `<season>-<n>`. The scene canvas draws only what stands in front of them. */
+.ph-sky {
+  background: var(--l);
+}
+:root[data-theme='dark'] .ph-sky {
+  background: var(--d);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .ph-sky {
+    background: var(--d);
+  }
+}
+.ph-sky[data-s='autumn-1'] {
+  --l: linear-gradient(172deg, #ffd486 0%, #f7a14c 42%, #d3623b 78%, #a8402c 100%);
+  --d: linear-gradient(180deg, #2a1636 0%, #6a2c42 45%, #b4503a 85%, #d98a4a 100%);
+}
+.ph-sky[data-s='autumn-2'] {
+  --l: linear-gradient(180deg, #f6dfa0 0%, #e6c077 48%, #b99458 100%);
+  --d: linear-gradient(180deg, #0c1c24 0%, #1a3840 55%, #2c5452 100%);
+}
+.ph-sky[data-s='autumn-3'] {
+  --l: linear-gradient(180deg, #ffd78f 0%, #ffb55c 50%, #f08440 100%);
+  --d: linear-gradient(180deg, #1a1840 0%, #5a2f58 45%, #c0643c 90%, #e89a50 100%);
+}
+.ph-sky[data-s='winter-1'] {
+  --l: linear-gradient(180deg, #5aa6e8 0%, #9fd0f4 55%, #dff0fc 100%);
+  --d: linear-gradient(180deg, #0a1a45 0%, #1b3a82 48%, #4a78c0 85%, #86a8dc 100%);
+}
+.ph-sky[data-s='winter-2'] {
+  --l: linear-gradient(180deg, #9ab6ec 0%, #cdbfec 45%, #f6cfd6 80%, #ffe6d4 100%);
+  --d: linear-gradient(180deg, #080f2e 0%, #17235a 55%, #2f4182 100%);
+}
+.ph-sky[data-s='winter-3'] {
+  --l: linear-gradient(180deg, #7ac2ee 0%, #b4e0f6 50%, #e6dcf6 100%);
+  --d: linear-gradient(180deg, #040a20 0%, #0a2244 55%, #10405a 100%);
+}
+.ph-sky[data-s='spring-1'] {
+  --l: linear-gradient(180deg, #ffc4da 0%, #fddbe8 42%, #d6f2e2 78%, #b6e8cc 100%);
+  --d: linear-gradient(180deg, #1c1745 0%, #43266a 50%, #8a4a82 100%);
+}
+.ph-sky[data-s='spring-2'] {
+  --l: linear-gradient(180deg, #64b8f0 0%, #aedcf6 55%, #e2f5d4 100%);
+  --d: linear-gradient(180deg, #141f4e 0%, #2f4a8a 55%, #6a7cb8 100%);
+}
+.ph-sky[data-s='spring-3'] {
+  --l: linear-gradient(180deg, #7ea2c0 0%, #a8c6da 50%, #cfe4dc 100%);
+  --d: linear-gradient(180deg, #0d1730 0%, #1b3052 55%, #2c4a68 100%);
+}
+.ph-sky[data-s='summer-1'] {
+  --l: linear-gradient(180deg, #2e9ff0 0%, #7fd0fa 38%, #fff0c0 60%, #fff0c0 100%);
+  --d: linear-gradient(180deg, #2a1f6a 0%, #7b3a86 26%, #e8607a 46%, #ffa064 60%, #2a1f5a 100%);
+}
+.ph-sky[data-s='summer-2'] {
+  --l: linear-gradient(180deg, #5a7cd8 0%, #b985cf 32%, #ff9f86 60%, #ffcf88 100%);
+  --d: linear-gradient(180deg, #25266a 0%, #7d3b8e 30%, #f0705a 62%, #ffb868 84%, #ffe19a 100%);
+}
+.ph-sky[data-s='summer-3'] {
+  --l: linear-gradient(180deg, #1f90ee 0%, #58b6f8 50%, #b4e2fc 100%);
+  --d: linear-gradient(180deg, #070b30 0%, #16246a 50%, #3a4fa6 100%);
+}
+/* a pale sky in the light kind gets a little more scrim so the white text stays legible */
 .ph-sky::after {
   content: '';
   position: absolute;
   inset: 0;
-  background: rgba(4, 8, 20, 0);
   pointer-events: none;
+  background: transparent;
 }
-:root[data-theme='dark'] .ph-sky::after {
-  background: rgba(4, 8, 20, 0.34);
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme]) .ph-sky::after {
-    background: rgba(4, 8, 20, 0.34);
-  }
-}
-.ph-sky[data-season='autumn'] {
-  --ph-sky: linear-gradient(172deg, #ffd486 0%, #f7a14c 42%, #d3623b 78%, #a8402c 100%);
-}
-.ph-sky[data-season='winter'] {
-  --ph-sky: linear-gradient(180deg, #0a1a45 0%, #1b3a82 48%, #4a78c0 85%, #86a8dc 100%);
-}
-.ph-sky[data-season='spring'] {
-  --ph-sky: linear-gradient(180deg, #ffd3e4 0%, #fde6ee 42%, #dff5e8 78%, #c4ecd6 100%);
-}
-.ph-sky[data-season='summer'] {
-  --ph-sky: linear-gradient(180deg, #25266a 0%, #7d3b8e 30%, #f0705a 62%, #ffb868 84%, #ffe19a 100%);
-}
-/* a sunlit spring sky is pale: give the scrim a little more weight there */
-.ph[data-bg='pf-spring'] .ph-art::after {
-  background: linear-gradient(to top, rgba(40, 20, 50, 0.52), rgba(40, 20, 50, 0.2) 60%, rgba(40, 20, 50, 0.05));
+:root:not([data-theme='dark']) .ph-sky[data-s='spring-1']::after,
+:root:not([data-theme='dark']) .ph-sky[data-s='spring-2']::after,
+:root:not([data-theme='dark']) .ph-sky[data-s='winter-1']::after,
+:root:not([data-theme='dark']) .ph-sky[data-s='winter-3']::after,
+:root:not([data-theme='dark']) .ph-sky[data-s='summer-1']::after,
+:root:not([data-theme='dark']) .ph-sky[data-s='autumn-2']::after {
+  background: rgba(20, 30, 60, 0.12);
 }
 /* a season drawn as picker tile art / by ProfileArt */
 .wp-art[data-k='season'] {
@@ -173,10 +226,7 @@
 }
 /* a bar-wide scrim (not only the bottom one): the title, the search field and the tabs all need contrast, also on the pale spring sky */
 .ph-list[data-has-bg='1'] .ph-art::after {
-  background: linear-gradient(to bottom, rgba(8, 12, 24, 0.3), rgba(8, 12, 24, 0.42));
-}
-.ph-list[data-bg='pf-spring'] .ph-art::after {
-  background: linear-gradient(to bottom, rgba(40, 20, 50, 0.46), rgba(40, 20, 50, 0.54));
+  background: linear-gradient(to bottom, rgba(8, 12, 24, 0.14), rgba(8, 12, 24, 0.24));
 }
 
 /* Drawer: the profile block */
@@ -189,4 +239,49 @@
 }
 .ph-drawer[data-has-bg='1'] .drawer-profile:hover {
   background: transparent;
+}
+
+/* Drawer: the edit-background button (top corner, clear of the avatar and its camera badge and of the name) */
+.drawer-profile {
+  position: relative;
+}
+.drawer-editbg {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-end: 12px;
+  inline-size: 36px;
+  block-size: 36px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--text-2);
+  cursor: pointer;
+  z-index: 2;
+  transition: background-color var(--dur-xs), transform var(--dur-xs) var(--ease-std);
+}
+.drawer-editbg:active {
+  transform: scale(0.92);
+}
+.drawer-editbg:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.ph-drawer[data-has-bg='1'] .drawer-editbg {
+  background: rgba(255, 255, 255, 0.26);
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.34);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  text-shadow: none;
+}
+
+/* the picker: wide, calm tiles (the scenes are landscape) */
+.pb-page .wp-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.pb-page .wp-tile {
+  aspect-ratio: 4 / 3;
 }

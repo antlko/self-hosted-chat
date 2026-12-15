@@ -26,7 +26,7 @@ test('A deletes for everyone: B sees "Message deleted" without reload and the te
   await expect(b.page.locator('.msg .text')).toHaveCount(2);
 
   const dlg = await chooseDelete(a, 'oops wrong chat', 'keyboard');
-  await expect(dlg.getByRole('button')).toHaveText(['Delete for everyone', 'Delete only for me', 'Cancel']);
+  await expect(dlg.getByRole('button')).toHaveText([/^Delete for everyone/, /^Delete only for me/, 'Cancel']);
   // Cancel is a no-op
   await dlg.getByRole('button', { name: 'Cancel' }).click();
   await expect(dlg).toHaveCount(0);
@@ -55,7 +55,7 @@ test('B deletes a received message for me: A still has it; it stays gone after a
   await expect(bubbleOf(b, 'second one')).toBeVisible();
 
   const dlg = await chooseDelete(b, 'hello Bob', 'rightclick');
-  await expect(dlg.getByRole('button')).toHaveText(['Delete for me', 'Cancel']);
+  await expect(dlg.getByRole('button')).toHaveText([/^Delete for me/, 'Cancel']);
   await dlg.getByRole('button', { name: 'Delete for me' }).click();
   await expect(b.page.getByText('hello Bob')).toHaveCount(0);
   await expect(b.page.locator('.msg.tomb')).toHaveCount(0); // for me: no trace, not even a tombstone
@@ -138,7 +138,7 @@ test('select several messages (menu "Select", then a click on another row) and d
   await bubbleOf(a, 'two').click();
   await a.page.getByRole('button', { name: 'Delete 2' }).click();
   const dlg = a.page.getByRole('dialog', { name: 'Delete 2 messages?' });
-  await expect(dlg.getByRole('button')).toHaveText(['Delete for everyone', 'Delete only for me', 'Cancel']);
+  await expect(dlg.getByRole('button')).toHaveText([/^Delete for everyone/, /^Delete only for me/, 'Cancel']);
   await dlg.getByRole('button', { name: 'Delete for everyone' }).click();
   await expect(a.page.locator('.sel-check')).toHaveCount(0);
   for (const u of [a, b]) {

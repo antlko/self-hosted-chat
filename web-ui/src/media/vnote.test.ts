@@ -78,7 +78,7 @@ function mk(over: Partial<RecorderDeps> = {}) {
 describe('VnoteRecorder', () => {
   it('opens square front-camera video + processed mono audio at ~600+48 kbps, in the first recordable container', async () => {
     const m = mk();
-    const r = new VnoteRecorder(m.deps, async () => 'THUMB');
+    const r = new VnoteRecorder(m.deps, async () => 'THUMB', async () => undefined);
     await r.start();
     expect(m.gum).toHaveBeenCalledTimes(1);
     const c = m.gum.mock.calls[0]![0];
@@ -111,6 +111,21 @@ describe('VnoteRecorder', () => {
     const r2 = new VnoteRecorder(m2.deps, async () => { throw new Error('canvas'); });
     await r2.start();
     expect((await r2.finish())!.thumb).toBeUndefined();
+  });
+  it('the poster comes from the recorded blob first; the live grab is only the fallback', async () => {
+    const m = mk();
+    const fromBlob = vi.fn(async () => 'BLOBTHUMB');
+    const r = new VnoteRecorder(m.deps, async () => 'LIVE', fromBlob);
+    await r.start();
+    await new Promise((res) => setTimeout(res, 10));
+    const out = (await r.finish())!;
+    expect(out.thumb).toBe('BLOBTHUMB');
+    expect(fromBlob).toHaveBeenCalledTimes(1);
+    const m2 = mk();
+    const r2 = new VnoteRecorder(m2.deps, async () => 'LIVE', async () => undefined);
+    await r2.start();
+    await new Promise((res) => setTimeout(res, 10));
+    expect((await r2.finish())!.thumb).toBe('LIVE');
   });
   it('limit: stops by itself at 2 min and reports it', async () => {
     const m = mk();

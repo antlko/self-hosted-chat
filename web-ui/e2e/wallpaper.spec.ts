@@ -179,6 +179,22 @@ test('chat background: pick, blur/dim, persist, per-chat, reset, custom photo, s
     await expect(layer(a.page)).toBeVisible();
   }
 
+  if (SHOTS) {
+    // screenshots only: enough messages that the list scrolls under the composer's progressive blur
+    for (let i = 0; i < 12; i++) await send(a, `scroll filler ${i} with some longer text so that the bubble has a visible width`);
+    const vl = a.page.locator('.vl').first();
+    await a.page.waitForTimeout(1500); // screenshots only: let the sends settle
+    await vl.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await a.page.waitForTimeout(400);
+    await snap(a.page, '03a-bottom-light');
+    await a.page.emulateMedia({ colorScheme: 'dark' });
+    await snap(a.page, '03b-bottom-dark');
+    await vl.evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 150; });
+    await a.page.waitForTimeout(400);
+    await snap(a.page, '03c-scrolled-dark');
+    await a.page.emulateMedia({ colorScheme: 'light' });
+    await snap(a.page, '03d-scrolled-light');
+  }
   // dark and light themes, then a phone width
   await a.page.emulateMedia({ colorScheme: 'dark' });
   await snap(a.page, '04-chat-aurora-dark');
@@ -202,6 +218,17 @@ test('chat background: pick, blur/dim, persist, per-chat, reset, custom photo, s
   await applyAndClose(a.page);
   await expect(a.page.locator('.chat-stage > .wp[data-wp="photo"]')).toBeVisible();
   await snap(a.page, '08-chat-photo');
+  if (SHOTS) {
+    await a.page.locator('.vl').first().evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await a.page.waitForTimeout(400);
+    await snap(a.page, '08a-chat-photo-bottom');
+    await a.page.locator('.vl').first().evaluate((el) => { el.scrollTop = el.scrollHeight - el.clientHeight - 150; });
+    await a.page.waitForTimeout(400);
+    await snap(a.page, '08b-chat-photo-scrolled');
+    await a.page.emulateMedia({ colorScheme: 'dark' });
+    await snap(a.page, '08c-chat-photo-scrolled-dark');
+    await a.page.emulateMedia({ colorScheme: 'light' });
+  }
   const rows = await expect.poll(async () => (await rawRows(a.page)).find((r) => r.p > 0)?.p ?? 0).toBeGreaterThan(0).then(() => rawRows(a.page));
   const row = rows.find((r) => r.p > 0)!;
   expect(row.p).toBeLessThan(900_000 + 200); // PHOTO_MAX_BYTES (features/wallpaper/model.ts) since the cap was raised to 900 KB / 1920 px
@@ -221,3 +248,4 @@ test('chat background: pick, blur/dim, persist, per-chat, reset, custom photo, s
   expect(all).not.toMatch(/wallpaper|aurora|"blur"|\bdim\b/i);
   expect(all.length).toBeGreaterThan(100); // the capture was live
 });
+

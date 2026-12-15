@@ -5,17 +5,18 @@ import { toast } from '../../app/toast';
 import { t } from '../../i18n';
 import { Avatar } from '../../ui/Avatar';
 import { Screen } from '../../ui/Screen';
-import { SEASON_BG_IDS, isKnownProfileBg } from '../../engine/profilebg';
+import { SEASONS, SEASON_VARIANTS, canonSeasonBg, isKnownProfileBg, isSeasonBg, seasonOf } from '../../engine/profilebg';
 import { SwitchRow } from '../settings/ui';
 import { ProfileArt } from '../wallpaper/ProfileArt';
 import { ProfileHero } from './ProfileHero';
-import { pb, type PbKey } from './strings';
+import { pb } from './strings';
 import '../settings/settings.css';
 import '../wallpaper/wallpaper.css';
 
 /**
- * "My profile background" (ADR-016): one background for MY profile: none or one of the four seasons (a background saved earlier from the older
- * list keeps rendering and is offered as the "Current" tile while it is the saved one). It is kept on this device; with the switch on, only its id is sent to people I share a chat with (engine.setProfileBackground), who then see it on my
+ * "My profile background" (ADR-016): one background for MY profile: none or one of the four seasons, each in three variations (`pf-<season>-<n>`; the
+ * bare `pf-<season>` saved by v1.12.0 is variation 1; a background saved earlier from the older
+ * list keeps rendering and is offered as the "Current" tile while it is the saved one). The thumbnails are drawn in the theme kind (light / dark) on screen. It is kept on this device; with the switch on, only its id is sent to people I share a chat with (engine.setProfileBackground), who then see it on my
  * profile screen. Nothing is applied until Save.
  */
 export function ProfileBgScreen() {
@@ -60,17 +61,17 @@ export function ProfileBgScreen() {
     }
   };
   const cur = bg ?? '';
-  const tile = (id: string, name: string, art: preact.ComponentChildren) => (
+  const tile = (id: string, name: string, art: preact.ComponentChildren, on = cur === id) => (
     <button
       key={id}
       type="button"
       role="radio"
-      aria-checked={cur === id}
+      aria-checked={on}
       aria-label={name}
       data-bg={id}
-      class={`wp-tile${cur === id ? ' on' : ''}`}
+      class={`wp-tile${on ? ' on' : ''}`}
       disabled={!ready}
-      onClick={() => setBg(id)}
+      onClick={() => pick(id)}
     >
       {art}
       <span class="wp-tile-name" aria-hidden="true">
@@ -78,7 +79,10 @@ export function ProfileBgScreen() {
       </span>
     </button>
   );
-  const legacy = saved && saved.bg && isKnownProfileBg(saved.bg) && !SEASON_BG_IDS.includes(saved.bg) ? saved.bg : '';
+  const legacy = saved && saved.bg && isKnownProfileBg(saved.bg) && !isSeasonBg(saved.bg) ? saved.bg : '';
+  const cs = seasonOf(cur);
+  // picking the look the saved (bare, v1.12.0) id already stands for keeps the saved value, so nothing counts as changed
+  const pick = (id: string): void => setBg(saved && canonSeasonBg(saved.bg) === id ? saved.bg : id);
   const name = own?.name ?? t('common.you');
   return (
     <Screen title={pb('title')} back="/settings">
@@ -105,8 +109,19 @@ export function ProfileBgScreen() {
             <span aria-hidden="true">∅</span>
           </button>
           {legacy && tile(legacy, pb('current'), <ProfileArt id={legacy} still />)}
-          {SEASON_BG_IDS.map((id) => tile(id, pb(id.slice(3) as PbKey), <ProfileArt id={id} still />))}
+          {SEASONS.map((s) => tile(`pf-${s}-${cs?.n ?? 1}`, pb(s), <ProfileArt id={`pf-${s}-1`} still />, cs?.season === s))}
         </div>
+        {cs && (
+          <>
+            <h4 class="section">{pb('variations')}</h4>
+            <div class="wp-grid pb-vars" role="radiogroup" aria-label={pb('variations')} data-testid="pb-variations">
+              {Array.from({ length: SEASON_VARIANTS }, (_, i) => {
+                const id = `pf-${cs.season}-${i + 1}`;
+                return tile(id, `${pb('variation')} ${i + 1}`, <ProfileArt id={id} still />, canonSeasonBg(cur) === id);
+              })}
+            </div>
+          </>
+        )}
 
         <div class="sg-card pb-share">
           <SwitchRow label={pb('share')} on={share} disabled={!ready || busy} onToggle={() => setShare(!share)} />

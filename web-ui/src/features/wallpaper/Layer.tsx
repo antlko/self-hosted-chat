@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { lowFx } from '../../app/lowfx';
 import { engine } from '../../app/state';
-import { theme } from '../../app/prefs';
+import { theme, themeKind } from '../../app/prefs';
 import type { StoredBatch } from '../../engine';
 import { MESH, MeshPlayer, animateOn, cachedMesh, meshPixels, putPixels, tokenMs } from './mesh';
 import { PRESET_ID, bleedPx, blurPx, dimOpacity, isFxPreset, presetById, presetLook, type Wallpaper } from './model';
@@ -25,7 +25,7 @@ function useDark(): boolean {
     m.addEventListener?.('change', on);
     return () => m.removeEventListener?.('change', on);
   }, [t]);
-  return t === 'dark' || (t === 'system' && sys);
+  return themeKind(t) === 'dark' || (t === 'system' && sys);
 }
 
 /** Inline style of the art box: the blur and the bleed that hides its blurred edge. */

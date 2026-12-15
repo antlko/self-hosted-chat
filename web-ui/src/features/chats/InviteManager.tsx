@@ -4,6 +4,10 @@ import { chats, engine } from '../../app/state';
 import { toast } from '../../app/toast';
 import type { ChatInviteView } from '../../engine';
 import { t } from '../../i18n';
+import type { ComponentChildren } from 'preact';
+import { Dialog, DialogAction } from '../../ui/Dialog';
+import { ds } from '../../ui/dialogStrings';
+import { IconLock, IconTrash } from '../../ui/Icons';
 import { Screen } from '../../ui/Screen';
 import { openOverlay } from '../../ui/overlays';
 import { InviteActions } from './InviteActions';
@@ -12,36 +16,22 @@ import './inviteManager.css';
 
 const linkOf = (code: string): string => `${location.origin}/j#${code}`;
 
-function Confirm({ title, body, yes, close, onYes }: { title: string; body: string; yes: string; close: () => void; onYes: () => Promise<void> }) {
+function Confirm({ title, body, yes, close, onYes, icon }: { title: string; body: string; yes: string; close: () => void; onYes: () => Promise<void>; icon: ComponentChildren }) {
   const [busy, setBusy] = useState(false);
-  const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const id = setTimeout(() => cancel.current?.focus(), 0);
-    return () => clearTimeout(id);
-  }, []);
   return (
-    <div class="erase-dialog">
-      <div class="card">
-        <h3>{title}</h3>
-        <p>{body}</p>
-        <div class="stack">
-          <button
-            type="button"
-            class="btn danger"
-            disabled={busy}
-            onClick={() => {
-              setBusy(true);
-              void onYes().finally(close);
-            }}
-          >
-            {yes}
-          </button>
-          <button ref={cancel} type="button" class="btn secondary" disabled={busy} onClick={close}>
-            {t('common.cancel')}
-          </button>
-        </div>
-      </div>
-    </div>
+    <Dialog tone="danger" icon={icon} title={title} description={body} busy={busy} onCancel={close}>
+      <DialogAction
+        tone="danger"
+        icon={icon}
+        label={yes}
+        sub={ds('linkSub')}
+        disabled={busy}
+        onClick={() => {
+          setBusy(true);
+          void onYes().finally(close);
+        }}
+      />
+    </Dialog>
   );
 }
 
@@ -85,7 +75,7 @@ export function InviteManager({ chatId }: { chatId: string }) {
       kind: 'dialog',
       label: iv(purge ? 'deleteTitle' : 'deactivateTitle'),
       render: (close) => (
-        <Confirm title={iv(purge ? 'deleteTitle' : 'deactivateTitle')} body={iv(purge ? 'deleteBody' : 'deactivateBody')} yes={iv(purge ? 'delete' : 'deactivate')} close={close} onYes={act(inv, purge)} />
+        <Confirm title={iv(purge ? 'deleteTitle' : 'deactivateTitle')} body={iv(purge ? 'deleteBody' : 'deactivateBody')} yes={iv(purge ? 'delete' : 'deactivate')} icon={purge ? <IconTrash /> : <IconLock />} close={close} onYes={act(inv, purge)} />
       ),
     });
 

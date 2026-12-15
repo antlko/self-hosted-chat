@@ -2,7 +2,9 @@ import './cards.css';
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { MessageView, PollBody } from '../../../engine';
 import { Avatar } from '../../../ui/Avatar';
-import { IconMore } from '../../../ui/Icons';
+import { openConfirm } from '../../../ui/confirm';
+import { ds } from '../../../ui/dialogStrings';
+import { IconLock, IconMore } from '../../../ui/Icons';
 import { cs } from './strings';
 import { person, report, useCards } from './use';
 
@@ -43,7 +45,6 @@ export function PollCard({ msg }: { msg: MessageView }) {
   const body = msg.body as PollBody | null;
   const v = cards?.poll(msg) ?? null;
   const [sel, setSel] = useState<number[]>([]);
-  const [confirm, setConfirm] = useState(false);
   const [revoting, setRevoting] = useState(false);
   const [menu, setMenu] = useState(false);
   const [place, setPlace] = useState({ down: false, dx: 0 });
@@ -88,10 +89,22 @@ export function PollCard({ msg }: { msg: MessageView }) {
     if (!body.multi) return void submit([i]);
     setSel(sel.includes(i) ? sel.filter((x) => x !== i) : [...sel, i]);
   };
+  const ask = () =>
+    openConfirm({
+      id: 'close-poll',
+      title: ds('pollTitle'),
+      description: ds('pollDesc'),
+      icon: <IconLock />,
+      tone: 'accent',
+      action: cs('pollClose'),
+      sub: ds('pollSub'),
+      opener: dots.current,
+      run: () => run((s) => s.endPoll(msg.chatId, msg)),
+    });
   const items = [
     ...(voted && !v?.closed ? [{ id: 'revote', label: cs('pollRevote'), go: () => (setSel(v?.mine ?? []), setRevoting(true)) }] : []),
     ...(voted && !v?.closed ? [{ id: 'take', label: cs('pollTake'), go: () => void submit([]) }] : []),
-    ...(v?.canEnd && sent ? [{ id: 'close', label: cs('pollClose'), go: () => setConfirm(true), danger: true }] : []),
+    ...(v?.canEnd && sent ? [{ id: 'close', label: cs('pollClose'), go: () => ask(), danger: true }] : []),
   ];
   const onKey = (e: KeyboardEvent) => {
     if (!menu) return;
@@ -173,7 +186,7 @@ export function PollCard({ msg }: { msg: MessageView }) {
             {cs('pollCancel')}
           </button>
         )}
-        {items.length > 0 && !confirm && (
+        {items.length > 0 && (
           <div class="pc-more" ref={more} onKeyDown={onKey}>
             <button type="button" class="pc-dots" ref={dots} aria-label={cs('pollMore')} aria-haspopup="menu" aria-expanded={menu} onClick={() => (menu ? closeMenu(false) : setMenu(true))}>
               <IconMore />
@@ -190,19 +203,6 @@ export function PollCard({ msg }: { msg: MessageView }) {
           </div>
         )}
       </div>
-      {confirm && (
-        <div class="pc-ask" role="alertdialog" aria-label={cs('pollClose')}>
-          <span>{cs('pollCloseAsk')}</span>
-          <div>
-            <button type="button" class="btn danger small" onClick={() => void run((s) => s.endPoll(msg.chatId, msg)).then(() => setConfirm(false))}>
-              {cs('pollClose')}
-            </button>
-            <button type="button" class="btn secondary small" onClick={() => setConfirm(false)}>
-              {cs('keep')}
-            </button>
-          </div>
-        </div>
-      )}
       {v?.failed && (
         <button type="button" class="tc-retry" onClick={() => void import('../sync').then((s) => s.retry(msg.chatId))}>
           {cs('notSent')}

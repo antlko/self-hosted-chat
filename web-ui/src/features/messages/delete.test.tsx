@@ -194,7 +194,7 @@ describe('delete confirmation', () => {
     await open(view({ outgoing: true }));
     const dlg = screen.getByRole('dialog');
     expect(dlg.getAttribute('aria-label')).toBe('Delete this message?');
-    const labels = [...dlg.querySelectorAll('button')].map((b) => b.textContent);
+    const labels = [...dlg.querySelectorAll('button')].map((b) => b.querySelector('.dlg-act-label')?.textContent ?? b.textContent);
     expect(labels).toEqual(['Delete for everyone', 'Delete only for me', 'Cancel']);
     await waitFor(() => expect(document.activeElement?.textContent).toBe('Cancel'));
     expect(screen.queryByRole('menu')).toBeNull();
@@ -202,7 +202,7 @@ describe('delete confirmation', () => {
 
   it('received message: only "Delete for me" and Cancel', async () => {
     await open(view());
-    const labels = [...screen.getByRole('dialog').querySelectorAll('button')].map((b) => b.textContent);
+    const labels = [...screen.getByRole('dialog').querySelectorAll('button')].map((b) => b.querySelector('.dlg-act-label')?.textContent ?? b.textContent);
     expect(labels).toEqual(['Delete for me', 'Cancel']);
     await waitFor(() => expect(document.activeElement?.textContent).toBe('Cancel'));
   });
@@ -210,7 +210,7 @@ describe('delete confirmation', () => {
   it('own message in a chat I left: no "for everyone"', async () => {
     chatState = 'left';
     await open(view({ outgoing: true }));
-    expect([...screen.getByRole('dialog').querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Delete for me', 'Cancel']);
+    expect([...screen.getByRole('dialog').querySelectorAll('button')].map((b) => b.querySelector('.dlg-act-label')?.textContent ?? b.textContent)).toEqual(['Delete for me', 'Cancel']);
   });
 
   it('Cancel closes without calling the engine and returns focus to the bubble', async () => {

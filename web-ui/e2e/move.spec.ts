@@ -19,7 +19,7 @@ test('move to another phone by QR: Settings > Move, the link through the page te
   // the OLD phone: Settings > Move to another device: checks, strong warning, then the paste field (the camera is not needed)
   await openSettingsFromMenu(a.page);
   await a.page.getByRole('button', { name: 'Move to another device' }).click();
-  const dialog = a.page.locator('.erase-dialog');
+  const dialog = a.page.getByRole('dialog', { name: 'Move to another device' });
   await expect(dialog.getByText('Chats, contacts, verifications and your profile move. Message history stays on this phone and is erased with it.')).toBeVisible();
   const cont = dialog.getByRole('button', { name: 'Continue' });
   await expect(cont).toBeVisible({ timeout: 30_000 }); // online and caught up
@@ -70,7 +70,7 @@ test('"The codes differ" on the new phone: nothing is moved, the request is dele
   const link = (await a2.page.locator('.move-link').textContent())!.trim();
   await openSettingsFromMenu(a.page);
   await a.page.getByRole('button', { name: 'Move to another device' }).click();
-  const dialog = a.page.locator('.erase-dialog');
+  const dialog = a.page.getByRole('dialog', { name: 'Move to another device' });
   await dialog.getByRole('button', { name: 'Continue' }).click({ timeout: 30_000 });
   await dialog.getByRole('button', { name: 'Continue' }).click();
   await dialog.getByLabel('Or paste the link').fill(link);

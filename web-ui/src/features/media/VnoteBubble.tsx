@@ -10,6 +10,25 @@ import { saveBlob } from '../../media/save';
 import { IconDownload, IconPause, IconPlay } from './icons';
 import { fetchMediaBlob, limited } from './net';
 
+/** Mean luma of a small image (0..255), or -1 when it cannot be read: a black thumb must never make a black disc. */
+function thumbLuma(img: HTMLImageElement): number {
+  try {
+    const c = document.createElement('canvas');
+    c.width = c.height = 8;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    if (!g) return -1;
+    g.drawImage(img, 0, 0, 8, 8);
+    const d = g.getImageData(0, 0, 8, 8).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i]! + 0.7152 * d[i + 1]! + 0.0722 * d[i + 2]!;
+    return sum / 64;
+  } catch {
+    return -1;
+  }
+}
+const BLACK = 6;
+const DIM = 40;
+
 /** The one round video that is playing: starting another (or a voice message) pauses it. */
 let current: HTMLVideoElement | null = null;
 const R = 98;
@@ -27,6 +46,8 @@ export function VnoteBubble({ msg }: { msg: MessageView }) {
   const [shown, setShown] = useState(false); // the first frame is there: the video covers the blurred thumb
   const [pos, setPos] = useState(0);
   const seeking = useRef(false); // poster seek in flight: the t=0 frame (often black) must not cover the thumb
+  const started = useRef(false); // the user pressed play at least once: only then the ring / elapsed time follow currentTime (a poster seek must not move them)
+  const [luma, setLuma] = useState(-1); // of the received thumb, measured once it is decoded
   const [, setPoster] = useState(false); // a cached video's own frame covers the thumb (cache only, nothing is fetched)
   const unsupported = useMemo(() => !b || typeof document === 'undefined' || document.createElement('video').canPlayType(b.mime) === '', [b?.mime]);
   useEffect(
@@ -116,8 +137,12 @@ export function VnoteBubble({ msg }: { msg: MessageView }) {
   return (
     <div class={`vn${playing ? ' playing' : ''}`} style={{ '--side': '240px' }}>
       <div class="vn-disc">
-        {b.thumb ? <img class="vn-thumb" src={`data:image/jpeg;base64,${b.thumb}`} alt="" /> : <span class="vn-ph" aria-hidden="true" />}
-        <video ref={vid} class={`vn-video${shown ? ' on' : ''}`} playsInline preload="none" onLoadedData={() => seeking.current || setShown(true)} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); setPos(0); if (vid.current) vid.current.currentTime = 0; }} onTimeUpdate={(e) => setPos(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0)} onError={() => vid.current?.getAttribute('src') && setFailed(true)} />
+        {b.thumb && !(luma >= 0 && luma < BLACK) ? (
+          <img class={`vn-thumb${luma >= 0 && luma < DIM ? ' dim' : ''}`} src={`data:image/jpeg;base64,${b.thumb}`} alt="" onLoad={(e) => setLuma(thumbLuma(e.currentTarget))} />
+        ) : (
+          <span class="vn-ph" aria-hidden="true" />
+        )}
+        <video ref={vid} class={`vn-video${shown ? ' on' : ''}`} playsInline preload="none" onLoadedData={() => seeking.current || setShown(true)} onPlay={() => { started.current = true; setPlaying(true); }} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); setPos(0); if (vid.current) vid.current.currentTime = 0; }} onTimeUpdate={(e) => started.current && setPos(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0)} onError={() => vid.current?.getAttribute('src') && setFailed(true)} />
         <button type="button" class="vn-btn" aria-label={label} onClick={() => (failed || unsupported ? void save() : void toggle())}>
           {loading ? <span class="vn-spin" /> : failed || unsupported ? <IconDownload /> : playing ? <IconPause /> : <IconPlay />}
         </button>

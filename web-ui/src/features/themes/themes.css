@@ -1,0 +1,204 @@
+/* Themes screen: preview cards (a small chat painted with the theme's own colours, so the card of a theme never follows the live theme) and the custom editor. */
+.th-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: 12px;
+}
+.th-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px;
+  border: 2px solid transparent;
+  border-radius: var(--r-lg);
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  transition: transform var(--dur-fast) var(--ease-pop);
+}
+.th-card:active {
+  transform: scale(0.97);
+}
+.th-card.on {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.th-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.th-name {
+  font-size: 14px;
+  font-weight: 600;
+  padding-inline: 2px;
+}
+.th-sub {
+  font-size: 12px;
+  color: var(--text-2);
+  padding-inline: 2px;
+  margin-block-start: -4px;
+}
+.th-mock {
+  display: flex;
+  flex-direction: column;
+  aspect-ratio: 4 / 3;
+  inline-size: 100%;
+  border-radius: var(--r-md);
+  overflow: hidden;
+  background: var(--p-chat-bg);
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
+}
+.th-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--p-panel);
+}
+.th-dot {
+  inline-size: 12px;
+  block-size: 12px;
+  border-radius: 50%;
+  background: var(--p-accent);
+}
+.th-body {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+}
+.th-b {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: 8px;
+  inline-size: 62%;
+  color: var(--p-bubble-text);
+}
+.th-in {
+  background: var(--p-bubble-in);
+  align-self: flex-start;
+}
+.th-out {
+  background: var(--p-bubble-out);
+  align-self: flex-end;
+  inline-size: 48%;
+}
+.th-ln {
+  display: block;
+  block-size: 3px;
+  border-radius: 2px;
+  background: currentColor;
+  opacity: 0.75;
+}
+.th-bar .th-ln {
+  inline-size: 40%;
+  background: var(--p-text);
+}
+.th-ln-s {
+  inline-size: 60%;
+}
+.th-fab {
+  position: absolute;
+  inset-inline-end: 8px;
+  inset-block-end: 6px;
+  inline-size: 14px;
+  block-size: 14px;
+  border-radius: 50%;
+  background: var(--p-accent);
+}
+/* "System": the light card with the dark one over its far half, split on a diagonal */
+.th-split {
+  position: relative;
+  display: block;
+}
+.th-half {
+  position: absolute;
+  inset: 0;
+  clip-path: polygon(55% 0, 100% 0, 100% 100%, 35% 100%);
+}
+.th-page .sg-foot {
+  padding-inline: 16px;
+}
+/* custom editor */
+.th-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-block-start: 1px solid var(--line);
+}
+.th-hues {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.th-hue-sw {
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 50%;
+  padding: 0;
+  border: 2px solid transparent;
+  background: var(--sw);
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
+}
+.th-hue-sw[aria-checked='true'] {
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 3px var(--panel);
+}
+.th-hue-sw:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.th-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 14px;
+}
+.th-range {
+  appearance: none;
+  -webkit-appearance: none;
+  inline-size: 100%;
+  block-size: 14px;
+  margin: 4px 0;
+  border-radius: var(--r-pill);
+  background: linear-gradient(to right, hsl(0 70% 50%), hsl(60 70% 50%), hsl(120 70% 50%), hsl(180 70% 50%), hsl(240 70% 50%), hsl(300 70% 50%), hsl(360 70% 50%));
+}
+.th-tint {
+  background: linear-gradient(to right, hsl(var(--tint-h, 0) 0% 50%), hsl(var(--tint-h, 0) 80% 50%));
+}
+.th-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  inline-size: 24px;
+  block-size: 24px;
+  border-radius: 50%;
+  background: var(--panel);
+  border: 3px solid var(--text);
+  cursor: pointer;
+}
+.th-range::-moz-range-thumb {
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 50%;
+  background: var(--panel);
+  border: 3px solid var(--text);
+  cursor: pointer;
+}
+.th-range:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.th-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  margin-block-start: -6px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .th-card {
+    transition: none;
+  }
+}

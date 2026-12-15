@@ -105,6 +105,31 @@ describe('round video bubble', () => {
     v.dispatchEvent(new Event('seeked'));
     await waitFor(() => expect(v.classList.contains('on')).toBe(true));
   });
+  it('a black thumb is replaced by the placeholder; a dim one is lifted; a poster seek does not move the ring or the time', async () => {
+    let px = 0;
+    const getContext = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockImplementation((() => ({
+      drawImage: () => undefined,
+      getImageData: () => ({ data: new Uint8ClampedArray(256).fill(px).map((v, i) => (i % 4 === 3 ? 255 : v)) }),
+    })) as never);
+    px = 0;
+    const black = render(<VnoteBubble msg={msg('k0')} />);
+    fireEvent.load(black.container.querySelector('.vn-thumb')!);
+    await waitFor(() => expect(black.container.querySelector('.vn-ph')).not.toBeNull());
+    expect(black.container.querySelector('.vn-thumb')).toBeNull();
+    px = 20;
+    const dim = render(<VnoteBubble msg={msg('k1')} />, { container: document.body.appendChild(document.createElement('div')) });
+    fireEvent.load(dim.container.querySelector('.vn-thumb')!);
+    await waitFor(() => expect(dim.container.querySelector('.vn-thumb.dim')).not.toBeNull());
+    getContext.mockRestore();
+    mediaCache.put('k2', new Blob(['v']));
+    const seek = render(<VnoteBubble msg={msg('k2')} />, { container: document.body.appendChild(document.createElement('div')) });
+    const v = seek.container.querySelector('video') as HTMLVideoElement;
+    Object.defineProperty(v, 'duration', { value: 12.4, configurable: true });
+    Object.defineProperty(v, 'currentTime', { value: 0.4, configurable: true, writable: true });
+    v.dispatchEvent(new Event('timeupdate'));
+    expect(seek.container.querySelector('.vn-dur')?.textContent).toBe('0:12');
+    expect((seek.container.querySelector('.vn-ring-fg') as HTMLElement).style.opacity).toBe('0');
+  });
   it('an uncached video sets no src (no network before the tap)', () => {
     const { container } = render(<VnoteBubble msg={msg('p2')} />);
     expect(container.querySelector('video')!.getAttribute('src')).toBeNull();

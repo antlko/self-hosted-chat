@@ -148,7 +148,7 @@ describe('selection bar: batch delete and forward', () => {
         <OverlayHost />
       </div>,
     );
-  const labels = () => [...screen.getByRole('dialog').querySelectorAll('button')].map((b) => b.textContent);
+  const labels = () => [...screen.getByRole('dialog').querySelectorAll('button')].map((b) => b.querySelector('.dlg-act-label')?.textContent ?? b.textContent);
 
   it('shows Forward N / Delete N / Cancel; both are disabled at N = 0; Cancel leaves the mode', async () => {
     startSelect(msg(1));

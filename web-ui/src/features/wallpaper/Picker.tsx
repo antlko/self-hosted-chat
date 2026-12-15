@@ -12,7 +12,6 @@ import { reducedMotion } from '../../ui/motion';
 import { lowFx } from '../../app/lowfx';
 import { animateAllowed } from './fx/loop';
 import { FX_PRESETS, MAX_DIM, NONE, STILL_PRESETS, isFxPreset, sameWallpaper, type Preset, type Wallpaper } from './model';
-import { ChatColorSection } from '../colors/ChatColorSection';
 import type { Loaded } from './store';
 import { clearLocal, isShareable, load, photoBytes, setLocal, share, sharePhoto, subscribe } from './sync';
 import { wp, type WpKey } from './strings';
@@ -221,8 +220,6 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
           <span>{wp('pattern')}</span>
         </label>
       </div>
-
-      <ChatColorSection chatId={chatId} />
 
       <div class="wp-ctl">
         <label class="wp-check">

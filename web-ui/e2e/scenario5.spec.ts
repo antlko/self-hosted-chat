@@ -19,7 +19,7 @@ test('5. group: admin removes a member; the removed member loses access', async 
   const row = a.page.locator('.member', { hasText: 'Bob' });
   await expect(row).toBeVisible();
   await row.getByRole('button', { name: 'Remove' }).click();
-  await row.getByRole('button', { name: 'Remove' }).first().click();
+  await a.page.getByRole('dialog', { name: /Remove .* from the group\?/ }).getByRole('button', { name: 'Remove' }).click();
   await expect(a.page.locator('.member', { hasText: 'Bob' })).toHaveCount(0);
   await a.page.getByRole('button', { name: 'Back' }).last().click();
   await send(a, 'after removal');

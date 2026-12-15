@@ -14,7 +14,7 @@ import { buildPackage, toJson } from './move/package';
 import { Engine } from './engine';
 import { FakeBackend } from './fake-backend.test-util';
 import { addPeer } from './peer.test-util';
-import { PROFILE_BG_IDS, SEASON_BG_IDS, decodeProfileBg, isKnownProfileBg } from './profilebg';
+import { LEGACY_SEASON_BG_IDS, PROFILE_BG_IDS, SEASON_BG_IDS, canonSeasonBg, decodeProfileBg, isKnownProfileBg, isSeasonBg, seasonOf } from './profilebg';
 import { enc } from './text';
 import { TestTimers } from './test-timers.test-util';
 
@@ -31,10 +31,14 @@ const dec = (o: unknown) => decodeBody(enc.encode(typeof o === 'string' ? o : JS
 const ctxOf = (e: Engine) => e.internals.ctx;
 
 describe('id table', () => {
-  it('is exactly the wallpaper presets plus c-<palette id> plus the four pf-<season> ids, each at most 16 characters, no duplicates', () => {
-    expect([...PROFILE_BG_IDS].sort()).toEqual([...PRESETS.map((p) => p.id), ...PALETTE.map((p) => `c-${p.id}`), ...SEASON_BG_IDS].sort());
-    expect(SEASON_BG_IDS).toEqual(['pf-autumn', 'pf-winter', 'pf-spring', 'pf-summer']);
-    expect(PROFILE_BG_IDS.slice(-4)).toEqual(SEASON_BG_IDS); // appended at the end, never reordered
+  it('is exactly the wallpaper presets plus c-<palette id> plus the four v1.12.0 pf-<season> ids plus the twelve pf-<season>-<n> ids, each at most 16 characters, no duplicates', () => {
+    expect([...PROFILE_BG_IDS].sort()).toEqual([...PRESETS.map((p) => p.id), ...PALETTE.map((p) => `c-${p.id}`), ...LEGACY_SEASON_BG_IDS, ...SEASON_BG_IDS].sort());
+    expect(LEGACY_SEASON_BG_IDS).toEqual(['pf-autumn', 'pf-winter', 'pf-spring', 'pf-summer']);
+    expect(SEASON_BG_IDS).toEqual([
+      'pf-autumn-1', 'pf-autumn-2', 'pf-autumn-3', 'pf-winter-1', 'pf-winter-2', 'pf-winter-3',
+      'pf-spring-1', 'pf-spring-2', 'pf-spring-3', 'pf-summer-1', 'pf-summer-2', 'pf-summer-3',
+    ]);
+    expect(PROFILE_BG_IDS.slice(-16)).toEqual([...LEGACY_SEASON_BG_IDS, ...SEASON_BG_IDS]); // appended at the end, never reordered
     expect(new Set(PROFILE_BG_IDS).size).toBe(PROFILE_BG_IDS.length);
     for (const id of PROFILE_BG_IDS) expect(id.length).toBeLessThanOrEqual(16);
   });
@@ -49,6 +53,13 @@ describe('decodeProfileBg (strict)', () => {
     ['season', 'pf-winter', 'pf-winter'],
     ['season', 'pf-spring', 'pf-spring'],
     ['season', 'pf-summer', 'pf-summer'],
+    ['season variation', 'pf-autumn-1', 'pf-autumn-1'],
+    ['season variation', 'pf-winter-2', 'pf-winter-2'],
+    ['season variation', 'pf-spring-3', 'pf-spring-3'],
+    ['season variation', 'pf-summer-3', 'pf-summer-3'],
+    ['a variation this build does not have', 'pf-winter-4', ''],
+    ['variation 0', 'pf-winter-0', ''],
+    ['a season-like id with a wrong separator', 'pf-winter_1', undefined],
     ['a season of a newer client', 'pf-monsoon', ''],
     ['empty = none / retracted', '', ''],
     ['well-formed but unknown (a newer client’s) = none', 'fx-future', ''],
@@ -69,6 +80,18 @@ describe('decodeProfileBg (strict)', () => {
     ['boolean', true, undefined],
   ];
   it.each(table)('%s', (_n, v, out) => expect(decodeProfileBg(v)).toBe(out));
+  it('seasonOf / canonSeasonBg: a bare season is variation 1; nothing else is a season', () => {
+    expect(seasonOf('pf-winter')).toEqual({ season: 'winter', n: 1 });
+    expect(seasonOf('pf-summer-3')).toEqual({ season: 'summer', n: 3 });
+    expect(canonSeasonBg('pf-spring')).toBe('pf-spring-1');
+    expect(canonSeasonBg('pf-spring-2')).toBe('pf-spring-2');
+    expect(canonSeasonBg('fx-snow')).toBe('fx-snow');
+    for (const v of ['pf-winter-4', 'pf-winter-0', 'pf-monsoon', 'pf-', 'fx-snow', '', 5, null, undefined, 'pf-winter-12', 'PF-WINTER']) {
+      expect(seasonOf(v)).toBeNull();
+      expect(isSeasonBg(v)).toBe(false);
+    }
+    for (const id of [...LEGACY_SEASON_BG_IDS, ...SEASON_BG_IDS]) expect(isSeasonBg(id)).toBe(true);
+  });
   it('isKnownProfileBg: only table members', () => {
     for (const id of PROFILE_BG_IDS) expect(isKnownProfileBg(id)).toBe(true);
     for (const v of ['', 'toString', '__proto__', 'hasOwnProperty', 'fx-future', 5, null, undefined]) expect(isKnownProfileBg(v)).toBe(false);

@@ -42,6 +42,8 @@
   --warn-bg: #fff4d6;
   --input-bg: #f1f3f5;
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --link: var(--accent); /* links in text and bubbles; the derived themes (features/themes) set their own */
+  --scrim: rgba(0, 0, 0, 0.5); /* the dimmed backdrop behind a dialog */
   /* motion (ADR-014): durations, easings. transform/opacity only; never animate width/height */
   --dur-xs: 120ms;
   --dur-fast: 160ms;
@@ -160,15 +162,15 @@ html[dir='rtl'] {
 /* glass menus: only where the browser can blur what is behind (otherwise the solid --panel stays) */
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   :root {
-    --menu-bg: rgba(255, 255, 255, 0.86);
+    --menu-bg: var(--menu-glass, rgba(255, 255, 255, 0.86)); /* --menu-glass: the panel colour at 86% (derived themes) */
     --menu-blur: blur(12px);
   }
   :root[data-theme='dark'] {
-    --menu-bg: rgba(31, 44, 58, 0.86);
+    --menu-bg: var(--menu-glass, rgba(31, 44, 58, 0.86));
   }
   @media (prefers-color-scheme: dark) {
     :root:not([data-theme]) {
-      --menu-bg: rgba(31, 44, 58, 0.86);
+      --menu-bg: var(--menu-glass, rgba(31, 44, 58, 0.86));
     }
   }
 }
@@ -215,7 +217,11 @@ button {
   touch-action: manipulation;
 }
 a {
-  color: var(--accent);
+  color: var(--link);
+}
+/* text selection in a derived theme (light, dark and system keep the browser's own) */
+:root[data-palette]:not([data-palette='light'], [data-palette='dark'], [data-palette='system']) ::selection {
+  background: var(--selection);
 }
 h1,
 h2,

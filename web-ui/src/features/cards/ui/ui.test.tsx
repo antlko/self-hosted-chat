@@ -1,9 +1,10 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setEngineForTests } from '../../../app/state';
 import type { ChatSummary, MessageView } from '../../../engine';
 import { setDict } from '../../../i18n';
 import en from '../../../i18n/en.json';
+import { OverlayHost, initOverlays, overlays } from '../../../ui/overlays';
 import { PollCard, placeMenu } from './PollCard';
 import { PollEditor } from './PollEditor';
 import { TodoCard } from './TodoCard';
@@ -325,12 +326,20 @@ describe('poll card', () => {
   it('the author closes the poll after a confirmation', async () => {
     sync.poll = pv({ canEnd: true });
     const m = msg('poll', body, { outgoing: true });
-    render(<PollCard msg={m} />);
+    initOverlays();
+    render(
+      <>
+        <PollCard msg={m} />
+        <OverlayHost />
+      </>,
+    );
     fireEvent.click(await screen.findByRole('button', { name: 'Poll actions' }));
     fireEvent.click(screen.getByRole('menuitem', { name: 'Close poll' }));
     expect(sync.endPoll).not.toHaveBeenCalled();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Close poll' }).at(-1)!);
+    const dlg = await screen.findByRole('dialog', { name: 'Close this poll?' });
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Close poll' }));
     await waitFor(() => expect(sync.endPoll).toHaveBeenCalled());
+    await waitFor(() => expect(overlays.value).toHaveLength(0));
   });
   it('multiple answers need the Vote button', async () => {
     sync.poll = pv({ multi: true });

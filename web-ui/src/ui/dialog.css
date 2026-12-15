@@ -1,0 +1,257 @@
+/* Shared confirmation / choice dialogs (ui/Dialog.tsx). Colours come from the palette variables only (tints are color-mix of --danger / --accent / --text-2). */
+.dlg {
+  --dlg-tone: var(--text-2);
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding: 24px 20px 12px;
+  text-align: center;
+}
+.dlg[data-tone='danger'] {
+  --dlg-tone: var(--danger);
+}
+.dlg[data-tone='accent'] {
+  --dlg-tone: var(--accent);
+}
+.dlg-grip {
+  display: none;
+}
+.dlg-badge {
+  align-self: center;
+  display: grid;
+  place-items: center;
+  inline-size: 56px;
+  block-size: 56px;
+  margin-block-end: 4px;
+  border-radius: 50%;
+  color: var(--dlg-tone);
+  background: color-mix(in srgb, var(--dlg-tone) 14%, transparent);
+}
+.dlg-badge .icon {
+  inline-size: 28px;
+  block-size: 28px;
+}
+.dlg-title {
+  margin: 0;
+  font-size: 19px;
+  line-height: 1.25;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.dlg-desc,
+.dlg-note {
+  margin: 0;
+  font-size: 14.5px;
+  line-height: 1.4;
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.dlg-note {
+  font-size: 13px;
+}
+.dlg-hint {
+  align-self: center;
+  padding: 3px 12px;
+  border-radius: var(--r-pill);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+  background: var(--hover);
+}
+.dlg-err {
+  margin: 0;
+  font-size: 14px;
+  color: var(--danger);
+}
+.dlg-acts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-block-start: 8px;
+}
+.dlg-act {
+  --act-tone: var(--text-2);
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  inline-size: 100%;
+  min-block-size: 60px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: var(--input-bg);
+  color: var(--text);
+  text-align: start;
+  cursor: pointer;
+  transition: background-color var(--dur-fast), transform var(--dur-xs) var(--ease-out);
+}
+.dlg-act[data-tone='danger'] {
+  --act-tone: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+.dlg-act[data-tone='accent'] {
+  --act-tone: var(--accent);
+  background: var(--accent-soft);
+}
+.dlg-act-ico {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 50%;
+  color: var(--act-tone);
+  background: color-mix(in srgb, var(--act-tone) 16%, transparent);
+}
+.dlg-act-ico .icon {
+  inline-size: 20px;
+  block-size: 20px;
+}
+.dlg-act-txt {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  gap: 1px;
+}
+.dlg-act-label {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+.dlg-act[data-tone='danger'] .dlg-act-label {
+  color: var(--danger);
+}
+.dlg-act-sub {
+  font-size: 13px;
+  line-height: 1.3;
+  color: var(--text-2);
+}
+.dlg-act:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--act-tone) 16%, var(--input-bg));
+}
+.dlg-act:active:not(:disabled) {
+  transform: scale(0.985);
+  background: color-mix(in srgb, var(--act-tone) 22%, var(--input-bg));
+}
+.dlg-act:disabled,
+.dlg-cancel:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.dlg-cancel {
+  min-block-size: 48px;
+  margin-block-start: 2px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--dur-fast);
+}
+.dlg-cancel:hover:not(:disabled) {
+  background: var(--hover);
+}
+.dlg-cancel:active:not(:disabled) {
+  background: var(--accent-soft);
+}
+.dlg-act:focus-visible,
+.dlg-cancel:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* the card around a .dlg: no extra padding of the legacy frames, smooth enter on desktop */
+.dlg-card:has(.dlg) {
+  inline-size: min(100%, 380px);
+  overflow-x: hidden;
+  animation: dlg-pop var(--dur-fast) var(--ease-out) both;
+}
+@keyframes dlg-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+}
+@keyframes dlg-fade {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes dlg-sheet-in {
+  from {
+    transform: translateY(100%);
+  }
+}
+/* exit: the host clones the closing layer (ui/overlays.tsx leaveGhost) and fades / slides the copy out; the copy is inert and not announced */
+.dlg-ghost {
+  pointer-events: none;
+  animation: dlg-fade-out var(--dur-xs) var(--ease-in) forwards;
+}
+.dlg-ghost .dlg-card {
+  animation: dlg-pop-out var(--dur-xs) var(--ease-in) forwards !important;
+}
+@keyframes dlg-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+@keyframes dlg-pop-out {
+  to {
+    transform: scale(0.96);
+  }
+}
+@keyframes dlg-sheet-out {
+  to {
+    transform: translateY(100%);
+  }
+}
+
+/* phones: a bottom sheet with a drag handle and the safe-area padding */
+@media (max-width: 600px) {
+  .overlay.dialog:has(.dlg) {
+    place-items: end center;
+    padding: 0;
+    animation: dlg-fade var(--dur-fast) var(--ease-out) both;
+  }
+  .dlg-card:has(.dlg) {
+    inline-size: 100%;
+    max-inline-size: 520px;
+    border-end-start-radius: 0;
+    border-end-end-radius: 0;
+    border-start-start-radius: 22px;
+    border-start-end-radius: 22px;
+    animation: dlg-sheet-in var(--dur) var(--ease-out) both;
+  }
+  .dlg {
+    padding: 8px 16px calc(12px + var(--safe-b));
+  }
+  .dlg-grip {
+    display: block;
+    align-self: center;
+    inline-size: 36px;
+    block-size: 4px;
+    margin-block-end: 10px;
+    border-radius: 2px;
+    background: var(--line);
+  }
+  .dlg-ghost .dlg-card {
+    animation: dlg-sheet-out var(--dur-exit) var(--ease-in) forwards !important;
+  }
+  .dlg-ghost {
+    animation: dlg-fade-out var(--dur-exit) var(--ease-in) forwards;
+  }
+}
+
+/* reduced motion: the card only fades in (no travel), no exit copy (ui/overlays.tsx) */
+@media (prefers-reduced-motion: reduce) {
+  .dlg-card:has(.dlg) {
+    animation-name: dlg-fade;
+  }
+  .dlg-act:active:not(:disabled) {
+    transform: none;
+  }
+}

@@ -178,7 +178,7 @@ test('poll: vote, change the vote, take it back, close', async ({ browser, stack
   await expect(poll(b).getByRole('menuitem', { name: 'Close poll' })).toHaveCount(0);
   await b.page.keyboard.press('Escape');
   await menu(poll(a), 'Close poll');
-  await poll(a).getByRole('alertdialog').getByRole('button', { name: 'Close poll' }).click();
+  await a.page.getByRole('dialog', { name: 'Close this poll?' }).getByRole('button', { name: 'Close poll' }).click();
   await expect(poll(a)).toContainText('Poll closed');
   await expect(poll(b)).toContainText('Poll closed', { timeout: 30_000 });
   await expect(poll(b).getByRole('button', { name: 'Poll actions' })).toHaveCount(0);

@@ -3,6 +3,7 @@ import type { ComponentChildren } from 'preact';
 import { useEffect, useRef } from 'preact/hooks';
 import { onLock } from '../app/lockCleanup';
 import { t } from '../i18n';
+import { reducedMotion } from './motion';
 
 /**
  * Host for layers: full-screen ones (call screen, media viewer) and `kind: 'dialog'` cards (confirmations, pickers). Each layer: role=dialog aria-modal, focus trap, Escape closes,
@@ -92,14 +93,36 @@ function onWindowKey(e: KeyboardEvent): void {
   closeLayer(top);
 }
 
+/** A closing shared dialog (ui/Dialog.tsx) animates out: a static, inert copy of the layer fades / slides away while the real one is already gone. Not under reduced motion. */
+function leaveGhost(el: HTMLElement | null): void {
+  if (!el || !el.classList.contains('dialog') || !el.querySelector('.dlg') || typeof matchMedia !== 'function' || reducedMotion()) return;
+  const copy = el.cloneNode(true) as HTMLElement;
+  copy.removeAttribute('role');
+  copy.removeAttribute('aria-label');
+  copy.setAttribute('aria-hidden', 'true');
+  copy.removeAttribute('tabindex');
+  copy.style.animation = 'none';
+  copy.querySelectorAll<HTMLElement>('button,[tabindex]').forEach((b) => b.setAttribute('tabindex', '-1'));
+  const host = document.createElement('div');
+  host.className = 'overlay-host dlg-ghost';
+  host.setAttribute('inert', '');
+  host.appendChild(copy);
+  document.body.appendChild(host);
+  setTimeout(() => host.remove(), 260);
+}
+
 function Layer({ o, top }: { o: Overlay; top: boolean }) {
   const ref = useRef<HTMLDivElement>(null);
   const close = () => closeLayer(o);
   const downOnBackdrop = useRef(false); // a text selection that is dragged out of the card and released on the backdrop must not close it
   useEffect(() => {
     const prev = document.activeElement as HTMLElement | null;
-    ref.current?.focus({ preventScroll: true });
-    return () => prev?.focus?.({ preventScroll: true });
+    const el = ref.current;
+    el?.focus({ preventScroll: true });
+    return () => {
+      leaveGhost(el);
+      prev?.focus?.({ preventScroll: true });
+    };
   }, []);
   return (
     <div

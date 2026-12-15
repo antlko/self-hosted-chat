@@ -2,6 +2,9 @@ import { drawerOpen } from '../../app/drawer';
 import { lang } from '../../i18n';
 import { isBusy } from '../../pwa/busy';
 import { applyUpdate, updateReady, updateStale } from '../../pwa/register';
+import { Dialog, DialogAction } from '../../ui/Dialog';
+import { ds } from '../../ui/dialogStrings';
+import { IconRefresh } from '../../ui/Icons';
 import { openOverlay } from '../../ui/overlays';
 
 const S = {
@@ -59,31 +62,30 @@ export function openUpdateDialog(onLater: () => void): void {
     label: title,
     onClose: () => applied || onLater(),
     render: (close) => (
-      <div class="erase-dialog">
-        <div class="card">
-          <h3>{title}</h3>
-          <p>{text}</p>
-          <div class="stack">
-            <button
-              type="button"
-              class="btn primary"
-              onClick={() => {
-                applied = true;
-                void applyUpdate().then((r) => {
-                  if (r === 'started') return; // reloading
-                  applied = false;
-                  close();
-                });
-              }}
-            >
-              {go}
-            </button>
-            <button type="button" class="btn secondary" onClick={close}>
-              {later}
-            </button>
-          </div>
-        </div>
-      </div>
+      <Dialog
+        tone="accent"
+        icon={<IconRefresh />}
+        title={title}
+        description={text}
+        cancelLabel={later}
+        focus="first"
+        onCancel={close}
+      >
+        <DialogAction
+          tone="accent"
+          icon={<IconRefresh />}
+          label={go}
+          sub={ds('updateSub')}
+          onClick={() => {
+            applied = true;
+            void applyUpdate().then((r) => {
+              if (r === 'started') return; // reloading
+              applied = false;
+              close();
+            });
+          }}
+        />
+      </Dialog>
     ),
   });
 }

@@ -3,17 +3,13 @@ import { avatarSrc, useOwnProfile } from '../../app/profile';
 import { engine } from '../../app/state';
 import { toast } from '../../app/toast';
 import { Avatar } from '../../ui/Avatar';
+import { Dialog, DialogAction } from '../../ui/Dialog';
+import { IconImage, IconPalette, IconTrash } from '../../ui/Icons';
 import { Lazy } from '../../ui/Lazy';
 import { openOverlay } from '../../ui/overlays';
 import { cc } from '../colors/strings';
+import { IconCamera } from './icons';
 import { ph } from './strings';
-
-const IconCamera = () => (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
-    <path d="M4 8h3l2-3h6l2 3h3v11H4z" />
-    <circle cx="12" cy="13" r="3.5" />
-  </svg>
-);
 
 /** Opens the (lazy) crop editor for a picked file in an overlay. The editor decodes, validates and reports problems itself. */
 export function openPhotoEditor(file: Blob, chatId?: string): void {
@@ -47,9 +43,64 @@ export async function removePhoto(): Promise<void> {
   }
 }
 
+/** Opens the "Edit photo" sheet (a bottom sheet on phones, a card on desktop): choose, colour photo, remove (only when there is a photo). */
+function openPhotoSheet(has: boolean, name: string, pick: () => void, opener: HTMLElement | null): void {
+  let next: (() => void) | null = null;
+  openOverlay({
+    id: 'photo-sheet',
+    kind: 'dialog',
+    label: ph('edit'),
+    onClose: () => {
+      // a following layer must wait for this one's history entry to pop
+      const f = next;
+      next = null;
+      if (f) f();
+      else setTimeout(() => opener?.isConnected && opener.focus({ preventScroll: true }), 0);
+    },
+    render: (close) => (
+      <Dialog tone="accent" icon={<IconCamera class="icon" />} title={ph('edit')} focus="first" onCancel={close}>
+        <DialogAction
+          tone="accent"
+          icon={<IconImage />}
+          label={ph('choose')}
+          sub={ph('chooseSub')}
+          testId="photo-choose"
+          onClick={() => {
+            pick(); // inside the tap: the browser only opens the picker for a user gesture
+            close();
+          }}
+        />
+        <DialogAction
+          tone="accent"
+          icon={<IconPalette />}
+          label={cc('photoColors')}
+          sub={ph('colourSub')}
+          testId="photo-colors"
+          onClick={() => {
+            next = () => openPresetPhotoEditor(name);
+            close();
+          }}
+        />
+        {has && (
+          <DialogAction
+            tone="danger"
+            icon={<IconTrash />}
+            label={ph('remove')}
+            testId="photo-remove"
+            onClick={() => {
+              next = () => void removePhoto();
+              close();
+            }}
+          />
+        )}
+      </Dialog>
+    ),
+  });
+}
+
 /**
- * The own photo as a tappable avatar (opens the system picker: gallery/camera on phones) with a small camera badge.
- * `actions`: also show the text buttons "Change photo" / "Remove photo" (Settings).
+ * The own photo as a tappable avatar with a small camera badge. By default a tap opens the system picker (gallery/camera on phones; the side menu).
+ * `actions` (Settings): a tap opens the "Edit photo" sheet instead, where choosing, a colour photo and removing live as icon rows.
  */
 export function PhotoControl({ size, actions }: { size: number; actions?: boolean }) {
   const p = useOwnProfile();
@@ -57,10 +108,17 @@ export function PhotoControl({ size, actions }: { size: number; actions?: boolea
   const has = !!p?.avatar;
   const pick = (): void => input.current?.click();
   const avatar = (
-    <button type="button" class="photo-btn" aria-label={ph(has ? 'change' : 'add')} onClick={pick}>
+    <button
+      type="button"
+      class="photo-btn"
+      aria-label={actions ? ph('edit') : ph(has ? 'change' : 'add')}
+      aria-haspopup={actions ? 'dialog' : undefined}
+      data-testid={actions ? 'photo-edit' : undefined}
+      onClick={(e) => (actions ? openPhotoSheet(has, p?.name ?? '', pick, e.currentTarget) : pick())}
+    >
       <Avatar id={engine.me.userId} name={p?.name} size={size} src={avatarSrc(engine.me.userId, p?.avatar)} />
       <span class="photo-badge" aria-hidden="true">
-        <IconCamera />
+        <IconCamera width={14} height={14} />
       </span>
     </button>
   );
@@ -81,32 +139,10 @@ export function PhotoControl({ size, actions }: { size: number; actions?: boolea
       }}
     />
   );
-  if (!actions) {
-    return (
-      <>
-        {avatar}
-        {file}
-      </>
-    );
-  }
   return (
-    <div class="photo-row">
+    <>
       {avatar}
       {file}
-      <div class="stack">
-        <button type="button" class="btn secondary small" onClick={pick}>
-          {ph(has ? 'change' : 'add')}
-        </button>
-        <button type="button" class="btn secondary small" data-testid="photo-colors" onClick={() => openPresetPhotoEditor(p?.name ?? '')}>
-          {cc('photoColors')}
-        </button>
-        {has && (
-          <button type="button" class="btn secondary small" onClick={() => void removePhoto()}>
-            {ph('remove')}
-          </button>
-        )}
-        <p class="set-hint">{ph('visible')}</p>
-      </div>
-    </div>
+    </>
   );
 }

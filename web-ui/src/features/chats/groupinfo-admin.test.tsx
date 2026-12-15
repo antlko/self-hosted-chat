@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/preact';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { chats, setEngineForTests } from '../../app/state';
 import type { ChatSummary, Engine, MemberView } from '../../engine';
@@ -7,6 +7,7 @@ import en from '../../i18n/en.json';
 import ru from '../../i18n/ru.json';
 import uk from '../../i18n/uk.json';
 import { GroupPhotoNote } from '../messages/GroupPhotoNote';
+import { OverlayHost, initOverlays } from '../../ui/overlays';
 import { GroupInfo } from './GroupInfo';
 import { previewOf } from './ChatRow';
 
@@ -48,14 +49,22 @@ describe('group info: admin actions', () => {
 
   it('cancel leaves everything as it was; the old Remove flow still works', async () => {
     chats.value = [mk('admin', [member('bob')])];
-    render(<GroupInfo chatId="c" />);
+    initOverlays();
+    render(
+      <>
+        <GroupInfo chatId="c" />
+        <OverlayHost />
+      </>,
+    );
     const bob = document.querySelector<HTMLElement>('[data-user="bob"]')!;
     fireEvent.click(bob.querySelector('[data-testid="role-btn"]')!);
     fireEvent.click(screen.getAllByText('Cancel')[0]!);
     expect(setMemberRole).not.toHaveBeenCalled();
     expect(bob.querySelector('[data-testid="role-confirm"]')).toBeNull();
     fireEvent.click(screen.getByText('Remove'));
-    fireEvent.click(screen.getAllByText('Remove').find((b) => b.className.includes('danger small'))!);
+    const dlg = await screen.findByRole('dialog', { name: /Remove .* from the group\?/ }); // the shared confirmation dialog
+    expect(removeMember).not.toHaveBeenCalled();
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(removeMember).toHaveBeenCalledWith('c', 'bob'));
   });
 

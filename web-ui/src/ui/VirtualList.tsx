@@ -27,6 +27,8 @@ export interface VListViewport {
   first: number;
   last: number;
   scrollTop: number;
+  /** Pixels between the end of the content and the bottom of the viewport (0 = scrolled to the very bottom). */
+  gap: number;
 }
 export interface VListProps<T> {
   items: T[];
@@ -161,7 +163,7 @@ export function VirtualList<T>(props: VListProps<T>) {
     const { first, last } = visible(el);
     const f = first ? (s.index.get(first.dataset.k!) ?? 0) : 0;
     const l = last ? (s.index.get(last.dataset.k!) ?? f) : f;
-    return { atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < AT_BOTTOM_PX, first: f, last: l, scrollTop: el.scrollTop };
+    return { atBottom: el.scrollHeight - el.scrollTop - el.clientHeight < AT_BOTTOM_PX, first: f, last: l, scrollTop: el.scrollTop, gap: Math.max(0, el.scrollHeight - el.scrollTop - el.clientHeight) };
   }
 
   /** User scroll: ONE pill that stays on and swaps its text; it shows the day of the last header at / above the top edge (binary search over the live header list), hidden only above the first separator. */

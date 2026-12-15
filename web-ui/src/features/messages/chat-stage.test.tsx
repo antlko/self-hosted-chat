@@ -30,7 +30,25 @@ describe('chat stage', () => {
     expect(stage).toBeTruthy();
     await waitFor(() => expect(stage.firstElementChild?.classList.contains('wp')).toBe(true));
     expect(stage.querySelector(':scope > .chat-body')).toBeTruthy();
-    expect(stage.querySelector(':scope > .composer')).toBeTruthy();
+    expect(stage.querySelector(':scope > .composer-zone > .composer')).toBeTruthy();
     expect(container.querySelector('header')!.closest('.chat-stage')).toBeNull();
+  });
+
+  it('a list that opens at the bottom marks the stage data-at-bottom before any scroll, and drops it on unmount', async () => {
+    setDict(en, 'en');
+    chats.value = [chat];
+    setEngineForTests({
+      me: { userId: 'u1', deviceId: 'd' },
+      setOpenChat: vi.fn(),
+      loadLatest: async () => ({ messages: [], hasMore: false }),
+      loadBefore: async () => ({ messages: [], hasMore: false }),
+      presenceOf: () => undefined,
+      subscribe: () => () => undefined,
+    } as unknown as Engine);
+    const { container, unmount } = render(<ChatView chatId="c" active />);
+    const stage = container.querySelector('.chat-stage')!;
+    await waitFor(() => expect(stage.hasAttribute('data-at-bottom')).toBe(true));
+    unmount();
+    await waitFor(() => expect(stage.hasAttribute('data-at-bottom')).toBe(false));
   });
 });

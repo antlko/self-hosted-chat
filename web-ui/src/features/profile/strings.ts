@@ -3,6 +3,10 @@ import { lang } from '../../i18n';
 /** Strings of the profile photo feature, kept with the feature (shared dictionaries untouched). */
 export const photoStrings = {
   en: {
+    edit: 'Edit photo',
+    choose: 'Choose photo',
+    chooseSub: 'From your gallery or camera',
+    colourSub: 'A colour with your initials',
     change: 'Change photo',
     add: 'Add photo',
     remove: 'Remove photo',
@@ -26,6 +30,10 @@ export const photoStrings = {
     groupHint: 'Everyone in the group sees this photo. Only admins can change it.',
   },
   ru: {
+    edit: 'Фото профиля',
+    choose: 'Выбрать фото',
+    chooseSub: 'Из галереи или с камеры',
+    colourSub: 'Цвет с вашими инициалами',
     change: 'Изменить фото',
     add: 'Добавить фото',
     remove: 'Удалить фото',
@@ -49,6 +57,10 @@ export const photoStrings = {
     groupHint: 'Это фото видят все участники группы. Менять его могут только админы.',
   },
   uk: {
+    edit: 'Фото профілю',
+    choose: 'Обрати фото',
+    chooseSub: 'З галереї або з камери',
+    colourSub: 'Колір з вашими ініціалами',
     change: 'Змінити фото',
     add: 'Додати фото',
     remove: 'Видалити фото',

@@ -100,7 +100,8 @@ test('set a photo from the side menu: peer sees it in the list and header; EXIF 
   await a.page.keyboard.press('Escape');
   await expect(menu(a.page)).toHaveCount(0);
   await openSettingsFromMenu(a.page);
-  await a.page.getByRole('button', { name: 'Remove photo' }).click();
+  await a.page.getByRole('button', { name: 'Edit photo' }).click(); // the avatar opens the sheet: Choose / Colour photo / Remove
+  await a.page.getByRole('dialog', { name: 'Edit photo' }).getByRole('button', { name: 'Remove photo' }).click();
   await expect(a.page.locator('.toast', { hasText: 'Photo removed' })).toBeVisible();
   await expect(b.page.locator('.chat-bar .who img.avatar-img')).toHaveCount(0, { timeout: 20_000 });
   if (mobile) await expect(b.page.locator('.chatlist .row', { hasText: 'Alice' }).locator('img')).toHaveCount(0, { timeout: 20_000 }); // phones: Bob is on the list, the removal arrives live
@@ -141,14 +142,18 @@ test('editor: keyboard, bad files are refused calmly, Cancel sends nothing; 320 
   await editor(p).getByRole('slider', { name: 'Zoom' }).fill('2');
   await editor(p).getByRole('button', { name: 'Cancel' }).click();
   await expect(editor(p)).toHaveCount(0);
-  await expect(p.getByRole('button', { name: 'Remove photo' })).toHaveCount(0);
+  await p.getByRole('button', { name: 'Edit photo' }).click();
+  await expect(p.getByRole('dialog', { name: 'Edit photo' }).getByRole('button', { name: 'Choose photo' })).toBeVisible();
+  await expect(p.getByRole('button', { name: 'Remove photo' })).toHaveCount(0); // no photo yet: nothing to remove
+  await p.keyboard.press('Escape');
+  await expect(p.getByRole('dialog', { name: 'Edit photo' })).toHaveCount(0);
 
   // save with the keyboard only (Tab order: crop area -> zoom -> Save)
   await input.setInputFiles(await makePhoto(p, false));
   await expect(editor(p).locator('canvas')).toBeVisible();
   await editor(p).getByRole('button', { name: 'Save' }).focus();
   await p.keyboard.press('Enter');
-  await expect(p.getByRole('button', { name: 'Remove photo' })).toBeVisible();
+  await expect(p.locator('.profile img.avatar-img')).toBeVisible();
   // Bob (also 320 px): the photo arrives live in the open chat first (so it is stored before his page is reloaded), then it shows in his list
   await expect(b.page.locator('.chat-bar .who img.avatar-img')).toBeVisible({ timeout: 20_000 });
   await b.page.goto('/');
@@ -163,7 +168,7 @@ test('dark theme: the photo editor and avatars render', async ({ browser, stack 
   await p.getByTestId('photo-input').setInputFiles(await makePhoto(p, false));
   await expect(editor(p).locator('canvas')).toBeVisible();
   await editor(p).getByRole('button', { name: 'Save' }).click();
-  await expect(p.getByRole('button', { name: 'Remove photo' })).toBeVisible();
+  await expect(p.locator('.profile img.avatar-img')).toBeVisible();
   await expect(p.locator('.toast', { hasText: 'Photo updated' })).toBeVisible(); // saved and sent: nothing is still loading when the page is left
   await p.goto('/');
   await expect(p.getByRole('button', { name: 'Open menu' })).toBeVisible();

@@ -9,10 +9,10 @@ import { onLock } from '../../app/lockCleanup';
 import { engine } from '../../app/state';
 import type { ChatSummary } from '../../engine';
 import { EngineError } from '../../engine';
-import { t } from '../../i18n';
 import '../messages/menu.css';
 import { MenuScrim, type Rect } from '../../ui/MenuScrim';
 import { usePresence } from '../../ui/motion';
+import { Dialog, DialogAction } from '../../ui/Dialog';
 import { openOverlay } from '../../ui/overlays';
 import { archiveChat, unarchiveChat } from './archive';
 import { ar } from './archiveStrings';
@@ -109,11 +109,6 @@ export function openDeleteChatDialog(chat: ChatSummary, opener: HTMLElement | nu
 export function DeleteChatDialog({ chatId, active, close }: { chatId: string; active: boolean; close: () => void }) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const id = setTimeout(() => cancel.current?.focus(), 0); // after the overlay layer took focus
-    return () => clearTimeout(id);
-  }, []);
   const run = async () => {
     setBusy(true);
     setErr(null);
@@ -130,25 +125,17 @@ export function DeleteChatDialog({ chatId, active, close }: { chatId: string; ac
     setBusy(false);
   };
   return (
-    <div class="erase-dialog">
-      <div class="card">
-        <h3>{active ? ar('delTitleActive') : ar('delTitleClosed')}</h3>
-        <p>{active ? ar('delBodyActive') : ar('delBodyClosed')}</p>
-        {err && (
-          <p class="error" role="alert">
-            {err}
-          </p>
-        )}
-        <div class="stack">
-          <button type="button" class="btn danger" disabled={busy} onClick={() => void run()}>
-            {active ? ar('delOkActive') : ar('delOkClosed')}
-          </button>
-          <button ref={cancel} type="button" class="btn secondary" disabled={busy} onClick={close}>
-            {t('common.cancel')}
-          </button>
-        </div>
-      </div>
-    </div>
+    <Dialog
+      tone="danger"
+      icon={<IconTrash />}
+      title={active ? ar('delTitleActive') : ar('delTitleClosed')}
+      description={active ? ar('delBodyActive') : ar('delBodyClosed')}
+      error={err}
+      busy={busy}
+      onCancel={close}
+    >
+      <DialogAction tone="danger" icon={<IconTrash />} label={active ? ar('delOkActive') : ar('delOkClosed')} disabled={busy} onClick={() => void run()} />
+    </Dialog>
   );
 }
 

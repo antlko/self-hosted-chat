@@ -7,7 +7,9 @@ import { engine } from '../../app/state';
 import { toast } from '../../app/toast';
 import { type MessageView, PINNABLE, REACTIONS, mediaIdsOf } from '../../engine';
 import { t } from '../../i18n';
-import { IconCopy, IconForward, IconPin, IconReply, IconSelect, IconTrash, IconUnpin } from '../../ui/Icons';
+import { Dialog, DialogAction } from '../../ui/Dialog';
+import { ds } from '../../ui/dialogStrings';
+import { IconCopy, IconEyeOff, IconForward, IconPin, IconReply, IconSelect, IconTrash, IconUnpin } from '../../ui/Icons';
 import { MenuScrim } from '../../ui/MenuScrim';
 import { usePresence } from '../../ui/motion';
 import { openOverlay } from '../../ui/overlays';
@@ -73,11 +75,6 @@ export function openDeleteDialog(msgs: MessageView | MessageView[], opener: HTML
 
 export function DeleteDialog({ msgs, everyone, close, onDone }: { msgs: MessageView[]; everyone: boolean; close: () => void; onDone?: () => void }) {
   const [busy, setBusy] = useState(false);
-  const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const id = setTimeout(() => cancel.current?.focus(), 0); // after the overlay layer took focus
-    return () => clearTimeout(id);
-  }, []);
   const run = async (forEveryone: boolean) => {
     setBusy(true);
     try {
@@ -94,31 +91,28 @@ export function DeleteDialog({ msgs, everyone, close, onDone }: { msgs: MessageV
       setBusy(false);
     }
   };
+  const many = msgs.length > 1;
+  const hasMedia = everyone && msgs.some((m) => mediaIdsOf(m.body).length > 0);
   return (
-    <div class="erase-dialog">
-      <div class="card">
-        <h3>{msgs.length > 1 ? ms('delTitleN', { n: msgs.length }) : t('msg.del.title')}</h3>
-        <div class="stack">
-          {everyone ? (
-            <>
-              <button type="button" class="btn danger" disabled={busy} onClick={() => void run(true)}>
-                {t('msg.del.everyone')}
-              </button>
-              <button type="button" class="btn secondary" disabled={busy} onClick={() => void run(false)}>
-                {t('msg.del.onlyMe')}
-              </button>
-            </>
-          ) : (
-            <button type="button" class="btn danger" disabled={busy} onClick={() => void run(false)}>
-              {t('msg.del.me')}
-            </button>
-          )}
-          <button ref={cancel} type="button" class="btn secondary" disabled={busy} onClick={close}>
-            {t('common.cancel')}
-          </button>
-        </div>
-      </div>
-    </div>
+    <Dialog
+      tone="danger"
+      icon={<IconTrash />}
+      title={many ? ms('delTitleN', { n: msgs.length }) : t('msg.del.title')}
+      description={everyone ? ds(many ? 'delDescEveryoneN' : 'delDescEveryone') : ds(many ? 'delDescMeN' : 'delDescMe')}
+      hint={many ? ds('selected', { n: msgs.length }) : undefined}
+      note={hasMedia ? ds('delMedia') : undefined}
+      busy={busy}
+      onCancel={close}
+    >
+      {everyone ? (
+        <>
+          <DialogAction tone="danger" icon={<IconTrash />} label={t('msg.del.everyone')} sub={ds('delEveryoneSub')} disabled={busy} onClick={() => void run(true)} />
+          <DialogAction icon={<IconEyeOff />} label={t('msg.del.onlyMe')} sub={ds('delOnlyMeSub')} disabled={busy} onClick={() => void run(false)} />
+        </>
+      ) : (
+        <DialogAction tone="danger" icon={<IconEyeOff />} label={t('msg.del.me')} sub={ds('delMeSub')} disabled={busy} onClick={() => void run(false)} />
+      )}
+    </Dialog>
   );
 }
 

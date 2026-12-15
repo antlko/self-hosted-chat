@@ -33,6 +33,22 @@ const open = () => {
   );
 };
 
+describe('Settings: profile card', () => {
+  it('shows the fingerprint as a copyable chip with a label, and an Edit background button', async () => {
+    const copy = vi.fn(async () => undefined);
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: copy }, configurable: true });
+    open();
+    const chip = screen.getByRole('button', { name: 'Copy fingerprint' });
+    expect(chip.textContent).toContain('Fingerprint');
+    expect(chip.textContent).toContain('abab abab abab abab');
+    fireEvent.click(chip);
+    await waitFor(() => expect(copy).toHaveBeenCalledWith('ab'.repeat(16)));
+    expect(screen.getByRole('button', { name: 'Edit background' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Edit photo' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Colour photo' })).toBeNull(); // folded into the sheet
+  });
+});
+
 describe('Settings: Account group', () => {
   it('"Sign out of this device" keeps the erase dialog (Cancel is the default) and erases', async () => {
     open();
@@ -42,6 +58,7 @@ describe('Settings: Account group', () => {
     const dlg = await screen.findByRole('dialog', { name: 'Sign out of this device' });
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancel' })));
     expect(dlg.textContent).toContain('Your account stays on the server');
+    expect(dlg.querySelector('.dlg')).toBeTruthy(); // the shared dialog look, not the legacy frame
     fireEvent.click(screen.getByRole('button', { name: /^Sign out$/ }));
     expect(erase.eraseThisDevice).toHaveBeenCalledTimes(1);
   });

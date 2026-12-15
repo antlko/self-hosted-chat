@@ -8,7 +8,9 @@ import { plural, t } from '../../i18n';
 import { Avatar } from '../../ui/Avatar';
 import { PresenceAvatar } from '../../ui/PresenceAvatar';
 import { usePresenceText } from '../messages/usePresenceText';
-import { IconChevron, IconShield, IconUsers } from '../../ui/Icons';
+import { ds } from '../../ui/dialogStrings';
+import { openConfirm } from '../../ui/confirm';
+import { IconChevron, IconLogout, IconShield, IconUserMinus, IconUsers } from '../../ui/Icons';
 import { Screen } from '../../ui/Screen';
 import { archiveChat, unarchiveChat } from './archive';
 import { ar } from './archiveStrings';
@@ -39,7 +41,7 @@ function TrustBadge({ m }: { m: MemberView }) {
 
 export function GroupInfo({ chatId }: { chatId: string }) {
   const chat = chats.value.find((c) => c.chatId === chatId);
-  const [confirm, setConfirm] = useState<string | null>(null); // 'leave' | userId (remove) | 'role:' + userId (make / remove admin)
+  const [confirm, setConfirm] = useState<string | null>(null); // 'role:' + userId (make / remove admin)
   const photoInput = useRef<HTMLInputElement>(null);
   const own = useOwnProfile();
   const peerId = chat && chat.kind === 'direct' && chat.state === 'active' ? chat.members.find((m) => !m.self && !m.left)?.userId : undefined;
@@ -163,20 +165,24 @@ export function GroupInfo({ chatId }: { chatId: string }) {
                     {m.role === 'admin' ? t('info.removeAdmin') : t('info.makeAdmin')}
                   </button>
                 )}
-                {confirm === m.userId ? (
-                  <span class="confirm">
-                    <button type="button" class="btn danger small" onClick={() => void guard(async () => { await engine.removeMember(chatId, m.userId); setConfirm(null); })}>
-                      {t('info.remove')}
-                    </button>
-                    <button type="button" class="btn text small" onClick={() => setConfirm(null)}>
-                      {t('common.cancel')}
-                    </button>
-                  </span>
-                ) : (
-                  <button type="button" class="btn text small danger-text" onClick={() => setConfirm(m.userId)}>
-                    {t('info.remove')}
-                  </button>
-                )}
+                <button
+                  type="button"
+                  class="btn text small danger-text"
+                  onClick={(e) =>
+                    openConfirm({
+                      id: 'remove-member',
+                      title: ds('removeTitle', { name: memberName(m) }),
+                      description: ds('removeDesc', { name: memberName(m) }),
+                      icon: <IconUserMinus />,
+                      action: t('info.remove'),
+                      opener: e.currentTarget as HTMLElement,
+                      run: () => engine.removeMember(chatId, m.userId),
+                      errorText: t('on.err.generic'),
+                    })
+                  }
+                >
+                  {t('info.remove')}
+                </button>
               </span>
             )}
           </li>
@@ -195,29 +201,26 @@ export function GroupInfo({ chatId }: { chatId: string }) {
       </div>
       {chat.state === 'active' && (
         <div class="leave">
-          {confirm === 'leave' ? (
-            <span class="confirm">
-              <button
-                type="button"
-                class="btn danger"
-                onClick={() =>
-                  void guard(async () => {
-                    await engine.leaveChat(chatId);
-                    navigate('/', { replace: true });
-                  })
-                }
-              >
-                {t('info.leaveConfirm')}
-              </button>
-              <button type="button" class="btn text" onClick={() => setConfirm(null)}>
-                {t('common.cancel')}
-              </button>
-            </span>
-          ) : (
-            <button type="button" class="btn text danger-text" onClick={() => setConfirm('leave')}>
-              {t('info.leave')}
-            </button>
-          )}
+          <button
+            type="button"
+            class="btn text danger-text"
+            onClick={(e) =>
+              openConfirm({
+                id: 'leave-chat',
+                title: ds('leaveTitle'),
+                description: ds('leaveDesc'),
+                icon: <IconLogout />,
+                action: t('info.leaveConfirm'),
+                sub: ds('leaveSub'),
+                opener: e.currentTarget as HTMLElement,
+                run: () => engine.leaveChat(chatId),
+                after: () => navigate('/', { replace: true }),
+                errorText: t('on.err.generic'),
+              })
+            }
+          >
+            {t('info.leave')}
+          </button>
         </div>
       )}
     </Screen>

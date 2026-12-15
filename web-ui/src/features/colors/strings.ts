@@ -3,12 +3,7 @@ import { lang } from '../../i18n';
 /** Strings of the colour feature, kept with the feature (shared dictionaries untouched). */
 export const ccStrings = {
   en: {
-    chatTitle: 'Chat colour',
-    chatHint: 'Tints your messages, buttons and this chat in the list. Only you see it; nothing is sent.',
-    listTitle: 'Chat list colour',
-    listHint: 'The colour behind your chat list. Only on this device.',
     none: 'Default colour',
-    saveFailed: 'Could not save the colour.',
     photoColors: 'Colour photo',
     photoColorsTitle: 'Photo from a colour',
     photoColorsHint: 'Pick a colour; the photo shows the initials on it.',
@@ -32,12 +27,7 @@ export const ccStrings = {
     cocoa: 'Cocoa',
   },
   ru: {
-    chatTitle: 'Цвет чата',
-    chatHint: 'Окрашивает ваши сообщения, кнопки и этот чат в списке. Видно только вам, ничего не отправляется.',
-    listTitle: 'Цвет списка чатов',
-    listHint: 'Цвет фона списка чатов. Только на этом устройстве.',
     none: 'Цвет по умолчанию',
-    saveFailed: 'Не удалось сохранить цвет.',
     photoColors: 'Фото из цвета',
     photoColorsTitle: 'Фото из цвета',
     photoColorsHint: 'Выберите цвет: на фото будут инициалы.',
@@ -61,12 +51,7 @@ export const ccStrings = {
     cocoa: 'Какао',
   },
   uk: {
-    chatTitle: 'Колір чату',
-    chatHint: 'Забарвлює ваші повідомлення, кнопки та цей чат у списку. Бачите лише ви, нічого не надсилається.',
-    listTitle: 'Колір списку чатів',
-    listHint: 'Колір тла списку чатів. Лише на цьому пристрої.',
     none: 'Колір за замовчуванням',
-    saveFailed: 'Не вдалося зберегти колір.',
     photoColors: 'Фото з кольору',
     photoColorsTitle: 'Фото з кольору',
     photoColorsHint: 'Оберіть колір: на фото будуть ініціали.',

@@ -2,13 +2,14 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { settingsTarget } from '../../app/drawer';
 import { unconfirmedCode } from '../../app/recovery';
 import { connection, engine } from '../../app/state';
-import { chooseLang, chooseTheme, theme, type Theme } from '../../app/prefs';
+import { chooseLang, theme } from '../../app/prefs';
 import { toast } from '../../app/toast';
 import { type Lang, lang, t } from '../../i18n';
 import { Lazy } from '../../ui/Lazy';
 import { prefetchIdle } from '../../ui/motion';
 import { versionLabel } from '../../pwa/version';
-import { IconDevice, IconFolder, IconGlobe, IconLogout, IconPalette, IconShield, IconTrash } from '../../ui/Icons';
+import { IconCopy, IconDevice, IconFolder, IconGlobe, IconKey, IconLogout, IconPalette, IconShield, IconTrash } from '../../ui/Icons';
+import { Dialog, DialogAction } from '../../ui/Dialog';
 import { Screen } from '../../ui/Screen';
 import './settings.css';
 import { copyText } from '../chats/InviteActions';
@@ -16,6 +17,9 @@ import { DirectToggle } from '../calls/DirectToggle';
 import { openOverlay } from '../../ui/overlays';
 import { deleteAccountAndErase, eraseThisDevice, signOutKeepingAccount } from '../../app/erase';
 import { PhotoControl } from '../profile/PhotoControl';
+import { IconPencil } from '../profile/icons';
+import { ph } from '../profile/strings';
+import { ProfileHero } from '../profilebg/ProfileHero';
 import { ActiveInvites } from './ActiveInvites';
 import { AppLock } from './AppLock';
 import { navigate } from '../../app/router';
@@ -24,18 +28,16 @@ import { PresenceToggle } from './PresenceToggle';
 import { settingsItems } from './slots';
 import { Group, Pad, Row, Segmented, Tile } from './ui';
 import { ss } from './strings';
-import { cc } from '../colors/strings';
+import { th } from '../themes/strings';
 import { pb } from '../profilebg/strings';
 import { useOwnProfile } from '../../app/profile';
 
 const LANG_NAMES: Record<Lang, string> = { en: 'English', ru: 'Русский', uk: 'Українська' };
-const THEMES: Theme[] = ['system', 'light', 'dark'];
 
 // Stable module-level loaders (ui/Lazy and ui/motion `prefetch` key their cache on the identity): never inline `() => import()` in a render.
 const loadOldDevice = () => import('../move/OldDevice');
 const loadCreateCode = () => import('../recovery/CreateCode');
 const loadRecoverySettings = () => import('../recovery/RecoverySettings');
-const loadListColor = () => import('../colors/ListColorSection');
 const loadAdmin = () => import('../admin/Admin');
 
 export function NameField() {
@@ -90,7 +92,12 @@ export function NameField() {
         );
       }}
     >
-      <input ref={input} class="input" type="text" maxLength={60} aria-label={t('settings.name')} value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+      <div class="name-wrap" style={`--nl:${Math.min(Math.max(name.length, 4), 22)}`}>
+        <input ref={input} class="input" type="text" maxLength={60} aria-label={t('settings.name')} value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+        <button type="button" class="name-pen" tabIndex={-1} aria-label={ss('editName')} title={ss('editName')} onClick={() => input.current?.focus()}>
+          <IconPencil width={16} height={16} />
+        </button>
+      </div>
       {dirty && (
         <button type="submit" class="btn primary small">
           {t('common.save')}
@@ -102,14 +109,21 @@ export function NameField() {
 
 type RecState = 'loading' | 'none' | 'has' | 'unknown';
 
-/** The "Move to another device" flow (lazy chunk) in the same frame as the erase warning. */
+/** The multi-step flows (move to another device, recovery code) keep their own content inside the shared dialog layer; `dlg-flow` only pads them. */
+function Flow({ children }: { children: preact.ComponentChildren }) {
+  return (
+    <div class="dlg-flow">
+      <div class="card">{children}</div>
+    </div>
+  );
+}
+
+/** The "Move to another device" flow (lazy chunk). */
 function MoveDialog({ close }: { close: () => void }) {
   return (
-    <div class="erase-dialog">
-      <div class="card">
-        <Lazy load={loadOldDevice} pick={(m) => m.OldDevice} onClose={close} />
-      </div>
-    </div>
+    <Flow>
+      <Lazy load={loadOldDevice} pick={(m) => m.OldDevice} onClose={close} />
+    </Flow>
   );
 }
 
@@ -118,17 +132,11 @@ function EraseDialog({ close }: { close: () => void }) {
   const [rec, setRec] = useState<RecState>('loading');
   const [creating, setCreating] = useState(false);
   const [moving, setMoving] = useState(false);
-  const cancel = useRef<HTMLButtonElement>(null);
   const loadRec = () =>
     void Promise.resolve()
       .then(() => engine.recoveryStatus())
       .then((r) => setRec(r.exists && !unconfirmedCode() ? 'has' : 'none'), () => setRec('unknown'));
   useEffect(loadRec, []);
-  // the overlay host focuses the dialog itself after mount: take the focus afterwards so Cancel is the default
-  useEffect(() => {
-    const id = setTimeout(() => cancel.current?.focus(), 0);
-    return () => clearTimeout(id);
-  }, []);
   if (moving) return <MoveDialog close={() => setMoving(false)} />;
   if (creating) {
     const back = () => {
@@ -136,50 +144,42 @@ function EraseDialog({ close }: { close: () => void }) {
       loadRec();
     };
     return (
-      <div class="erase-dialog">
-        <div class="card">
-          <Lazy load={loadCreateCode} pick={(m) => m.CreateCode} onDone={back} onCancel={back} />
-        </div>
-      </div>
+      <Flow>
+        <Lazy load={loadCreateCode} pick={(m) => m.CreateCode} onDone={back} onCancel={back} />
+      </Flow>
     );
   }
   return (
-    <div class="erase-dialog">
-      <div class="card">
-        <h3>{t('erase.title')}</h3>
-        <p>{t('erase.body')}</p>
-        {rec !== 'loading' && <p class="erase-warn">{t(rec === 'has' ? 'erase.warn.has' : rec === 'none' ? 'erase.warn.none' : 'erase.warn.unknown')}</p>}
-        <div class="stack">
-          {rec === 'none' && (
-            <button type="button" class="btn primary" disabled={busy} onClick={() => setCreating(true)}>
-              {t('erase.createCode')}
-            </button>
-          )}
-          {connection.value === 'connected' && (
-            <button type="button" class="btn primary" disabled={busy} onClick={() => setMoving(true)}>
-              {t('move.toOther')}
-            </button>
-          )}
-          <button type="button" class="btn danger" disabled={busy || rec === 'loading'} onClick={() => { if (rec === 'loading') return; setBusy(true); void eraseThisDevice(); }}>
-            {t(busy ? 'erase.working' : rec === 'none' ? 'erase.anyway' : 'erase.confirm')}
-          </button>
-          <button ref={cancel} type="button" class="btn secondary" disabled={busy} onClick={close}>
-            {t('common.cancel')}
-          </button>
-        </div>
-      </div>
-    </div>
+    <Dialog
+      tone="danger"
+      icon={<IconLogout />}
+      title={t('erase.title')}
+      description={t('erase.body')}
+      note={rec === 'loading' ? undefined : t(rec === 'has' ? 'erase.warn.has' : rec === 'none' ? 'erase.warn.none' : 'erase.warn.unknown')}
+      busy={busy}
+      onCancel={close}
+    >
+      {rec === 'none' && <DialogAction tone="accent" icon={<IconKey />} label={t('erase.createCode')} sub={ss('createSub')} disabled={busy} onClick={() => setCreating(true)} />}
+      {connection.value === 'connected' && <DialogAction tone="accent" icon={<IconDevice />} label={t('move.toOther')} sub={ss('moveSub')} disabled={busy} onClick={() => setMoving(true)} />}
+      <DialogAction
+        tone="danger"
+        icon={<IconLogout />}
+        label={t(busy ? 'erase.working' : rec === 'none' ? 'erase.anyway' : 'erase.confirm')}
+        sub={ss('outSub')}
+        disabled={busy || rec === 'loading'}
+        onClick={() => {
+          if (rec === 'loading') return;
+          setBusy(true);
+          void eraseThisDevice();
+        }}
+      />
+    </Dialog>
   );
 }
 
 function DeleteDialog({ close }: { close: () => void }) {
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<'last-admin' | 'offline' | null>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    const id = setTimeout(() => cancel.current?.focus(), 0);
-    return () => clearTimeout(id);
-  }, []);
   const go = async () => {
     setBusy(true);
     setProblem(null);
@@ -190,30 +190,20 @@ function DeleteDialog({ close }: { close: () => void }) {
     }
   };
   return (
-    <div class="erase-dialog">
-      <div class="card">
-        <h3>{t('acct.delete')}</h3>
-        <p>{t('acct.delete.body')}</p>
-        {problem && (
-          <p class="error" role="alert">
-            {t(problem === 'offline' ? 'acct.offline' : 'acct.lastAdmin')}
-          </p>
-        )}
-        <div class="stack">
-          <button type="button" class="btn danger" disabled={busy} onClick={() => void go()}>
-            {t(busy ? 'acct.working' : 'acct.delete.confirm')}
-          </button>
-          {problem === 'offline' && (
-            <button type="button" class="btn secondary" disabled={busy} onClick={() => { setBusy(true); void signOutKeepingAccount(); }}>
-              {t('acct.signoutAnyway')}
-            </button>
-          )}
-          <button ref={cancel} type="button" class="btn secondary" disabled={busy} onClick={close}>
-            {t('common.cancel')}
-          </button>
-        </div>
-      </div>
-    </div>
+    <Dialog tone="danger" icon={<IconTrash />} title={t('acct.delete')} description={t('acct.delete.body')} error={problem ? t(problem === 'offline' ? 'acct.offline' : 'acct.lastAdmin') : null} busy={busy} onCancel={close}>
+      <DialogAction tone="danger" icon={<IconTrash />} label={t(busy ? 'acct.working' : 'acct.delete.confirm')} sub={ss('delSub')} disabled={busy} onClick={() => void go()} />
+      {problem === 'offline' && (
+        <DialogAction
+          icon={<IconLogout />}
+          label={t('acct.signoutAnyway')}
+          disabled={busy}
+          onClick={() => {
+            setBusy(true);
+            void signOutKeepingAccount();
+          }}
+        />
+      )}
+    </Dialog>
   );
 }
 
@@ -254,25 +244,36 @@ export function Settings() {
     <Screen title={t('settings.title')} back="/">
       <div class="settings">
         <section class="sg profile" style="--i:0">
-          <div class="sg-card sg-pad">
-            <PhotoControl size={96} actions />
-            <NameField />
-            <p class="profile-fp">{fp.split(' ').slice(0, 4).join(' ')}…</p>
+          <div class="sg-card profile-card">
+            <ProfileHero bg={own?.bg} variant="info">
+              <div class="profile-head">
+                <PhotoControl size={96} actions />
+                <NameField />
+                <button
+                  type="button"
+                  class="profile-fp"
+                  aria-label={ss('fpCopy')}
+                  title={ss('fpCopy')}
+                  onClick={() => void copyText(engine.me.fingerprint).then((ok) => ok && toast(t('common.copied')))}
+                >
+                  <span class="profile-fp-lab">{ss('fpLabel')}</span>
+                  <span class="fp-mono">{fp.split(' ').slice(0, 4).join(' ')}…</span>
+                  <IconCopy width={14} height={14} />
+                </button>
+              </div>
+            </ProfileHero>
+            <button type="button" class="profile-editbg" aria-label={pb('editBg')} title={pb('editBg')} data-testid="settings-editbg" onClick={() => navigate('/settings/profile-background')}>
+              <IconPencil width={18} height={18} />
+            </button>
+            <p class="profile-note">{ph('visible')}</p>
           </div>
         </section>
         <Group head={ss('appearance')} i={1}>
-          <SegRow icon={IconPalette} tone="purple" label={t('settings.theme')}>
-            <Segmented value={theme.value} label={t('settings.theme')} options={THEMES.map((id) => ({ id, text: t(`settings.theme.${id}`) }))} onPick={chooseTheme} />
-          </SegRow>
+          <Row icon={IconPalette} tone="purple" chevron label={th('title')} value={th(theme.value)} onClick={() => navigate('/settings/themes')} />
           <SegRow icon={IconGlobe} tone="blue" label={t('settings.language')}>
             <Segmented value={l} label={t('settings.language')} options={(Object.keys(LANG_NAMES) as Lang[]).map((id) => ({ id, text: LANG_NAMES[id] }))} onPick={(v) => void chooseLang(v)} />
           </SegRow>
           <Row icon={IconPalette} tone="teal" chevron label={pb('row')} sub={own?.bg ? (own.bgShare ? pb('rowShared') : pb('rowLocal')) : pb('rowNone')} onClick={() => navigate('/settings/profile-background')} />
-          <Row icon={IconPalette} tone="orange" label={pb('themes')} sub={pb('themesSoon')} disabled onClick={() => undefined} />
-          <Pad class="sg-colors">
-            <p class="sg-sub">{cc('listTitle')}</p>
-            <Lazy load={loadListColor} pick={(m) => m.ListColorSection} />
-          </Pad>
         </Group>
         <Group head={ss('chats')} i={2}>
           <Row icon={IconFolder} tone="orange" chevron label={fs('open')} onClick={() => navigate('/folders')} />

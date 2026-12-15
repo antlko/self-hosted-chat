@@ -344,7 +344,7 @@ for (const l of ['en', 'ru'] as const) {
 
 /* ------------------------------------------------------------------ 4. colours */
 for (const vp of ['d', 'm'] as const) {
-  test(`4 colours: group photo presets, my chat colour, my list colour, curated palette (${vp})`, async ({ browser, stack }) => {
+  test(`4 colours: group photo presets, no chat / list colour, curated palette (${vp})`, async ({ browser, stack }) => {
     test.setTimeout(300_000);
     const a = await newUser(browser, stack, 'Alice', dark(vp));
     const b = await newUser(browser, stack, 'Bob', dark(vp));
@@ -369,47 +369,20 @@ for (const vp of ['d', 'm'] as const) {
     await ed.getByRole('button', { name: 'Save' }).click();
     await expect(b.page.locator('.chat-bar .who img.avatar-img, .chat-bar .who .avatar').first()).toBeVisible({ timeout: 20_000 });
     await snap(a.page, `04-group-info-photo-${vp}`);
-    // chat colour in the GROUP for Alice only
+    // the per-chat colour and the chat-list colour are gone (2026-12-15): the chat background screen has wallpapers only, Settings has Themes
     await a.page.getByRole('button', { name: 'Chat background' }).click();
-    await a.page.getByRole('radio', { name: 'Chat colour: Violet' }).click();
-    const sw = await a.page.getByRole('radiogroup', { name: 'Chat colour' }).getByRole('radio').count();
-    note(`item4 ${vp}: chat colour swatches=${sw}`);
-    await snap(a.page, `04-group-chat-colour-picker-${vp}`);
-    await a.page.goBack();
-    await a.page.goBack().catch(() => undefined);
+    await expect(a.page.getByRole('radiogroup', { name: 'Backgrounds' })).toBeVisible();
+    await expect(a.page.getByRole('radiogroup', { name: 'Chat colour' })).toHaveCount(0);
+    await snap(a.page, `04-group-background-picker-${vp}`);
     await a.page.goto('/');
-    await expect(a.page.locator('.rows a.row[data-cc="violet"]')).toBeVisible({ timeout: 20_000 });
-    // list (left panel) colour in Settings, for Alice only
     await openSettingsFromMenu(a.page);
-    await a.page.getByRole('radio', { name: 'Chat list colour: Teal' }).click();
-    await expect(a.page.locator('.chatlist[data-cc-list="teal"]')).toHaveCount(1);
-    await snap(a.page, `04-settings-list-colour-${vp}`);
+    await expect(a.page.getByRole('radiogroup', { name: 'Chat list colour' })).toHaveCount(0);
+    await expect(a.page.getByRole('button', { name: 'Themes' })).toBeVisible();
+    await snap(a.page, `04-settings-themes-row-${vp}`);
     await a.page.goto('/');
-    const listBg = await a.page.locator('.chatlist').evaluate((e) => getComputedStyle(e).backgroundColor + ' | ' + getComputedStyle(e).backgroundImage.slice(0, 80));
-    note(`item4 ${vp}: left panel bg=${listBg}`);
-    await snap(a.page, `04-list-teal-and-violet-row-${vp}`);
-    // Bob unaffected
-    await b.page.goto('/');
-    await expect(b.page.locator('.rows a.row[data-cc]')).toHaveCount(0);
-    await expect(b.page.locator('.chatlist[data-cc-list]')).toHaveCount(0);
-    await snap(b.page, `04-bob-untouched-${vp}`);
-    // direct chat too (all chats, not only groups)
-    const d = await createInvite(a, 'direct');
-    await joinViaLink(c, d);
-    await expect(field(c.page)).toBeVisible();
-    await a.page.goto('/');
-    await row(a.page, 'Cara').click();
-    await a.page.locator('.chat-bar .who').click();
-    await a.page.getByRole('button', { name: 'Chat background' }).click();
-    await a.page.getByRole('radio', { name: 'Chat colour: Coral' }).click();
-    await expect(a.page.getByRole('radio', { name: 'Chat colour: Coral' })).toHaveAttribute('aria-checked', 'true');
-    await a.page.goto('/');
-    await expect(a.page.locator('.rows a.row[data-cc="coral"]')).toBeVisible({ timeout: 20_000 });
-    await row(a.page, 'Cara').click();
-    await snap(a.page, `04-direct-chat-coral-${vp}`);
-    const bub = a.page.locator('.chatview[data-cc="coral"]');
-    await expect(bub).toBeVisible();
-    await expect(c.page.locator('.chatview[data-cc]')).toHaveCount(0);
+    await expect(a.page.locator('.rows a.row[data-cc], .chatlist[data-cc-list]')).toHaveCount(0);
+    note(`item4 ${vp}: free colour inputs=${await a.page.locator('input[type="color"]').count()}`);
+    void c;
   });
 }
 
@@ -806,9 +779,12 @@ for (const vp of ['d', 'm'] as const) {
     const names = await a.page.getByRole('radiogroup', { name: 'Seasons' }).getByRole('radio').evaluateAll((e) => e.map((x) => x.getAttribute('aria-label') ?? x.textContent));
     note(`item10 ${vp}: tiles=${JSON.stringify(names)}`);
     expect(names).toEqual(['No background', 'Autumn', 'Winter', 'Spring', 'Summer']);
+    const vars = a.page.getByRole('radiogroup', { name: 'Variations' }); // appears once a season is chosen, three looks per season
     await expect(a.page.getByRole('switch', { name: 'Show my background to my contacts' })).toBeChecked(); // default ON while nothing is saved
     await a.page.getByRole('switch', { name: 'Show my background to my contacts' }).click(); // this step checks that OFF sends nothing
     await a.page.getByRole('radiogroup', { name: 'Seasons' }).getByRole('radio', { name: 'Autumn' }).click();
+    await expect(vars.getByRole('radio')).toHaveCount(3);
+    await vars.getByRole('radio', { name: 'Variation 2' }).click();
     await a.page.getByTestId('pb-preview').scrollIntoViewIfNeeded();
     await snap(a.page, `10-picker-${vp}`);
     await a.page.getByTestId('pb-save').click();
@@ -822,12 +798,12 @@ for (const vp of ['d', 'm'] as const) {
     await a.page.getByTestId('pb-save').click();
     await expect(a.page.getByTestId('pb-save')).toBeDisabled();
     await open();
-    await expect(banner()).toHaveAttribute('data-bg', 'pf-autumn', { timeout: 20_000 });
+    await expect(banner()).toHaveAttribute('data-bg', 'pf-autumn-2', { timeout: 20_000 });
     await calm(b.page);
     await snap(b.page, `10-friend-sees-autumn-${vp}`);
-    await a.page.getByRole('radiogroup', { name: 'Seasons' }).getByRole('radio', { name: 'Spring' }).click();
+    await a.page.getByRole('radiogroup', { name: 'Seasons' }).getByRole('radio', { name: 'Spring' }).click(); // the variation (2) carries over to the new season
     await a.page.getByTestId('pb-save').click();
-    await expect(banner()).toHaveAttribute('data-bg', 'pf-spring', { timeout: 20_000 });
+    await expect(banner()).toHaveAttribute('data-bg', 'pf-spring-2', { timeout: 20_000 });
     await calm(b.page);
     await snap(b.page, `10-friend-sees-spring-${vp}`);
     await a.page.getByRole('switch', { name: 'Show my background to my contacts' }).click();

@@ -1,6 +1,9 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { InvitePreview } from '../engine/types';
 import { t } from '../i18n';
+import { Dialog, DialogAction } from '../ui/Dialog';
+import { ds } from '../ui/dialogStrings';
+import { IconLink, IconUsers } from '../ui/Icons';
 import { trapFocus } from '../ui/overlays';
 import { chatPath } from './router';
 import { clearEntry, engine, entry, forgetOpenedWith, urlInvite } from './state';
@@ -20,11 +23,9 @@ function Sheet({ code }: { code: string }) {
   const [preview, setPreview] = useState<InvitePreview | null>(null);
   const [busy, setBusy] = useState(false);
   const root = useRef<HTMLDivElement>(null);
-  const cancel = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     let live = true;
     const prev = document.activeElement as HTMLElement | null;
-    cancel.current?.focus({ preventScroll: true });
     engine.previewInvite(code).then(
       (p) => {
         if (!live) return;
@@ -65,10 +66,11 @@ function Sheet({ code }: { code: string }) {
     <div class="overlay-host">
       <div
         ref={root}
-        class="overlay"
+        class="overlay dialog"
         role="dialog"
         aria-modal="true"
-        aria-labelledby="invite-confirm-title"
+        aria-label={t(kind ? `invite.confirm.title.${kind}` : 'invite.confirm.title')}
+        onClick={(ev) => ev.target === ev.currentTarget && !busy && cancelIt()}
         tabIndex={-1}
         onKeyDown={(ev) => {
           if (ev.key === 'Escape') {
@@ -78,19 +80,17 @@ function Sheet({ code }: { code: string }) {
           } else if (root.current) trapFocus(root.current, ev);
         }}
       >
-        <div class="erase-dialog">
-          <div class="card">
-            <h3 id="invite-confirm-title">{t(kind ? `invite.confirm.title.${kind}` : 'invite.confirm.title')}</h3>
-            <p>{t(kind ? `invite.confirm.body.${kind}` : 'invite.confirm.checking')}</p>
-            <div class="stack">
-              <button type="button" class="btn primary" disabled={busy || !preview} onClick={join}>
-                {t('invite.confirm.join')}
-              </button>
-              <button ref={cancel} type="button" class="btn secondary" disabled={busy} onClick={cancelIt}>
-                {t('common.cancel')}
-              </button>
-            </div>
-          </div>
+        <div class="dlg-card">
+          <Dialog
+            tone="accent"
+            icon={<IconLink />}
+            title={t(kind ? `invite.confirm.title.${kind}` : 'invite.confirm.title')}
+            description={t(kind ? `invite.confirm.body.${kind}` : 'invite.confirm.checking')}
+            busy={busy}
+            onCancel={cancelIt}
+          >
+            <DialogAction tone="accent" icon={<IconUsers />} label={t('invite.confirm.join')} sub={ds('joinSub')} disabled={busy || !preview} onClick={join} />
+          </Dialog>
         </div>
       </div>
     </div>

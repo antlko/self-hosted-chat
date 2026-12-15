@@ -4,7 +4,7 @@ import './colors.css';
 
 /**
  * A radio group of the palette's swatches (plus "default"): the only way to choose a colour. `value` '' = default. Each swatch shows the
- * preset's own accent -> row gradient (colors.css), so what you tap is what you get.
+ * preset's own gradient, so what you tap is what you get.
  */
 export function Swatches({ value, onPick, label, disabled }: { value: string; onPick: (id: string) => void; label: string; disabled?: boolean }) {
   return (
@@ -21,7 +21,7 @@ export function Swatches({ value, onPick, label, disabled }: { value: string; on
           aria-label={`${label}: ${cc(p.id as CcKey)}`}
           title={cc(p.id as CcKey)}
           class="cc-sw"
-          data-cc={p.id}
+          style={`--cc-sw:linear-gradient(135deg, ${p.avatar[0]}, ${p.avatar[1]})`}
           data-cc-id={p.id}
           disabled={disabled}
           onClick={() => onPick(p.id)}

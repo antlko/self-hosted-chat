@@ -37,7 +37,7 @@ export function vnoteMime(m: string): string {
 }
 
 export interface VnoteRecording extends Recording {
-  /** standard base64 JPEG, 64 px, the first frame (absent when it could not be taken) */
+  /** standard base64 JPEG, 64 px, a lit frame near the start (absent when none could be taken: the bubble shows a placeholder) */
   thumb?: string;
   /** edge of the square source, 96..720 */
   side: number;
@@ -50,6 +50,10 @@ const SETTLE_MS = 600;
 const POLL_MS = 150;
 const GIVE_UP_MS = 1500;
 const DARK_LUMA = 24;
+/** Below this mean luma a frame is plain black (a camera that had not started): never sent as a thumb, the bubble shows its accent placeholder instead. */
+export const BLACK_LUMA = 6;
+const BLOB_SEEK_S = [0.4, 0.8, 0.2, 1.2];
+const BLOB_TIMEOUT_MS = 2500;
 
 /** Mean luma (0..255) of RGBA pixels. */
 export function avgLuma(rgba: ArrayLike<number>): number {
@@ -121,12 +125,81 @@ export async function grabFirstFrame(stream: MediaStream): Promise<string | unde
     const g = c.getContext('2d');
     if (!g) return undefined;
     g.drawImage(v, sx, sy, s, s, 0, 0, VNOTE_THUMB_PX, VNOTE_THUMB_PX);
+    if (canvasLuma(g) < BLACK_LUMA) return undefined;
     return encodeThumb(c);
   } catch {
     return undefined;
   } finally {
     v.pause();
     v.srcObject = null;
+  }
+}
+
+function canvasLuma(g: CanvasRenderingContext2D): number {
+  try {
+    return avgLuma(g.getImageData(0, 0, VNOTE_THUMB_PX, VNOTE_THUMB_PX).data);
+  } catch {
+    return 255; // unreadable canvas: cannot judge, keep the frame
+  }
+}
+
+/**
+ * A poster taken from the RECORDED blob (more reliable than a frame of a live MediaStream, which is black on some browsers): seek a hidden video to a
+ * few moments in turn, keep the first frame that is lit (mean luma > 24), else the brightest one unless it is black. Never throws.
+ */
+export async function thumbFromBlob(blob: Blob, timeoutMs = BLOB_TIMEOUT_MS): Promise<string | undefined> {
+  let url = '';
+  const v = document.createElement('video');
+  try {
+    if (!v.canPlayType('video/webm') && !v.canPlayType('video/mp4')) return undefined; // nothing here can decode a recording (also jsdom)
+    url = URL.createObjectURL(blob);
+    v.muted = true;
+    v.playsInline = true;
+    v.preload = 'auto';
+    const end = Date.now() + timeoutMs;
+    const once = (ev: string) =>
+      new Promise<void>((res, rej) => {
+        const id = window.setTimeout(() => rej(new Error('timeout')), Math.max(50, end - Date.now()));
+        v.addEventListener(ev, () => (window.clearTimeout(id), res()), { once: true });
+        v.addEventListener('error', () => (window.clearTimeout(id), rej(new Error('error'))), { once: true });
+      });
+    const meta = once('loadeddata');
+    v.src = url;
+    await meta;
+    if (!v.videoWidth || !v.videoHeight) return undefined;
+    const s = Math.min(v.videoWidth, v.videoHeight);
+    const sx = (v.videoWidth - s) / 2;
+    const sy = (v.videoHeight - s) / 2;
+    const c = document.createElement('canvas');
+    c.width = c.height = VNOTE_THUMB_PX;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    if (!g) return undefined;
+    let best: { luma: number; b64: string } | undefined;
+    const times = BLOB_SEEK_S.map((t) => (Number.isFinite(v.duration) && v.duration > 0 ? Math.min(t, v.duration * 0.9) : t));
+    if (Number.isFinite(v.duration) && v.duration > 1) times.splice(1, 0, v.duration / 2);
+    for (const t of times) {
+      try {
+        const seeked = once('seeked');
+        seeked.catch(() => undefined); // an assignment that throws must not leave this promise rejecting unhandled
+        v.currentTime = t;
+        await seeked;
+      } catch {
+        break;
+      }
+      g.drawImage(v, sx, sy, s, s, 0, 0, VNOTE_THUMB_PX, VNOTE_THUMB_PX);
+      const luma = canvasLuma(g);
+      if (luma < BLACK_LUMA) continue;
+      const b64 = encodeThumb(c);
+      if (!b64) continue;
+      if (!best || luma > best.luma) best = { luma, b64 };
+      if (luma > DARK_LUMA) break;
+    }
+    return best?.b64;
+  } catch {
+    return undefined;
+  } finally {
+    v.removeAttribute('src');
+    if (url) URL.revokeObjectURL(url);
   }
 }
 
@@ -138,6 +211,7 @@ export class VnoteRecorder {
   constructor(
     private readonly d: RecorderDeps,
     private readonly grab: (s: MediaStream) => Promise<string | undefined> = grabFirstFrame,
+    private readonly fromBlob: (b: Blob) => Promise<string | undefined> = thumbFromBlob,
   ) {
     this.inner = new VoiceRecorder(d, VNOTE_PROFILE);
   }
@@ -174,7 +248,9 @@ export class VnoteRecorder {
     const late = new Promise<undefined>((res) => {
       timer = this.d.setTimeout(() => res(undefined), 1000);
     });
-    const thumb = await Promise.race([this.thumbP, late]);
+    // the recorded blob is the primary source (a MediaStream-attached <video> can draw black); the live grab is the fallback
+    const fromBlob = await this.fromBlob(r.blob).catch(() => undefined);
+    const thumb = fromBlob ?? (await Promise.race([this.thumbP, late]));
     this.d.clearTimeout(timer);
     return { ...r, mime: vnoteMime(r.mime), duration: Math.round(r.duration * 10) / 10, side: this.side, ...(thumb ? { thumb } : {}) };
   }

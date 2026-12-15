@@ -10,6 +10,7 @@ condition-based (poll until a state is true), never "sleep and hope".
 |---|---|---|---|
 | Go unit + integration | store, auth, API, WebSocket hub, media, push, TURN credentials, config, crypto reference implementation | `cd backend && gofmt -l . && go vet ./... && TEST_DATABASE_URL=postgres://u:p@localhost:5432/postgres?sslmode=disable go test -race -count=1 ./...` | Postgres (each test creates its own database; without `TEST_DATABASE_URL` the DB tests are skipped and say so) |
 | Web unit | crypto, engine (fake backend), store, media, search, UI components | `cd web-ui && npx vitest run` | Node 24 |
+| Theme contrast | WCAG contrast of every text pair of every app theme (original light / dark against a recorded floor read from `styles/base.css`; derived themes >= 4.5, ticks >= 3; custom themes over 72 hues x 5 tints) | `cd web-ui && npx vitest run src/features/themes` (part of `npx vitest run`) | Node 24 |
 | Types, lint, build | strict TS, eslint (XSS and `engine.internals` rules), production build, initial JS budget | `cd web-ui && npx tsc --noEmit && npm run lint && npm run build && npm run check:bundle` | |
 | Engine integration | the headless client engine against the real Go binary and Postgres: 17 offline/sync/rollback scenarios | `cd web-ui && npm run test:integration` | docker, Go |
 | Browser e2e | real stack in Chromium, WebKit and two phone profiles (Pixel 7, iPhone 14) | `cd web-ui && npx playwright install chromium webkit && E2E_NO_PERF=1 npx playwright test` (`--workers=1` for serial) | docker, Go |

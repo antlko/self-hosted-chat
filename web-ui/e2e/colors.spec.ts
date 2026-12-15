@@ -14,46 +14,77 @@ const openBackground = async (p: Page): Promise<void> => {
 };
 const back = (p: Page) => p.locator('.screen:not(.leaving) .screen-body').getByRole('button', { name: 'Back', exact: true });
 
-test('a chat colour tints my bubbles and the chat row, survives a reload, and the peer is not affected', async ({ browser, stack }) => {
+test('there is no per-chat colour and no chat-list colour any more; the old local store is dropped', async ({ browser, stack }) => {
   test.setTimeout(150_000);
-  const { a, b } = await pair(browser, stack);
-  await send(a, 'hello colours');
-  await expect(b.page.locator('.msg .text', { hasText: 'hello colours' })).toBeVisible({ timeout: 20_000 });
-  const bubbleBg = () => a.page.locator('.msg.out .bubble').first().evaluate((e) => getComputedStyle(e).backgroundColor);
-  const before = await bubbleBg();
-  await openBackground(a.page);
-  await a.page.getByRole('radio', { name: 'Chat colour: Rose' }).click();
-  await expect(a.page.getByRole('radio', { name: 'Chat colour: Rose' })).toHaveAttribute('aria-checked', 'true');
-  await snap(a.page, 'picker-colour');
-  await back(a.page).click();
-  await back(a.page).click();
-  await expect(a.page.locator('.chatview[data-cc="rose"]')).toBeVisible();
-  await expect.poll(bubbleBg).toBe('rgb(248, 213, 228)'); // palette rose, light theme (#f8d5e4)
-  expect(before).not.toBe('rgb(248, 213, 228)');
-  // the other person's view stays untouched
-  await expect(b.page.locator('.chatview[data-cc]')).toHaveCount(0);
-
-  await a.page.reload();
-  await expect(a.page.locator('.chatview[data-cc="rose"]')).toBeVisible({ timeout: 20_000 });
-  await a.page.goto('/');
-  const row = a.page.locator('.rows a.row[data-cc="rose"]');
-  await expect(row).toBeVisible({ timeout: 20_000 });
-  // the row background transitions (an alpha < 1 mid-way), so poll until it settles
-  await expect.poll(() => row.evaluate((e) => getComputedStyle(e).backgroundColor)).toBe('rgb(252, 232, 241)'); // #fce8f1
-  await snap(a.page, 'list-row-tint');
-});
-
-test('the chat-list colour is chosen in Settings from the palette and persists', async ({ browser, stack }) => {
-  test.setTimeout(120_000);
   const { a } = await pair(browser, stack);
+  await send(a, 'hello colours');
+  await openBackground(a.page);
+  await expect(a.page.getByRole('radiogroup', { name: 'Chat colour' })).toHaveCount(0);
+  await expect(a.page.getByText('Chat colour')).toHaveCount(0);
+  await snap(a.page, 'picker-no-colour');
+  await back(a.page).click();
+  await back(a.page).click();
+  await expect(a.page.locator('.chatview[data-cc]')).toHaveCount(0);
   await a.page.goto('/');
   await openSettingsFromMenu(a.page);
-  const sw = a.page.getByRole('radio', { name: 'Chat list colour: Teal' });
-  await expect(sw).toBeVisible();
-  await sw.click();
-  await expect(a.page.locator('.chatlist[data-cc-list="teal"]')).toHaveCount(1);
+  await expect(a.page.getByRole('radiogroup', { name: 'Chat list colour' })).toHaveCount(0);
+  await expect(a.page.locator('.chatlist[data-cc-list]')).toHaveCount(0);
+  // a store left by the older version is deleted once on load
+  await a.page.evaluate(async () => {
+    await new Promise<void>((res) => {
+      const r = indexedDB.open('chatcolor', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('c');
+      r.onsuccess = () => {
+        r.result.close();
+        res();
+      };
+    });
+    localStorage.removeItem('cc.legacyDropped');
+  });
   await a.page.reload();
-  await expect(a.page.locator('.chatlist[data-cc-list="teal"]')).toHaveCount(1, { timeout: 20_000 });
+  await expect.poll(() => a.page.evaluate(async () => !((await indexedDB.databases?.()) ?? []).some((d) => d.name === 'chatcolor')), { timeout: 20_000 }).toBe(true);
+});
+
+const bubbleBg = (p: Page) => p.locator('.msg.out .bubble').first().evaluate((e) => getComputedStyle(e).backgroundColor);
+const openThemes = async (p: Page): Promise<void> => {
+  await openSettingsFromMenu(p);
+  await p.getByRole('button', { name: 'Themes' }).click();
+  await expect(p.getByRole('radio', { name: 'Deep ocean' })).toBeVisible();
+};
+
+test('Settings > Themes: a palette recolours the whole app, survives a reload, and a custom theme follows its hue', async ({ browser, stack }) => {
+  test.setTimeout(180_000);
+  const { a, b } = await pair(browser, stack);
+  await send(a, 'hello themes');
+  await expect(b.page.locator('.msg .text', { hasText: 'hello themes' })).toBeVisible({ timeout: 20_000 });
+  const html = a.page.locator('html');
+  const was = await bubbleBg(a.page);
+  await openThemes(a.page);
+  await a.page.getByRole('radio', { name: 'Deep ocean' }).click();
+  await expect(html).toHaveAttribute('data-theme', 'dark');
+  await expect(html).toHaveAttribute('data-palette', 'ocean');
+  await expect(a.page.locator('meta[name="theme-color"]').first()).toHaveAttribute('content', /^#[0-9a-f]{6}$/);
+  await snap(a.page, 'themes-ocean');
+  await a.page.getByRole('radio', { name: 'Custom light' }).click();
+  await expect(html).toHaveAttribute('data-theme', 'light');
+  const ed = a.page.getByTestId('th-editor-light');
+  await expect(ed).toBeVisible();
+  const accent = () => a.page.evaluate(() => document.documentElement.style.getPropertyValue('--accent'));
+  const a0 = await accent();
+  await ed.getByRole('radio', { name: 'Pink' }).click();
+  expect(await accent()).not.toBe(a0);
+  await snap(a.page, 'themes-custom-light');
+  await a.page.getByRole('radio', { name: 'Plum night' }).click();
+  await back(a.page).click();
+  await back(a.page).click().catch(() => undefined);
+  await a.page.goto('/');
+  await a.page.locator('.rows a.row').first().click();
+  await expect.poll(() => bubbleBg(a.page)).not.toBe(was);
+  await a.page.reload();
+  await expect(html).toHaveAttribute('data-palette', 'plum');
+  await expect(a.page.locator('.msg.out .bubble').first()).toBeVisible({ timeout: 20_000 });
+  // the other person is untouched: the theme is a setting of this device
+  await expect(b.page.locator('html')).not.toHaveAttribute('data-palette', 'plum');
 });
 
 test('a colour photo for the group arrives as an ordinary group photo for the other member', async ({ browser, stack }) => {
@@ -173,7 +204,6 @@ test('screenshots: palette and animated tiles in light and dark, desktop and 375
       await a.page.goto('/');
       await a.page.locator('.rows a.row').first().click();
       await openBackground(a.page);
-      await a.page.getByRole('radio', { name: 'Chat colour: Violet' }).click();
       await a.page.getByTestId('wp-fx-grid').getByRole('radio', { name: 'Starry night' }).click();
       await a.page.waitForTimeout(500);
       await snap(a.page, `picker-${scheme}-${label}`);
@@ -182,8 +212,38 @@ test('screenshots: palette and animated tiles in light and dark, desktop and 375
       await a.page.waitForTimeout(400);
       await snap(a.page, `chat-${scheme}-${label}`);
       await a.page.goto('/');
-      await expect(a.page.locator('.rows a.row[data-cc]')).toBeVisible();
+      await expect(a.page.locator('.rows a.row').first()).toBeVisible();
       await snap(a.page, `list-${scheme}-${label}`);
+    }
+  }
+});
+
+test('screenshots: chat list, chat, Settings and Themes in every theme (desktop and 375 px)', async ({ browser, stack }) => {
+  test.skip(!SHOTS || test.info().project.name !== 'chromium', 'only with E2E_SHOTS, once');
+  test.setTimeout(300_000);
+  const { a, b } = await pair(browser, stack);
+  await send(a, 'Hello! Here is a link https://example.com/page and some text');
+  await expect(b.page.locator('.msg .text', { hasText: 'Hello!' })).toBeVisible({ timeout: 20_000 });
+  await send(b, 'Hi, the dark and light themes both look fine?');
+  await expect(a.page.locator('.msg.in .text', { hasText: 'Hi, the dark' })).toBeVisible({ timeout: 20_000 });
+  for (const id of ['system', 'light', 'dark', 'ocean', 'plum', 'paper', 'mint', 'custom-light', 'custom-dark']) {
+    await a.page.evaluate((v) => localStorage.setItem('theme', v), id);
+    for (const [label, size] of [['desktop', { width: 1280, height: 800 }], ['375', { width: 375, height: 760 }]] as const) {
+      await a.page.setViewportSize(size);
+      await a.page.goto('/');
+      await a.page.locator('.rows a.row').first().waitFor();
+      await a.page.waitForTimeout(300);
+      await snap(a.page, `theme-${id}-list-${label}`);
+      await a.page.locator('.rows a.row').first().click();
+      await expect(a.page.locator('.msg.in .text', { hasText: 'Hi, the dark' })).toBeVisible();
+      await a.page.waitForTimeout(300);
+      await snap(a.page, `theme-${id}-chat-${label}`);
+      await a.page.goto('/settings');
+      await a.page.waitForTimeout(400);
+      await snap(a.page, `theme-${id}-settings-${label}`);
+      await a.page.goto('/settings/themes');
+      await a.page.waitForTimeout(400);
+      await snap(a.page, `theme-${id}-themes-${label}`);
     }
   }
 });

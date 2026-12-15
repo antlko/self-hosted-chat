@@ -6,6 +6,7 @@
  */
 import { FxLoop } from '../../wallpaper/fx/loop';
 import { watchFx } from '../../wallpaper/fx/watch';
+import { canonSeasonBg } from '../../../engine/profilebg';
 import { createScene, seedOf, STILL_T, type MkSprite, type Scene } from './seasons';
 
 export const SEASON_FPS = 30;
@@ -40,7 +41,7 @@ export interface SeasonMountOpts {
   host: HTMLElement;
   canvas: HTMLCanvasElement;
   id: string;
-  /** A thumbnail: the still frame only, never loops, never listens. */
+  /** A thumbnail: the still frame only, never loops (it still follows the theme kind). */
   still?: boolean;
 }
 
@@ -58,7 +59,7 @@ export function mountSeason(o: SeasonMountOpts): () => void {
     if (scene && o.canvas.width === s.w && o.canvas.height === s.h) return;
     o.canvas.width = s.w;
     o.canvas.height = s.h;
-    scene = createScene(o.id, s.w, s.h, isDark(), seedOf(o.id), mkSprite);
+    scene = createScene(o.id, s.w, s.h, isDark(), seedOf(canonSeasonBg(o.id)), mkSprite);
   };
   const paint = (t: number, dt: number): void => {
     if (!ctx || !scene) return;
@@ -71,12 +72,7 @@ export function mountSeason(o: SeasonMountOpts): () => void {
   build();
   paint(STILL_T, 0);
   o.canvas.dataset.fx = 'still';
-  if (o.still) return () => undefined;
 
-  const stopWatch = watchFx(o.host, (run) => {
-    loop.setRunning(run);
-    o.canvas.dataset.fx = run ? 'run' : 'still';
-  });
   let ro: ResizeObserver | undefined;
   let mo: MutationObserver | undefined;
   const redraw = (force: boolean): void => {
@@ -84,18 +80,32 @@ export function mountSeason(o: SeasonMountOpts): () => void {
     build();
     if (!loop.running) paint(STILL_T, 0);
   };
+  // the theme kind changed (an explicit choice or the system's): rebuild with the other look, thumbnails too
+  const onKind = (): void => redraw(true);
+  const mq = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
+  mq?.addEventListener?.('change', onKind);
+  if (typeof MutationObserver !== 'undefined') {
+    mo = new MutationObserver(onKind);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  }
+  const stopKind = (): void => {
+    mo?.disconnect();
+    mq?.removeEventListener?.('change', onKind);
+  };
+  if (o.still) return stopKind; // a thumbnail: the still frame only, never loops
+
+  const stopWatch = watchFx(o.host, (run) => {
+    loop.setRunning(run);
+    o.canvas.dataset.fx = run ? 'run' : 'still';
+  });
   if (typeof ResizeObserver !== 'undefined') {
     ro = new ResizeObserver(() => redraw(false));
     ro.observe(o.host);
-  }
-  if (typeof MutationObserver !== 'undefined') {
-    mo = new MutationObserver(() => redraw(true)); // the theme changed: rebuild with the other tint
-    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   }
   return () => {
     loop.stop();
     stopWatch();
     ro?.disconnect();
-    mo?.disconnect();
+    stopKind();
   };
 }

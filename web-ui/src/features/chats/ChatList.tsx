@@ -16,7 +16,6 @@ import { fs } from './foldersStrings';
 import { ChatRow, onRowClick } from './ChatRow';
 import { ConnBar } from './ConnBar';
 import { railMode } from './sidebarWidth';
-import { colorPrefs } from '../colors/state';
 import { useOwnProfile } from '../../app/profile';
 import { ProfileHero } from '../profilebg/ProfileHero';
 
@@ -98,7 +97,7 @@ export function ChatList() {
   };
 
   return (
-    <div class="chatlist" data-cc-list={colorPrefs.value.list || undefined}>
+    <div class="chatlist">
       <ProfileHero bg={ownBg} variant="list">
       <header class="bar">
         <button ref={burger} type="button" class="icon-btn" aria-label={t('menu.open')} aria-haspopup="dialog" aria-expanded={drawerOpen.value} onClick={openDrawer} {...intentProps(loadDrawer)}>

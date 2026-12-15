@@ -6,7 +6,6 @@ import { t } from '../../i18n';
 import { IconPin } from '../../ui/Icons';
 import { PresenceAvatar } from '../../ui/PresenceAvatar';
 import { memo } from '../../ui/memo';
-import { chatColorOf } from '../colors/state';
 import { Ticks } from '../messages/Ticks';
 import { ms } from '../messages/strings';
 import { fs } from './foldersStrings';
@@ -60,14 +59,13 @@ function RowView({ chat, selected, rail, pinned }: RowProps) {
   const preview = previewParts(chat);
   const showDraft = !!chat.draft && !selected && !stillWaiting(chat);
   const gestures = useRowGestures(chat);
-  const cc = chatColorOf(chat.chatId); // this device's colour for the chat (features/colors); '' = none
   const badge = chat.unread > 0 && (
     <span class="badge" aria-label={String(chat.unread)}>
       {chat.unread > 99 ? '99+' : chat.unread}
     </span>
   );
   return (
-    <a class={`row${rail ? ' rail-row' : ''}${selected ? ' selected' : ''}`} href={chatPath(chat.chatId)} aria-current={selected ? 'page' : undefined} aria-label={rail ? (chat.unread ? `${title}, ${t('chat.unread')}: ${chat.unread}` : title) : undefined} title={rail ? title : undefined} data-chat={chat.chatId} data-cc={cc || undefined} aria-keyshortcuts={pinned ? 'Alt+ArrowUp Alt+ArrowDown' : undefined} {...gestures}>
+    <a class={`row${rail ? ' rail-row' : ''}${selected ? ' selected' : ''}`} href={chatPath(chat.chatId)} aria-current={selected ? 'page' : undefined} aria-label={rail ? (chat.unread ? `${title}, ${t('chat.unread')}: ${chat.unread}` : title) : undefined} title={rail ? title : undefined} data-chat={chat.chatId} aria-keyshortcuts={pinned ? 'Alt+ArrowUp Alt+ArrowDown' : undefined} {...gestures}>
       <PresenceAvatar peerId={peer?.userId} id={chat.chatId} name={title} src={avatarSrc(peer ? peer.userId : chat.chatId, chat.avatar, chat.avatarKey)} />
       {rail ? badge : <span class="row-main">
         <span class="row-top">
