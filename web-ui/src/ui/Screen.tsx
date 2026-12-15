@@ -14,7 +14,7 @@ export function Screen({ title, back, children, action }: { title: string; back:
   useEffect(() => {
     ref.current?.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') goBack(back);
+      if (e.key === 'Escape' && !e.defaultPrevented) goBack(back); // a field that used Esc itself (closed its popup, cancelled a reply) must not also close the screen
     };
     // Telegram behaviour: a click on the chat area beside a side panel closes the panel and does nothing else (the click is swallowed).
     // Added after mount, so the click that opened the panel never reaches it; dialogs (overlays) are not part of the chat area.

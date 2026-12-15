@@ -45,12 +45,8 @@ describe.skipIf(!!skipReason())('S30: checklist and poll events over a real serv
     }
     return s;
   }
-  /** Sends one event and waits until the server sequenced it: the rows go out one after the other (see the note in the report on rapid group sends). */
-  const sent = async (c: Client, chatId: string, id: Promise<string>): Promise<string> => {
-    const cm = await id;
-    await waitFor('own event sequenced', async () => (await c.engine.findEvent(chatId, cm))?.seq != null, 30_000);
-    return cm;
-  };
+  /** Queues one event (rows are NOT awaited one by one: bursts must work). The row is checked to be sequenced in the `has every event row` wait below. */
+  const sent = (_c: Client, _chatId: string, id: Promise<string>): Promise<string> => id;
   const seqOf = async (c: Client, chatId: string, id: string) => (await c.messages(chatId)).find((m) => m.clientMsgId === id)?.seq != null;
 
   it('a forged `set` and a forged `end` from a third member reach everybody as authentic rows but change nothing', async () => {
@@ -66,11 +62,7 @@ describe.skipIf(!!skipReason())('S30: checklist and poll events over a real serv
     const todoT: Target = { id: todoId, kind: 'todo', author: aId, body: todoBody };
     const pollT: Target = { id: pollId, kind: 'poll', author: aId, body: pollBody };
 
-    // C's first messages after joining (profile pushes) race with each other on this stack; let them settle before the events are sent
-    const warm = await c.engine.sendText(chatId, 'hello');
-    for (const cl of [a, b]) await waitFor(`${cl.name} has the warm-up text`, async () => (await cl.messages(chatId)).find((m) => m.clientMsgId === warm)?.seq != null, 30_000);
-    await waitFor('C is idle', async () => (await c.messages(chatId)).every((m) => m.seq != null), 30_000);
-
+    // C's very first sends after joining: no warm-up, no waiting between rows (regression: S31 / the sender-key start covers members not yet vouched for)
     const at = Date.now();
     // C is not the author: a forged set (shared or not) and a forged end; B votes legitimately; A ticks and closes for real
     const forgedSet = await sent(c, chatId, c.engine.sendTodoOp(chatId, { id: todoId, from: aId, at, op: 'set', title: 'HACKED', items: [{ id: 'evil', text: 'gotcha' }] }));

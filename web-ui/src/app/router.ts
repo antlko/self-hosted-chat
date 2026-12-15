@@ -12,7 +12,8 @@ export type Route =
   | { name: 'new' }
   | { name: 'archive' }
   | { name: 'folders' }
-  | { name: 'settings' };
+  | { name: 'settings' }
+  | { name: 'profilebg' };
 
 export function parse(p: string): Route {
   const s = p.split('/').filter(Boolean);
@@ -27,6 +28,7 @@ export function parse(p: string): Route {
   if (s[0] === 'new') return { name: 'new' };
   if (s[0] === 'archive') return { name: 'archive' };
   if (s[0] === 'folders') return { name: 'folders' };
+  if (s[0] === 'settings' && s[1] === 'profile-background') return { name: 'profilebg' };
   if (s[0] === 'settings') return { name: 'settings' };
   return { name: 'home' };
 }

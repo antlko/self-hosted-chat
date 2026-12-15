@@ -132,7 +132,7 @@ are automatic (store-then-ack, coalesced ~100 ms).
 
 Levels: `verified` (invite-paired: invitee checked the fingerprint prefix, inviter checked the join proof, or user compared the
 number), `vouched`, `unverified` (explicitly accepted by the user; direct chats fall back to it), `awaiting` (**every other group member
-announced by the server starts here**: no sender key is sent to them and their messages stay `pending-decrypt`; UI: `newMemberPending`),
+announced by the server starts here**: no sender key is sent to them and their messages stay `pending-decrypt`; UI: `newMemberPending`; but a member active when our sender chain was created is still owed that chain from its first counter once a vouch/proof trusts it, so a burst of messages sent right after joining is readable by a not-yet-vouched member; explicit `acceptMember` starts at the current counter),
 `rejected` (invalid proof / vouch mismatch).
 
 **Vouch rule** (no server-claimed roles are ever used): a `member_add` message makes a member `vouched` only if its signer
@@ -318,7 +318,7 @@ Features never reach into the engine. `engine.internals` (the raw context) is a 
 | `MemberView.avatar`, `ChatSummary.avatar` | Same string for other members; `ChatSummary.avatar` is the peer's photo of a DIRECT chat (groups: always undefined, initials). |
 | `isValidAvatar(s)`, `AVATAR_MAX_B64` (24,000) | The strict validator (see PROTOCOL.md 5c). |
 
-**Profile sync** (`engine/profsync.ts`; no wire change, see PROTOCOL.md 5c). The OWNER pushes; there is no pull.
+**Profile sync** (`engine/profsync.ts`; the only wire addition is the optional `bg`, see PROTOCOL.md 5c and ADR-016: `setProfileBackground(bg, share)` / `contactBackground(userId)`, `getProfile()` returns `bg` / `bgShare`). The OWNER pushes; there is no pull.
 * Own counters in the `profile` setting: `rev` (any change) and `avatarRev` (the photo changed); missing = 1. Per chat `ChatRecord.profSent {rev, avatarRev}` = what has been QUEUED into that chat (missing = {1,1}: an upgrade resends nothing). The marker is written in the SAME atomic store write as the outbox row (`MessageService.enqueue(..., {chatPatch})`), so after a crash both exist or neither. If queueing throws (blocked, closed, store fault) the marker stays behind and a later trigger retries. A profile row that fails for good (`onError`, not a retryable code) resets that chat's marker to {0,0} in the same write and emits an `error` event `PROFILE_REJECTED`. Sends are serialised per chat, so concurrent triggers never queue two.
 * LIGHT item: the name only (no `avatar` field; `avatar: ''` announces a removal), well under 1 KB. HEAVY item: with the photo (up to 24 KB). Receivers treat an item without `avatar` as "photo unchanged".
 * Eager (`setProfile`): a light item into every active chat that is behind; a heavy one only into the 10 most recently active non-archived chats (`lastActivityTs`) and the open chat. A chat behind on the photo but not chosen gets the light item now (marker {rev, old avatarRev}).

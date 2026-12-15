@@ -50,3 +50,48 @@ describe('message menu motion (ADR-014)', () => {
     expect(container.querySelector('.msg-menu-item-ph')).not.toBeNull();
   });
 });
+
+describe('message menu placement: never over the bubble it belongs to', () => {
+  const opener = (r: { left: number; right: number; top: number; bottom: number }): HTMLElement => {
+    const el = document.createElement('div');
+    el.getBoundingClientRect = () => ({ ...r, x: r.left, y: r.top, width: r.right - r.left, height: r.bottom - r.top, toJSON: () => ({}) });
+    return el;
+  };
+  const place = async (r: { left: number; right: number; top: number; bottom: number }, at: { x: number; y: number }, anchored: boolean) => {
+    render(<MessageMenuHost />);
+    act(() => openMenu(msg, at, opener(r), false, anchored));
+    const el = (await screen.findByRole('menu')) as HTMLElement;
+    return { top: parseFloat(el.style.top), left: parseFloat(el.style.left) };
+  };
+  const vp = (w: number, h: number) => {
+    Object.defineProperty(window, 'innerWidth', { value: w, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: h, configurable: true });
+  };
+  afterEach(() => vp(1024, 768));
+
+  it('right click (pointer inside the bubble) with room below: 8 px under the bubble', async () => {
+    vp(1280, 800);
+    const b = { left: 400, right: 700, top: 200, bottom: 240 };
+    const { top } = await place(b, { x: 450, y: 220 }, false);
+    expect(top).toBe(b.bottom + 8);
+  });
+
+  it('right click on a bubble near the bottom: the menu goes above it, 8 px clear, even though the pointer is inside the bubble', async () => {
+    vp(1280, 800);
+    const b = { left: 350, right: 560, top: 657, bottom: 690 };
+    const { top } = await place(b, { x: 400, y: 673 }, false);
+    const h = b.top - 8 - top; // menu height used by the layout (rows * 40 + padding + reaction row)
+    expect(h).toBeGreaterThanOrEqual(224);
+    expect(h).toBeLessThanOrEqual(344);
+    expect(top + h).toBeLessThanOrEqual(b.top - 8);
+  });
+
+  it('at 375 px a bubble at the left edge keeps a 12 px margin; the menu is above the bubble when there is no room below', async () => {
+    vp(375, 740);
+    const b = { left: 2, right: 215, top: 597, bottom: 633 };
+    const { top, left } = await place(b, { x: 20, y: 610 }, true);
+    expect(left).toBeGreaterThanOrEqual(12);
+    expect(left + 248).toBeLessThanOrEqual(375 - 12);
+    expect(top).toBeLessThanOrEqual(b.top - 8 - 224);
+  });
+});

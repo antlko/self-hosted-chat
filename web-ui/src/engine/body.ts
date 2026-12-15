@@ -1,5 +1,6 @@
 /** Plaintext message JSON (docs/ARCHITECTURE.md section 2): `{v:1,t:...}` padded and sealed by the crypto layer. */
 import { dec, enc } from './text';
+import { decodeProfileBg } from './profilebg';
 
 /** Optional fields of text/photo/file/voice bodies (docs/PROTOCOL.md section 5b). Old clients ignore both. */
 export interface ReplyRef {
@@ -84,6 +85,8 @@ export interface ProfileBody {
   /** Sender's app version tag (e.g. "v1.7.1") and short build id (`b`). Both optional, see decodeApp. Old clients ignore them. */
   app?: string;
   b?: string;
+  /** Profile background shown to contacts (profilebg.ts, PROTOCOL.md 5c): a known id, or '' = none / retracted. Absent = unchanged (never announced, or an older client). */
+  bg?: string;
 }
 
 /** App version strings on the wire: at most 32 characters of [A-Za-z0-9._+-]. Anything else is dropped (the name still applies). */
@@ -117,6 +120,11 @@ export function isValidAvatar(v: unknown): v is string {
 function decodeAvatar(v: unknown): string | undefined {
   if (v === '') return '';
   return isValidAvatar(v) ? v : undefined;
+}
+/** `bg` of a profile body: a known id or '' (see decodeProfileBg); anything malformed is dropped (the name still applies). */
+function decodeBg(o: Record<string, unknown>): { bg?: string } {
+  const bg = decodeProfileBg(o.bg);
+  return bg === undefined ? {} : { bg };
 }
 /** `app` (+ optional `b`) of a profile body: both valid or the whole field dropped; `b` alone is meaningless. */
 function decodeApp(o: Record<string, unknown>): { app?: string; b?: string } {
@@ -228,8 +236,8 @@ export const MIN_POLL_OPTS = 2;
 export const MAX_POLL_OPTS = 10;
 export const MAX_ARTICLE_TITLE = 200;
 export const MAX_ARTICLE_MD = 50_000;
-export const VNOTE_MAX_SIZE = 16 * 1024 * 1024;
-export const VNOTE_MAX_DURATION = 90;
+export const VNOTE_MAX_SIZE = 24 * 1024 * 1024;
+export const VNOTE_MAX_DURATION = 150;
 export interface TodoItem {
   /** `[a-z0-9]{1,8}`, unique within the list */
   id: string;
@@ -574,7 +582,7 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
       if (o.op === 'photo') return isValidAvatar(o.avatar) && isInt(o.at, 0, Number.MAX_SAFE_INTEGER) ? { v: 1, t: 'meta', op: 'photo', avatar: o.avatar, at: o.at } : null;
       return o.op === 'name' && isStr(o.name) && o.name.length <= 200 ? { v: 1, t: 'meta', op: 'name', name: o.name } : null;
     case 'profile':
-      return isStr(o.name) && o.name.length <= 200 ? { v: 1, t: 'profile', name: o.name, avatar: decodeAvatar(o.avatar), ...decodeApp(o) } : null;
+      return isStr(o.name) && o.name.length <= 200 ? { v: 1, t: 'profile', name: o.name, avatar: decodeAvatar(o.avatar), ...decodeApp(o), ...decodeBg(o) } : null;
     case 'member_add':
     {
       const fpOk = (x: unknown): x is { userId: string; deviceId: string; fp: string } =>

@@ -112,7 +112,7 @@ describe('VnoteRecorder', () => {
     await r2.start();
     expect((await r2.finish())!.thumb).toBeUndefined();
   });
-  it('limit: stops by itself at 60 s and reports it', async () => {
+  it('limit: stops by itself at 2 min and reports it', async () => {
     const m = mk();
     const r = new VnoteRecorder(m.deps, async () => undefined);
     const ended = vi.fn();
@@ -120,13 +120,13 @@ describe('VnoteRecorder', () => {
     await r.start();
     const limit = m.timers.find((x) => x.ms === MAX_VNOTE_SEC * 1000);
     expect(limit).toBeTruthy();
-    m.advance(60_000);
+    m.advance(120_000);
     limit!.cb();
     expect(ended).toHaveBeenCalledWith('limit');
     const out = await r.finish(); // called while the final data is still on the way
     expect(out).not.toBeNull(); // regression: the limit used to lose the take
     expect(out!.blob.size).toBe(3000);
-    expect(out!.duration).toBe(60);
+    expect(out!.duration).toBe(120);
     expect(m.stream.tracks.every((t) => t.stopped)).toBe(true);
   });
   it('cancel and an interruption (track ended) release every track', async () => {

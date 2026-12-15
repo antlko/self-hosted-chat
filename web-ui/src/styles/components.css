@@ -1681,3 +1681,8 @@ html[dir='rtl'] [aria-checked='true'] > .switch::after {
   flex-direction: column;
   gap: 2px;
 }
+.folder-sum {
+  margin: 0;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

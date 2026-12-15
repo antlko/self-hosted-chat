@@ -188,7 +188,7 @@ describe('mic button: tap switches, hold records', () => {
     expect(sent.vnote).not.toHaveBeenCalled();
     expect(container.querySelector('.rec')).toBeNull();
   });
-  it('slide up locks; the 60 s limit opens review (tracks already stopped), Send then sends', async () => {
+  it('slide up locks; the 2 min limit opens review (tracks already stopped), Send then sends', async () => {
     const { container } = await mount();
     const b = btn(container);
     await toCam(b);
@@ -198,7 +198,7 @@ describe('mic button: tap switches, hold records', () => {
     await wait(10);
     expect(container.querySelector('.rec.locked')).not.toBeNull();
     up(b);
-    await wait(59_000);
+    await wait(119_000);
     expect(container.querySelector('.rec.locked')).not.toBeNull();
     expect(allStopped()).toBe(false); // still recording
     await wait(1500);
@@ -209,7 +209,7 @@ describe('mic button: tap switches, hold records', () => {
     fireEvent.click(container.querySelector('.rec-send')!);
     await wait(10);
     expect(sent.vnote).toHaveBeenCalledTimes(1);
-    expect(sent.vnote.mock.calls[0]![1].duration).toBe(60);
+    expect(sent.vnote.mock.calls[0]![1].duration).toBe(120);
   });
   it('review: the trash button discards without sending', async () => {
     const { container } = await mount();
@@ -375,7 +375,7 @@ describe('mic button: tap switches, hold records', () => {
     await wait(400);
     move(b, 100, 120); // lock
     up(b);
-    await wait(60_500); // the 60 s limit ends it: the recorder delivers no data
+    await wait(120_500); // the 2 min limit ends it: the recorder delivers no data
     expect(toasts.value.map((x) => x.text)).toEqual(['Recording failed, try again']);
     expect(container.querySelector('.rec')).toBeNull(); // no review with nothing to send
     expect(allStopped()).toBe(true);

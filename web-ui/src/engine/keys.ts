@@ -115,11 +115,27 @@ export class KeyService {
     return out;
   }
 
+  /** Devices that are active members now, except ourselves, rejected contacts and contacts with an unaccepted key change. */
+  private startRecipients(chatId: string): string[] {
+    const out: string[] = [];
+    for (const m of this.c.activeMembers(chatId)) {
+      if (m.userId === this.c.session.userId) continue;
+      const ct = this.c.contacts.get(m.userId);
+      if (ct && (ct.pendingChange || ct.trust === 'rejected' || ct.deviceId !== m.deviceId)) continue;
+      out.push(m.deviceId);
+    }
+    return out;
+  }
+
   /** New chain (in memory; the caller persists via senderOp together with whatever else changes). */
   newSender(chatId: string, previous?: SenderState): SenderState {
     const chain = SenderChain.create();
     const snap = chain.snapshot();
-    const recipients = this.targetMembers(chatId).map((t) => t.deviceId);
+    // Every ACTIVE member (not only the ones trusted right now) is owed what this chain seals from its first counter: a member that is in the
+    // group but that we have not vouched for yet (a joiner meeting the existing members through the inviter's vouch) gets the SKD later,
+    // from CK_start, once trusted. Snapshotting the current counter instead would make everything sealed in between undecryptable
+    // for it (REPLAY). Members that join after this point are not listed: they start at the then-current counter (no history).
+    const recipients = this.startRecipients(chatId);
     if (previous) {
       previous.chain.destroy();
       if (previous.start) wipe(previous.start.ck);
@@ -141,6 +157,23 @@ export class KeyService {
     if (st.count >= (r?.maxMessages ?? 1000)) return 'periodic-count';
     if (this.c.now() - st.createdAt >= (r?.maxAgeMs ?? 7 * 86_400_000)) return 'periodic-time';
     return null;
+  }
+
+  /**
+   * The user explicitly accepted (TOFU) a member nobody vouched for: it starts at the CURRENT counter, not at the chain start, so accepting
+   * somebody never hands over what was sealed while they were only announced. Vouched / proven members keep the chain-start rights (see newSender).
+   */
+  async forgoStart(chatId: string, deviceId: string): Promise<void> {
+    await this.c.locks.run(chatId, async () => {
+      const st = await this.loadSender(chatId);
+      if (!st?.start || !st.start.recipients.includes(deviceId) || st.distributed.has(deviceId)) return;
+      st.start.recipients = st.start.recipients.filter((d) => d !== deviceId);
+      if (st.start.recipients.length === 0) {
+        wipe(st.start.ck);
+        st.start = undefined;
+      }
+      await this.c.applyActive([await this.senderOp(chatId, st)]);
+    });
   }
 
   /** Rotate now (mandatory on removal/leave/rollback/key change), persist, then distribute. */

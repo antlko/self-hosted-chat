@@ -2,11 +2,11 @@ import { useState } from 'preact/hooks';
 import { chats, engine, folderState } from '../../app/state';
 import { toast } from '../../app/toast';
 import { EngineError, MAX_FOLDERS, MAX_FOLDER_NAME, folderIncludes, type ChatFolder } from '../../engine';
-import { lang } from '../../i18n';
+import { lang, t } from '../../i18n';
 import { IconChevron } from '../../ui/Icons';
 import { Screen } from '../../ui/Screen';
 import '../settings/settings.css';
-import { fs } from './foldersStrings';
+import { folderSummary, fs } from './foldersStrings';
 import { mainChats } from './archive';
 import { tabIds } from './folders';
 
@@ -60,7 +60,7 @@ function Picker({ folder, done }: { folder: ChatFolder; done: () => void }) {
             <li key={c.chatId}>
               <label class={`pick-row${auto(c) ? ' auto' : ''}`}>
                 <input type="checkbox" checked={sel.has(c.chatId) || auto(c)} disabled={auto(c)} onChange={() => toggle(c.chatId)} />
-                <bdi>{c.title ?? ''}</bdi>
+                <bdi>{c.title ?? t('chats.untitled')}</bdi>
               </label>
             </li>
           ))}
@@ -128,9 +128,12 @@ function FolderRow({ f, i, n }: { f: ChatFolder; i: number; n: number }) {
           </button>
         )}
       </form>
+      <p class="muted folder-sum" data-testid="folder-summary">
+        {folderSummary(f, (id) => chats.value.find((c) => c.chatId === id)?.kind)}
+      </p>
       <div class="folder-actions">
         <button type="button" class="btn secondary small" onClick={() => setPicking(true)}>
-          {fs('chooseChats')} ({fs('chatsCount', { n: f.chatIds.length })})
+          {fs('chooseChats')}
         </button>
         <button type="button" class="icon-btn" aria-label={fs('up')} title={fs('up')} disabled={i === 0} onClick={() => move(-1)}>
           <IconChevron class="icon-up" />
@@ -176,8 +179,8 @@ export function FoldersScreen() {
         <p class="muted">{fs('hint')}</p>
         <form class="row-form" onSubmit={add}>
           <input class="input" type="text" maxLength={MAX_FOLDER_NAME} placeholder={fs('newName')} aria-label={fs('newName')} value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} />
-          <button type="submit" class="btn primary small" disabled={!name.trim()}>
-            {fs('add')}
+          <button type="submit" class="btn primary small" aria-label={fs('add')} disabled={!name.trim()}>
+            {fs('addShort')}
           </button>
         </form>
         {folders.length === 0 ? (

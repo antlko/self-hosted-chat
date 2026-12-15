@@ -883,6 +883,7 @@ export class ChatService {
     if (!c.members.get(chatId)?.get(userId) || !ct) throw new EngineError('NOT_FOUND', 'unknown member');
     if (ct.pendingChange) throw new EngineError('BAD_ARGUMENT', 'use acceptKeyChange');
     if (ct.trust === 'awaiting' || ct.trust === 'rejected') await this.setContact({ ...ct, trust: 'unverified' });
+    if (!this.isChatTrusted(chatId, userId)) await c.keys.forgoStart(chatId, c.members.get(chatId)!.get(userId)!.deviceId); // explicit TOFU: no history
     if (await this.trustInChat(chatId, userId)) await this.onAccepted(chatId, userId, 'tofu');
     c.emitChats(...this.chatsWithUser(userId));
   }
@@ -944,8 +945,9 @@ export class ChatService {
   /**
    * `userId` is the AUTHENTICATED sender (resolved from the verified envelope's device), never a field of the body.
    * `avatar`: undefined = not announced / dropped as invalid (keep the stored one), '' = removed, else a validated base64 JPEG.
+   * `bg`: the profile background (profilebg.ts; already validated by decodeBody): undefined = not announced (keep), '' = none, else a known id.
    */
-  async applyProfile(userId: string, name: string, avatar?: string, rawTs?: number, app?: string, appBuild?: string): Promise<void> {
+  async applyProfile(userId: string, name: string, avatar?: string, rawTs?: number, app?: string, appBuild?: string, bg?: string): Promise<void> {
     const ct = this.c.contacts.get(userId);
     if (!ct) return;
     // The server time of a message is not trusted without a bound: one profile stamped far in the future would otherwise pin `profileTs` and make
@@ -957,8 +959,11 @@ export class ChatService {
     const newTs = ts !== undefined && ts !== ct.profileTs ? ts : undefined;
     // The app version (already validated by decodeBody): a profile without it (older client) leaves what we know untouched.
     const appChanged = app !== undefined && (ct.app !== app || ct.appBuild !== appBuild);
-    if (ct.name === name && ct.avatar === nextAvatar && newTs === undefined && !appChanged) return;
+    const nextBg = bg === undefined ? ct.bg : bg === '' ? undefined : bg;
+    if (ct.name === name && ct.avatar === nextAvatar && newTs === undefined && !appChanged && ct.bg === nextBg) return;
     const next = { ...ct, name };
+    if (nextBg === undefined) delete next.bg;
+    else next.bg = nextBg;
     if (appChanged) {
       next.app = app;
       if (appBuild !== undefined) next.appBuild = appBuild;
@@ -975,7 +980,7 @@ export class ChatService {
     }
     await this.setContact(next);
     this.c.emitChats(...this.chatsWithUser(userId));
-    if (ct.avatar !== nextAvatar) this.c.events.emit('profile', { userIds: [userId] });
+    if (ct.avatar !== nextAvatar || ct.bg !== nextBg) this.c.events.emit('profile', { userIds: [userId] });
     // The contact's app version is new to us (an update, or the first time we hear it). Our own announcement may have reached them while they ran a build
     // that ignores the field, and `profSent` would never resend it: answer once with our profile (photo included). It ends there: the other side only answers
     // when OUR version was news to it (see ADR-011). The answer carries the photo too: a peer that upgraded later must end up with our current photo (an old build may have dropped it, and `profSent` only records "queued").
@@ -1004,7 +1009,7 @@ export class ChatService {
     const chatIds = this.chatsWithUser(userId);
     const linkTs = Math.max(ct.linkTs ?? 0, o.linkTs ?? 0);
     const now = c.now();
-    const next: ContactRecord = { userId, deviceId, identityPub, trust: o.keepTrust ? ct.trust : 'unverified', name: ct.name, avatar: ct.avatar, avatarKey: ct.avatarKey, profileTs: ct.profileTs, firstSeenAt: ct.firstSeenAt, ...(ct.app !== undefined ? { app: ct.app, ...(ct.appBuild !== undefined ? { appBuild: ct.appBuild } : {}), ...(ct.appAt !== undefined ? { appAt: ct.appAt } : {}) } : {}) };
+    const next: ContactRecord = { userId, deviceId, identityPub, trust: o.keepTrust ? ct.trust : 'unverified', name: ct.name, avatar: ct.avatar, avatarKey: ct.avatarKey, ...(ct.bg !== undefined ? { bg: ct.bg } : {}), profileTs: ct.profileTs, firstSeenAt: ct.firstSeenAt, ...(ct.app !== undefined ? { app: ct.app, ...(ct.appBuild !== undefined ? { appBuild: ct.appBuild } : {}), ...(ct.appAt !== undefined ? { appAt: ct.appAt } : {}) } : {}) };
     if (linkTs > 0) next.linkTs = linkTs;
     if (o.keepTrust && o.via) {
       next.prior = { deviceId: ct.deviceId, identityPub: ct.identityPub, until: now + PRIOR_KEY_MS };

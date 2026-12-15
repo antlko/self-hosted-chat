@@ -1,9 +1,15 @@
 import { mkdirSync } from 'node:fs';
 import type { Page } from '@playwright/test';
-import { expect, frames, pair, settled, shot, test, texts, type User } from './fixtures';
+import { expect, frames, pair as pairUp, settled, shot, test, texts, type User } from './fixtures';
 
 /** The paperclip menu and the `/` command popup (ADR-015, WP2). Runs on desktop and phone profiles; touch devices tap instead of pressing Enter. */
 
+/** pair() returns while the chat is still settling (the composer can be re-created once the join is processed): wait until Alice sees "Bob joined" before touching it. */
+const pair = async (...args: Parameters<typeof pairUp>): ReturnType<typeof pairUp> => {
+  const r = await pairUp(...args);
+  await expect(r.a.page.getByText('Bob joined')).toBeVisible();
+  return r;
+};
 const field = (p: Page) => p.getByRole('textbox', { name: 'Message' });
 const clip = (p: Page) => p.getByRole('button', { name: 'Attach' });
 const isTouch = (p: Page) => p.evaluate(() => !matchMedia('(hover: hover) and (pointer: fine)').matches);

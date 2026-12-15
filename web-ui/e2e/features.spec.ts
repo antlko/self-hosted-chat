@@ -81,7 +81,7 @@ test('Lock now stops a playing voice message and revokes its decrypted media URL
   await b.page.getByPlaceholder('New passphrase').fill('correct horse');
   await b.page.getByRole('button', { name: 'Save' }).click();
   await expect(b.page.getByRole('button', { name: 'Lock now' })).toBeVisible();
-  await b.page.getByRole('button', { name: 'Back' }).click();
+  await b.page.getByRole('button', { name: 'Back', exact: true }).click();
   await b.page.evaluate(() => {
     const w = window as unknown as { __audios: HTMLAudioElement[]; __revoked: string[]; Audio: typeof Audio };
     w.__audios = [];

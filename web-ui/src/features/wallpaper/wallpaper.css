@@ -257,3 +257,24 @@
   box-shadow: 0 0 0 4px var(--bg);
   border-radius: 50%;
 }
+/* a member / safety screen centres its children: the banner spans the width */
+.safety > .info-backdrop {
+  align-self: stretch;
+  margin-block-end: -54px; /* the column's 18px gap + a 36px overlap with the 64px avatar */
+}
+.info-backdrop + .info-head {
+  position: relative; /* paints the avatar above the banner */
+}
+
+/* "My profile background": the preview is the banner + avatar exactly as a contact sees them */
+.pb-preview {
+  display: flex;
+  flex-direction: column;
+  padding-block-end: 12px;
+}
+.pb-share {
+  margin-block-start: 8px;
+}
+.wp-art.wp-color {
+  inset: 0;
+}

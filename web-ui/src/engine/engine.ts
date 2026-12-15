@@ -25,6 +25,7 @@ import { OutboxMap } from './outbox-index';
 import { ProfileSync } from './profsync';
 import { MessageService } from './messages';
 import { type FwdInfo, type MessageBody, type ReplyRef, type TodoItem, type VnoteBody, isValidAvatar, normalizeExtras } from './body';
+import { isKnownProfileBg } from './profilebg';
 import { sendArticle, sendPoll, sendTodo, sendTodoOp, sendVnote, sendVote } from './cards';
 import type { MoveIn, MoveOut } from './move/types';
 import type { ChatSummary, ConnectionState, DeleteChatResult, DeleteResult, EngineEvents, EngineOptions, InviteLinkView, InvitePreview, MessagePage, MessageView, ReactionOutcome, SafetyInfo } from './types';
@@ -1140,9 +1141,28 @@ export class Engine {
 
   // ---- profile / calls -----------------------------------------------------------------------------------------
 
-  async getProfile(): Promise<{ name: string; avatar?: string } | undefined> {
-    const p = await this.ctx.store.getSetting<{ name: string; avatar?: string }>('profile');
-    return p && (p.avatar === undefined ? { name: p.name } : { name: p.name, avatar: p.avatar }); // the revision counters stay internal
+  async getProfile(): Promise<{ name: string; avatar?: string; bg?: string; bgShare?: boolean } | undefined> {
+    const p = await this.ctx.store.getSetting<{ name: string; avatar?: string; bg?: string; bgShare?: boolean }>('profile');
+    if (!p) return undefined;
+    const bg = isKnownProfileBg(p.bg) ? p.bg : undefined; // the revision counters stay internal
+    return { name: p.name, ...(p.avatar === undefined ? {} : { avatar: p.avatar }), ...(bg ? { bg } : {}), ...(p.bgShare ? { bgShare: true } : {}) };
+  }
+  /** A contact's profile background (a PROFILE_BG_IDS id) or undefined. Synchronous and cheap: use it for rendering (re-read on the `profile` event). */
+  contactBackground(userId: string): string | undefined {
+    const bg = this.ctx.contacts.get(userId)?.bg;
+    return isKnownProfileBg(bg) ? bg : undefined;
+  }
+  /**
+   * My profile background ('' = none) and whether my contacts see it (ADR-016). Stored on this device either way; only the id is sent, only while `share`
+   * is true, in the profile messages of every active chat. Turning sharing off (or clearing the background) after it was shared retracts it.
+   */
+  async setProfileBackground(bg: string, share: boolean): Promise<void> {
+    this.guard();
+    if (bg !== '' && !isKnownProfileBg(bg)) throw new EngineError('BAD_ARGUMENT', 'bad background');
+    if (!(await this.getProfile())?.name) throw new EngineError('BAD_ARGUMENT', 'no profile yet: set a name first');
+    const write = this.profileWrites.then(() => this.ctx.profsync.saveBackground(bg, share));
+    this.profileWrites = write.then(() => undefined, () => undefined);
+    if (await write) await this.flushProfile();
   }
   /** A contact's profile photo (raw base64 JPEG, validated when received), or undefined. Synchronous and cheap: use it for rendering (re-read on the `profile` event). */
   contactAvatar(userId: string): string | undefined {
@@ -1275,7 +1295,7 @@ export class Engine {
     this.guard();
     return sendArticle(this, chatId, a, opts);
   }
-  /** Queues a round video message (ADR-015 / PROTOCOL 5l) for an already uploaded media blob: mp4/webm, <= 16 MiB, duration 0..90 s, side 96..720. Invalid body, `reply` or `fwd`: BAD_ARGUMENT, nothing queued. */
+  /** Queues a round video message (ADR-015 / PROTOCOL 5l) for an already uploaded media blob: mp4/webm, <= 24 MiB, duration 0..150 s, side 96..720. Invalid body, `reply` or `fwd`: BAD_ARGUMENT, nothing queued. */
   sendVnote(chatId: string, body: VnoteBody): Promise<string> {
     this.guard();
     return sendVnote(this, chatId, body);

@@ -73,6 +73,7 @@ export function Attach({ chatId }: { chatId: string; hasText: boolean }) {
     };
     const esc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
+      e.preventDefault(); // used: a screen listening for Esc on window must not also go back
       setOpen(false);
       if (root.current?.contains(document.activeElement)) btn.current?.focus({ preventScroll: true });
     };

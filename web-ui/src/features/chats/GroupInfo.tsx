@@ -1,5 +1,5 @@
 import { useRef, useState } from 'preact/hooks';
-import { avatarSrc, peerAvatarSrc, useOwnProfile } from '../../app/profile';
+import { avatarSrc, peerAvatarSrc, peerBackground, useOwnProfile } from '../../app/profile';
 import { chats, engine } from '../../app/state';
 import { chatPath, navigate } from '../../app/router';
 import { toast } from '../../app/toast';
@@ -62,7 +62,7 @@ export function GroupInfo({ chatId }: { chatId: string }) {
 
   return (
     <Screen title={t('info.title')} back={chatPath(chatId)}>
-      {!group && <Lazy load={loadBackdrop} pick={(m) => m.InfoBackdrop} chatId={chatId} />}
+      {!group && <Lazy load={loadBackdrop} pick={(m) => m.InfoBackdrop} chatId={chatId} bg={peerBackground(peerId)} />}
       <div class="info-head">
         <PresenceAvatar peerId={peerId} id={chatId} name={title} size={88} src={group ? avatarSrc(chatId, chat.avatar, chat.avatarKey) : peerAvatarSrc(chat.members.find((m) => !m.self && !m.left)?.userId)} />
         <h3>

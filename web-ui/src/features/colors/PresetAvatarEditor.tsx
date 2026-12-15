@@ -48,7 +48,7 @@ export function PresetAvatarEditor({ name, chatId, close }: { name: string; chat
   };
 
   return (
-    <div class="photo-editor" data-testid="preset-avatar-editor">
+    <div class="photo-editor preset-editor" data-testid="preset-avatar-editor">
       <div class="card">
         <h3>{cc('photoColorsTitle')}</h3>
         <div class="photo-crop cc-prev">
@@ -60,7 +60,7 @@ export function PresetAvatarEditor({ name, chatId, close }: { name: string; chat
           <input class="input" type="text" value={text} maxLength={8} data-testid="preset-avatar-text" onInput={(e) => setText(avatarGlyphs((e.target as HTMLInputElement).value))} />
         </label>
         <p class="cc-hint muted">{chatId ? cc('groupHint') : cc('photoColorsHint')}</p>
-        <div class="confirm">
+        <div class="confirm pe-foot">
           <button type="button" class="btn primary" disabled={busy} data-testid="preset-avatar-save" onClick={() => void save()}>
             {t('common.save')}
           </button>

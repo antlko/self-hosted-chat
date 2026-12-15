@@ -25,6 +25,8 @@ import { settingsItems } from './slots';
 import { Group, Pad, Row, Segmented, Tile } from './ui';
 import { ss } from './strings';
 import { cc } from '../colors/strings';
+import { pb } from '../profilebg/strings';
+import { useOwnProfile } from '../../app/profile';
 
 const LANG_NAMES: Record<Lang, string> = { en: 'English', ru: 'Русский', uk: 'Українська' };
 const THEMES: Theme[] = ['system', 'light', 'dark'];
@@ -245,6 +247,7 @@ export function Settings() {
   const l = lang.value;
   const admin = engine.me.role === 'admin';
   const extra = settingsItems.list();
+  const own = useOwnProfile();
   // warm the chunks of the dialogs and sections this page opens, one per idle slot
   useEffect(() => prefetchIdle(loadRecoverySettings, loadOldDevice, loadCreateCode, ...(admin ? [loadAdmin] : [])), [admin]);
   return (
@@ -264,6 +267,7 @@ export function Settings() {
           <SegRow icon={IconGlobe} tone="blue" label={t('settings.language')}>
             <Segmented value={l} label={t('settings.language')} options={(Object.keys(LANG_NAMES) as Lang[]).map((id) => ({ id, text: LANG_NAMES[id] }))} onPick={(v) => void chooseLang(v)} />
           </SegRow>
+          <Row icon={IconPalette} tone="teal" chevron label={pb('row')} sub={own?.bg ? (own.bgShare ? pb('rowShared') : pb('rowLocal')) : pb('rowNone')} onClick={() => navigate('/settings/profile-background')} />
           <Pad class="sg-colors">
             <p class="sg-sub">{cc('listTitle')}</p>
             <Lazy load={loadListColor} pick={(m) => m.ListColorSection} />

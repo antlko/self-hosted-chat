@@ -206,18 +206,21 @@ export function MessageMenuHost() {
   const vw = innerWidth;
   const vh = Math.min(innerHeight, vv()?.height ?? innerHeight); // with the keyboard open the menu stays above it
   const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi));
-  let left = clamp(shown.x + MENU_W + 8 > vw ? shown.x - MENU_W : shown.x, 8, vw - MENU_W - 8);
-  let top = clamp(shown.y + h + 8 > vh ? shown.y - h : shown.y, 8, vh - h - 8);
-  const a = shown.anchor;
+  const M = 12; // viewport margin
+  const GAP = 8; // between the menu and the bubble
+  let left = clamp(shown.x + MENU_W + 8 > vw ? shown.x - MENU_W : shown.x, M, vw - MENU_W - M);
+  let top = clamp(shown.y + h + 8 > vh ? shown.y - h : shown.y, M, vh - h - M);
+  // the menu never covers the bubble it belongs to (also when it opened at the pointer: right click): below it when that fits, else above it
+  const a = shown.anchor ?? shown.target;
   if (a) {
-    // next to the bubble, on its side (own messages right, received left): below it when that fits, else above it; the message stays visible
-    left = clamp(shown.msg.outgoing ? a.right - MENU_W : a.left, 8, vw - MENU_W - 8);
-    if (a.bottom + 6 + h + 8 <= vh) top = a.bottom + 6;
-    else if (a.top - 6 - h >= 8) top = a.top - 6 - h;
-    else top = clamp(vh - h - 8, 8, vh - h - 8); // a bubble as tall as the screen: bottom edge of the viewport
+    // anchored (touch, keyboard): on the bubble's side (own messages right, received left); at the pointer: horizontally where the pointer is
+    if (shown.anchor) left = clamp(shown.msg.outgoing ? a.right - MENU_W : a.left, M, vw - MENU_W - M);
+    if (a.bottom + GAP + h + M <= vh) top = a.bottom + GAP;
+    else if (a.top - GAP - h >= M) top = a.top - GAP - h;
+    else if (shown.anchor) top = clamp(vh - h - M, M, vh - h - M); // a bubble as tall as the screen: bottom edge of the viewport
   }
   // grow from the corner nearest to what the menu belongs to (the bubble edge it hangs off, or the pointer)
-  const refX = a ? (shown.msg.outgoing ? a.right : a.left) : shown.x;
+  const refX = shown.anchor ? (shown.msg.outgoing ? a!.right : a!.left) : shown.x;
   const refY = a ? (top >= a.bottom ? a.bottom : a.top) : shown.y;
   const origin = `${clamp(refX - left, 0, MENU_W)}px ${clamp(refY - top, 0, h)}px`;
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]') ?? [])];

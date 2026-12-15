@@ -995,22 +995,54 @@
 }
 
 /* ---- round video bubble ---- */
-.bubble:has(.vn) {
-  padding: 4px;
+/* bare circle (like Telegram): no bubble background or frame; the time chip sits inside the circle's bottom. Reply / forward / sender headers keep a small card of their own. */
+.msg.in .bubble:has(.vn),
+.msg.out .bubble:has(.vn) {
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
 }
-.bubble:has(.vn) .sender {
-  padding: 3px 8px 2px;
+.bubble:has(.vn) > :is(.sender, .fwd-h, .quote) {
+  inline-size: fit-content;
+  max-inline-size: 100%;
+  margin-block: 0 4px;
+  padding: 3px 10px;
+  border-radius: 12px;
+  background: var(--bubble-in);
+  box-sizing: border-box;
+}
+.msg.out .bubble:has(.vn) > :is(.sender, .fwd-h, .quote) {
+  background: var(--bubble-out);
+}
+.bubble:has(.vn) > .quote {
+  background: color-mix(in srgb, var(--q) 12%, var(--bubble-in));
+}
+.msg.out .bubble:has(.vn) > .quote {
+  background: color-mix(in srgb, var(--q) 12%, var(--bubble-out));
+}
+/* keyboard focus rings the circle, not the invisible square */
+.bubble.can-act:has(.vn):focus-visible {
+  outline: none;
+}
+.bubble.can-act:has(.vn):focus-visible .vn-disc {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .bubble:has(.vn) .meta {
   position: absolute;
-  inset-block-end: 12px;
-  inset-inline-end: 12px;
+  inset-block-end: 22px;
+  inset-inline-start: 50%;
+  translate: -50% 0;
   margin: 0;
   float: none;
-  padding: 3px 7px;
+  padding: 3px 8px;
   border-radius: 10px;
   background: var(--pill);
   color: #fff;
+  white-space: nowrap;
+}
+[dir='rtl'] .bubble:has(.vn) .meta {
+  translate: 50% 0;
 }
 .bubble:has(.vn) .meta .tick {
   color: #fff;
@@ -1077,14 +1109,18 @@
 }
 .vn-dur {
   position: absolute;
-  inset-block-start: 12px;
-  inset-inline-start: 12px;
+  inset-block-start: 22px;
+  inset-inline-start: 50%;
+  translate: -50% 0;
   padding: 2px 8px;
   border-radius: 10px;
   background: var(--pill);
   color: #fff;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
+}
+[dir='rtl'] .vn-dur {
+  translate: 50% 0;
 }
 .chip[data-kind='vnote'] .chip-ico img {
   border-radius: 50%;

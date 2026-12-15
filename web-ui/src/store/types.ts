@@ -38,7 +38,7 @@ export interface ChatRecord {
   lastPreview?: { kind: MessageKind; text: string; ts: number; outgoing: boolean; seq: number | null };
   unread: number;
   /** Which version of MY profile (`rev`) and photo (`avatarRev`) has been queued into this chat. Missing = {1,1} (an upgrade resends nothing); written in the same atomic write as the outbox row. */
-  profSent?: { rev: number; avatarRev: number };
+  profSent?: { rev: number; avatarRev: number; bg?: true };
 }
 
 export interface MemberRecord {
@@ -76,6 +76,8 @@ export interface ContactRecord {
   avatar?: string;
   /** Short hash of `avatar`, computed once when a photo is applied (cheap change detection / cache key). Sealed together with the photo. */
   avatarKey?: string;
+  /** The contact's profile background (engine/profilebg.ts id, validated on receipt). Sealed with the name and photo. */
+  bg?: string;
   /** Server timestamp of the newest profile message applied: an older one arriving later is ignored. */
   profileTs?: number;
   /** The contact's app version as it announced it in a profile (validated tag, e.g. "v1.7.1"), the short build id and the server time it was learned. Plain, like `trust`; never rendered as HTML. */

@@ -18,12 +18,15 @@ export const foldersStrings = {
     none: 'No folders yet.',
     newName: 'New folder name',
     add: 'Add folder',
+    addShort: 'Add', // the visible label (the field beside it says "folder"); `add` is the accessible name
     rename: 'Rename',
     save: 'Save',
     del: 'Delete',
     delConfirm: 'Delete this folder? Your chats stay as they are.',
     chooseChats: 'Choose chats',
-    chatsCount: '{n} chats',
+    sumDirect: 'All direct chats',
+    sumGroups: 'All groups',
+    sumNone: 'No chats yet',
     pickTitle: 'Chats in this folder',
     pickEmpty: 'No chats to choose from.',
     up: 'Move up',
@@ -53,12 +56,15 @@ export const foldersStrings = {
     none: 'Папок пока нет.',
     newName: 'Название папки',
     add: 'Добавить папку',
+    addShort: 'Добавить',
     rename: 'Переименовать',
     save: 'Сохранить',
     del: 'Удалить',
     delConfirm: 'Удалить эту папку? Сами чаты не изменятся.',
     chooseChats: 'Выбрать чаты',
-    chatsCount: 'Чатов: {n}',
+    sumDirect: 'Все личные чаты',
+    sumGroups: 'Все группы',
+    sumNone: 'Чатов пока нет',
     pickTitle: 'Чаты в этой папке',
     pickEmpty: 'Нет чатов для выбора.',
     up: 'Выше',
@@ -88,12 +94,15 @@ export const foldersStrings = {
     none: 'Папок ще немає.',
     newName: 'Назва папки',
     add: 'Додати папку',
+    addShort: 'Додати',
     rename: 'Перейменувати',
     save: 'Зберегти',
     del: 'Видалити',
     delConfirm: 'Видалити цю папку? Самі чати не зміняться.',
     chooseChats: 'Вибрати чати',
-    chatsCount: 'Чатів: {n}',
+    sumDirect: 'Усі особисті чати',
+    sumGroups: 'Усі групи',
+    sumNone: 'Чатів ще немає',
     pickTitle: 'Чати в цій папці',
     pickEmpty: 'Немає чатів для вибору.',
     up: 'Вище',
@@ -115,4 +124,34 @@ export type FoldersKey = keyof (typeof S)['en'];
 export const fs = (k: FoldersKey, params?: Record<string, string | number>): string => {
   const s: string = S[lang.value][k] ?? S.en[k];
   return params ? s.replace(/\{(\w+)\}/g, (_, n: string) => String(params[n] ?? '')) : s;
+};
+
+const CHATS_N: Record<'en' | 'ru' | 'uk', Partial<Record<Intl.LDMLPluralRule, string>> & { other: string }> = {
+  en: { one: '{n} chat', other: '{n} chats' },
+  ru: { one: '{n} чат', few: '{n} чата', many: '{n} чатов', other: '{n} чата' },
+  uk: { one: '{n} чат', few: '{n} чати', many: '{n} чатів', other: '{n} чату' },
+};
+/** "1 chat" / "2 чата" / "5 чатів": the plural form of a chat count in the UI language. */
+export const chatsN = (n: number): string => {
+  const l = lang.value;
+  let cat: Intl.LDMLPluralRule = 'other';
+  try {
+    cat = new Intl.PluralRules(l).select(n);
+  } catch {
+    /* other */
+  }
+  return (CHATS_N[l][cat] ?? CHATS_N[l].other).replace('{n}', String(n));
+};
+
+/** What a folder includes, in words: "All direct chats + 2 chats", "3 chats", "No chats yet". `kindOf` knows the chats on this device. */
+export const folderSummary = (f: { chatIds: readonly string[]; direct: boolean; groups: boolean }, kindOf: (id: string) => string | undefined): string => {
+  const parts: string[] = [];
+  if (f.direct) parts.push(fs('sumDirect'));
+  if (f.groups) parts.push(fs('sumGroups'));
+  const extra = f.chatIds.filter((id) => {
+    const k = kindOf(id);
+    return !((f.direct && k === 'direct') || (f.groups && k === 'group'));
+  }).length;
+  if (extra > 0) parts.push(chatsN(extra));
+  return parts.length ? parts.join(' + ') : fs('sumNone');
 };

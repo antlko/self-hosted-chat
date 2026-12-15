@@ -18,8 +18,8 @@ describe('sendVnote validates with the receiver decoder before queueing', () => 
     expect(enqueueBody).toHaveBeenCalledWith('c1', expect.objectContaining({ t: 'vnote', duration: 12.3, side: 480, reply: expect.anything(), fwd: { name: 'Bob' } }));
   });
   it.each([
-    ['too big', { size: 16 * 1024 * 1024 + 1 }],
-    ['too long', { duration: 91 }],
+    ['too big', { size: 24 * 1024 * 1024 + 1 }],
+    ['too long', { duration: 151 }],
     ['negative duration', { duration: -1 }],
     ['side too small', { side: 95 }],
     ['side too large', { side: 721 }],

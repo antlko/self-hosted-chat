@@ -5,6 +5,7 @@
 export const loadDrawer = () => import('../features/chats/Drawer');
 export const loadNewChat = () => import('../features/chats/NewChat');
 export const loadSettings = () => import('../features/settings/Settings');
+export const loadProfileBg = () => import('../features/profilebg/ProfileBgScreen');
 export const loadArchive = () => import('../features/chats/ArchiveScreen');
 export const loadFolders = () => import('../features/chats/FoldersScreen');
 export const loadGroupInfo = () => import('../features/chats/GroupInfo');

@@ -1,15 +1,15 @@
 /**
  * Round video recording (ADR-015, docs/MEDIA.md): the camera is opened only by `start()`, which the controller calls after a >= 250 ms hold (never on a
  * tap, never pre-warmed). It reuses `VoiceRecorder` (same cleanup, interruption and container-fallback logic) with a video profile: one MediaRecorder on
- * the camera stream, no canvas re-encode, ~600 kbps video + 48 kbps audio, <= 60 s. The circle is made by the players (`object-fit: cover`).
+ * the camera stream, no canvas re-encode, ~500 kbps video + 48 kbps audio, <= 120 s (about 8 MB). The circle is made by the players (`object-fit: cover`).
  */
 import { VNOTE_MAX_SIZE } from '../engine/body';
 import { type RecProfile, type RecorderDeps, type Recording, type StopReason, VoiceRecorder } from './voice';
 import { VIDEO_CANDIDATES } from './vnoteMime';
 
-export const MAX_VNOTE_SEC = 60;
+export const MAX_VNOTE_SEC = 120;
 export const MIN_VNOTE_SEC = 1;
-export const VNOTE_VIDEO_BPS = 600_000;
+export const VNOTE_VIDEO_BPS = 500_000;
 export const VNOTE_AUDIO_BPS = 48_000;
 export const VNOTE_SIDE = 480;
 export const VNOTE_THUMB_PX = 64;

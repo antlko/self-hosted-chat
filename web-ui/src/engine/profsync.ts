@@ -25,10 +25,15 @@ export interface ProfileSetting {
   avatarRev?: number;
   /** The app build whose version was last announced (`tag|build`): a different one bumps `rev` once (ADR-011). */
   appKey?: string;
+  /** My profile background (a PROFILE_BG_IDS id; absent = none) and whether contacts may see it. Both stay on this device unless `bgShare`; the wire carries `bg` only while shared. */
+  bg?: string;
+  bgShare?: boolean;
 }
 export interface ProfSent {
   rev: number;
   avatarRev: number;
+  /** An id was queued into this chat and no retraction since (or a bg row failed for good). Only such a chat is ever sent `bg: ''` (a retraction); cleared when the retraction is queued. Missing = never. */
+  bg?: true;
 }
 
 export const EAGER_HEAVY = 10;
@@ -96,11 +101,39 @@ export class ProfileSync {
     const rev = (cur?.rev ?? 1) + 1;
     const avatarRev = (cur?.avatarRev ?? 1) + (photoChanged ? 1 : 0);
     const value: ProfileSetting = avatar === undefined ? { name: p.name, rev, avatarRev } : { name: p.name, avatar, rev, avatarRev };
+    if (cur?.bg !== undefined) value.bg = cur.bg;
+    if (cur?.bgShare) value.bgShare = true;
     const key = this.appKey();
     if (key !== undefined) value.appKey = key; // the items sent for this save already announce this build
     await c.apply([{ op: 'put', table: 'settings', value: { key: 'profile', value } }]);
     this.cur = value;
     if (photoChanged) c.events.emit('profile', { userIds: [c.session.userId] });
+  }
+
+  /**
+   * Choose my profile background and whether contacts see it (`bg` '' = none). What the wire carries is `share && bg`: only a change of THAT bumps
+   * `rev` (so every chat that is behind gets one light profile); picking a background while sharing is off sends nothing. Turning sharing off or
+   * clearing the background after it was announced sends `bg: ''` (retraction). Returns true when `rev` moved (the caller fans out). Serialised with `save`.
+   */
+  async saveBackground(bg: string, share: boolean): Promise<boolean> {
+    const c = this.c;
+    const cur = await c.store.getSetting<ProfileSetting>('profile');
+    if (!cur?.name) throw new Error('no profile');
+    const before = cur.bgShare && cur.bg ? cur.bg : '';
+    const after = share && bg ? bg : '';
+    const value: ProfileSetting = { ...cur };
+    if (bg) value.bg = bg;
+    else delete value.bg;
+    if (share) value.bgShare = true;
+    else delete value.bgShare;
+    const moved = before !== after;
+    if (moved) {
+      value.rev = (cur.rev ?? 1) + 1;
+    }
+    await c.apply([{ op: 'put', table: 'settings', value: { key: 'profile', value } }]);
+    this.cur = value;
+    c.events.emit('profile', { userIds: [c.session.userId] });
+    return moved;
   }
 
   /** The version tag and short build id announced in every profile body (undefined = this engine announces none). */
@@ -209,14 +242,17 @@ export class ProfileSync {
     const wantsPhoto = photoBehind && o.heavy !== false; // a light-only pass (eager fan-out of a chat that is not chosen) must not re-queue when only the photo is behind
     if (!o.force && !wantsPhoto && !removalBehind && sent.rev >= rev) return null;
     if (o.lazy && !o.force && wantsPhoto && this.isCovered(chatId, p)) {
-      await this.mark(chatId, { rev, avatarRev });
+      await this.mark(chatId, { rev, avatarRev, ...(sent.bg ? { bg: true as const } : {}) });
       return null;
     }
     const withPhoto = !!p.avatar && o.heavy !== false && (photoBehind || !!o.force);
     const body: ProfileBody = { v: 1, t: 'profile', name: p.name, ...this.appInfo() };
+    // `bg` only while shared; a retraction (`bg: ''`) only into a chat that was actually sent an id before (`sent.bg`), so nobody else learns that a background ever existed
+    if (p.bgShare && p.bg) body.bg = p.bg;
+    else if (sent.bg) body.bg = '';
     if (withPhoto) body.avatar = p.avatar;
     else if (!p.avatar && (removalBehind || avatarRev > 1)) body.avatar = ''; // announce "no photo" (also to a peer that holds an old one)
-    const marker: ProfSent = { rev, avatarRev: withPhoto || !p.avatar ? avatarRev : sent.avatarRev };
+    const marker: ProfSent = { rev, avatarRev: withPhoto || !p.avatar ? avatarRev : sent.avatarRev, ...(p.bgShare && p.bg ? { bg: true as const } : {}) };
     return c.msgs.enqueueInternal(chatId, body, { chatPatch: { profSent: marker } });
   }
 
@@ -293,7 +329,7 @@ export class ProfileSync {
     for (const ch of behind) {
       if ((this.skip.get(ch.chatId) ?? 0) > now) continue;
       if (this.isCovered(ch.chatId, p, users)) {
-        await this.mark(ch.chatId, { rev: Math.max(profSentOf(ch).rev, revOf(p)), avatarRev: avatarRevOf(p) });
+        await this.mark(ch.chatId, { rev: Math.max(profSentOf(ch).rev, revOf(p)), avatarRev: avatarRevOf(p), ...(profSentOf(ch).bg ? { bg: true as const } : {}) });
         continue;
       }
       const id = await this.sendTo(ch.chatId, { heavy: true, lazy: true });

@@ -7,6 +7,8 @@ import { toasts } from '../../app/toast';
 import { type ChatFolder, type ChatSummary, type Engine, MAX_PINS } from '../../engine';
 import { LANGS, setDict, type Lang } from '../../i18n';
 import en from '../../i18n/en.json';
+import ru from '../../i18n/ru.json';
+import uk from '../../i18n/uk.json';
 import { overlays, initOverlays } from '../../ui/overlays';
 import { ChatList } from './ChatList';
 import { FoldersScreen } from './FoldersScreen';
@@ -343,5 +345,44 @@ describe('folder categories, movable "All" tab, pinned order (UI)', () => {
     expect(pv('r').textContent).toBe('File a.pdf');
     expect(pv('s').querySelector('.pv-label')?.textContent).toBe('Voice message');
     expect(pv('t').querySelector('.pv-label')).toBeNull();
+  });
+});
+
+describe('folder summary and picker labels', () => {
+  const summary = () => [...document.querySelectorAll('[data-testid="folder-summary"]')].map((e) => e.textContent);
+  const fold = (id: string, o: Partial<TestFolder>): TestFolder => ({ id, name: id, chatIds: [], pins: [], ...o });
+
+  it('says what each folder includes, in en', () => {
+    chats.value = [A, B, chat('g1', { kind: 'group' })];
+    st({ folders: [fold('f0', {}), fold('f1', { chatIds: ['a'] }), fold('f2', { chatIds: ['a', 'b'] }), fold('f3', { direct: true }), fold('f4', { groups: true }), fold('f5', { direct: true, chatIds: ['a', 'g1'] }), fold('f6', { direct: true, groups: true })] });
+    render(<FoldersScreen />);
+    expect(summary()).toEqual(['No chats yet', '1 chat', '2 chats', 'All direct chats', 'All groups', 'All direct chats + 1 chat', 'All direct chats + All groups']);
+    expect(document.body.textContent).not.toMatch(/\(0 chats\)|1 chats/);
+  });
+
+  it('uses the plural forms of ru and uk', () => {
+    const ids = (n: number) => Array.from({ length: n }, (_, i) => `x${i}`);
+    chats.value = [];
+    st({ folders: [1, 2, 5, 21].map((n) => fold(`f${n}`, { chatIds: ids(n) })) });
+    for (const [l, want] of [['ru', ['1 чат', '2 чата', '5 чатов', '21 чат']], ['uk', ['1 чат', '2 чати', '5 чатів', '21 чат']]] as const) {
+      setDict(l === 'ru' ? ru : uk, l);
+      const { unmount } = render(<FoldersScreen />);
+      expect(summary()).toEqual(want);
+      unmount();
+    }
+    setDict(en, 'en');
+    st({ folders: [fold('d', { direct: true }), fold('e', {})] });
+    setDict(ru, 'ru');
+    render(<FoldersScreen />);
+    expect(summary()).toEqual([foldersStrings.ru.sumDirect, foldersStrings.ru.sumNone]);
+  });
+
+  it('the manual picker shows the same fallback title as the chat list for an untitled chat', () => {
+    chats.value = [A, chat('w', { title: null, waitingForJoin: true })];
+    st({ folders: [fold('f1', {})] });
+    render(<FoldersScreen />);
+    fireEvent.click(screen.getAllByRole('button', { name: new RegExp(fs('chooseChats')) })[0]!);
+    const labels = [...document.querySelectorAll('.pick-list label')].map((l) => l.textContent);
+    expect(labels).toEqual(['Chat a', en['chats.untitled']]);
   });
 });

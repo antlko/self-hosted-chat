@@ -540,7 +540,7 @@ export class MessageService {
             const ops: StoreOp[] = [put('outbox', n)];
             // A profile row that failed for good: the chat is behind again ({0,0}), the next trigger queues it anew (same write as the failure).
             const chat = ob.body.t === 'profile' ? c.chats.get(ob.chatId) : undefined;
-            const reset = chat ? { ...chat, profSent: { rev: 0, avatarRev: 0 } } : undefined;
+            const reset = chat ? { ...chat, profSent: { rev: 0, avatarRev: 0, ...(ob.body.t === 'profile' && (ob.body.bg !== undefined || chat.profSent?.bg) ? { bg: true as const } : {}) } } : undefined; // keeps `bg`: a failed row may have been the retraction
             if (reset) ops.push(put('chats', reset));
             await c.apply(ops);
             c.outbox.set(ref, n);
@@ -839,7 +839,7 @@ export class MessageService {
       if (b.t === 'member_add') effects.push(() => this.c.chatsvc.handleVouch(r.chatId, r.senderUserId, b));
       else if (b.t === 'meta' && b.op === 'name') effects.push(() => this.c.chatsvc.applyMeta(r.chatId, r.senderUserId, b.name));
       else if (b.t === 'meta' || b.t === 'gphoto') effects.push(() => this.c.chatsvc.applyGroupPhoto(r.chatId, r.senderUserId, b.avatar, b.at));
-      else if (b.t === 'profile') effects.push(() => this.c.chatsvc.applyProfile(r.senderUserId, b.name, b.avatar, r.ts, b.app, b.b));
+      else if (b.t === 'profile') effects.push(() => this.c.chatsvc.applyProfile(r.senderUserId, b.name, b.avatar, r.ts, b.app, b.b, b.bg));
     }
   }
 

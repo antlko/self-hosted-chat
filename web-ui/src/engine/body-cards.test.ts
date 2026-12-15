@@ -173,9 +173,9 @@ describe('vnote', () => {
     ['image mime', { mime: 'image/jpeg' }],
     ['video/ogg', { mime: 'video/ogg' }],
     ['mp4 with junk', { mime: 'video/mp4x' }],
-    ['size too big', { size: 16 * 1024 * 1024 + 1 }],
+    ['size too big', { size: 24 * 1024 * 1024 + 1 }],
     ['size zero', { size: 0 }],
-    ['duration 91', { duration: 91 }],
+    ['duration 151', { duration: 151 }],
     ['duration negative', { duration: -1 }],
     ['duration string', { duration: '5' }],
     ['side 95', { side: 95 }],
@@ -188,7 +188,7 @@ describe('vnote', () => {
     expect(parse({ ...vnote, ...patch })).toEqual(UNKNOWN);
   });
   it('accepts the caps exactly and plain mp4 / webm', () => {
-    expect(parse({ ...vnote, size: 16 * 1024 * 1024, duration: 90, side: 720, mime: 'video/webm' })).toMatchObject({ t: 'vnote' });
+    expect(parse({ ...vnote, size: 24 * 1024 * 1024, duration: 150, side: 720, mime: 'video/webm' })).toMatchObject({ t: 'vnote' });
     expect(parse({ ...vnote, side: 96, duration: 0, mime: 'video/webm;codecs=vp8,opus' })).toMatchObject({ t: 'vnote' });
   });
 });

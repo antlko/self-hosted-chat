@@ -63,6 +63,15 @@ describe('slash popup', () => {
     expect(sendText).toHaveBeenCalledWith('c', '/fiX');
   });
 
+  it('on a touch device (no fine pointer) the list shows but there is no "Enter / Esc" footer', () => {
+    vi.stubGlobal('matchMedia', () => ({ matches: false })); // a phone: the pointer is coarse
+    const box = mount();
+    type(box, '/fi');
+    expect(screen.getByRole('option', { name: /\/file/ })).toBeTruthy();
+    expect(screen.queryByText(/Enter/)).toBeNull();
+    expect(screen.queryByText(/Esc/)).toBeNull();
+  });
+
   it('Enter runs the highlighted command: opens the file chooser, sends NOTHING, clears the field and the draft', () => {
     const click = withFileInput();
     const box = mount();

@@ -68,10 +68,10 @@ export class SealedStore implements LocalStore {
       }
       case 'contacts': {
         const ct = v as unknown as ContactRecord;
-        if (ct.name === undefined && ct.avatar === undefined) return op;
+        if (ct.name === undefined && ct.avatar === undefined && ct.bg === undefined) return op;
         // Name-only records keep the original format (a JSON string); with a photo the payload is {n, a}. Both open to the same fields.
-        const payload = ct.avatar === undefined ? ct.name : { n: ct.name, a: ct.avatar, k: ct.avatarKey };
-        return { ...op, value: { ...ct, name: undefined, avatar: undefined, avatarKey: undefined, _s: await this.sealJson('contacts', ct, payload) } } as unknown as StoreOp;
+        const payload = ct.avatar === undefined && ct.bg === undefined ? ct.name : { n: ct.name, a: ct.avatar, k: ct.avatarKey, ...(ct.bg !== undefined ? { g: ct.bg } : {}) };
+        return { ...op, value: { ...ct, name: undefined, avatar: undefined, avatarKey: undefined, bg: undefined, _s: await this.sealJson('contacts', ct, payload) } } as unknown as StoreOp;
       }
       default:
         return op;
@@ -114,8 +114,8 @@ export class SealedStore implements LocalStore {
     const r = ct as unknown as Rec;
     if (!r._s) return ct;
     const { _s, ...rest } = r;
-    const v = await this.openJson<string | { n?: string; a?: string; k?: string } | undefined>('contacts', ct, _s);
-    if (v && typeof v === 'object') return { ...(rest as unknown as ContactRecord), name: v.n, avatar: v.a, ...(v.k ? { avatarKey: v.k } : {}) };
+    const v = await this.openJson<string | { n?: string; a?: string; k?: string; g?: string } | undefined>('contacts', ct, _s);
+    if (v && typeof v === 'object') return { ...(rest as unknown as ContactRecord), name: v.n, avatar: v.a, ...(v.k ? { avatarKey: v.k } : {}), ...(typeof v.g === 'string' && v.g ? { bg: v.g } : {}) };
     return { ...(rest as unknown as ContactRecord), name: v };
   }
 

@@ -5,7 +5,7 @@ import { lockGeneration, onLock } from './lockCleanup';
 import { engine } from './state';
 
 /** Own profile as the engine stores it (re-read on the `profile` event; cleared on lock). `avatar` is a raw base64 JPEG. */
-export const ownProfile = signal<{ name: string; avatar?: string } | null>(null);
+export const ownProfile = signal<{ name: string; avatar?: string; bg?: string; bgShare?: boolean } | null>(null);
 
 /** Bumped by the `profile` engine event (a contact's or the own photo changed): components that call peerAvatarSrc() re-render. */
 export const profileVersion = signal(0);
@@ -47,6 +47,13 @@ export function peerAvatarSrc(userId: string | undefined): string | undefined {
   if (!userId) return undefined;
   wire();
   return avatarSrc(userId, engine.contactAvatar?.(userId));
+}
+/** A contact's profile background id (engine/profilebg.ts; the UI maps it to art from its own tables). Reactive like peerAvatarSrc. undefined = none shared. */
+export function peerBackground(userId: string | undefined): string | undefined {
+  void profileVersion.value; // subscribe
+  if (!userId) return undefined;
+  wire();
+  return engine.contactBackground?.(userId);
 }
 let ownAsked = -1;
 /** Own photo as a `data:` URL for places that show "me" next to others (reaction chips). The profile is read once per unlock; reactive via `ownProfile`. */
@@ -103,7 +110,7 @@ function wire(): void {
 }
 
 /** Own profile for the menu / Settings; loads it on first use. */
-export function useOwnProfile(): { name: string; avatar?: string } | null {
+export function useOwnProfile(): { name: string; avatar?: string; bg?: string; bgShare?: boolean } | null {
   useEffect(() => {
     wire();
     void refreshOwnProfile();
