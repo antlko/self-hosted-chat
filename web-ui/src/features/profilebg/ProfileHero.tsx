@@ -9,9 +9,9 @@ type Art = typeof import('../wallpaper/ProfileArt').ProfileArt;
 /**
  * A header block with a profile background behind ALL of it (ADR-016). `bg` is a PROFILE_BG_IDS id; none or unknown => no wrapper effect at all
  * (`display: contents`, the layout is exactly what the children alone give). With a background: the art, a bottom scrim, white text with a soft shadow
- * and a white ring on the avatar so everything stays legible on any art. `variant` only sets padding / height / radius.
+ * and a white ring on the avatar so everything stays legible on any art. `variant` only sets padding / height / radius. A seasonal art with `overhang` (the list and the drawer always; a card on request) lets its falling things go on a little BELOW the header, over what follows, fading out; they are drawn beneath the text of the next rows.
  */
-export function ProfileHero({ bg, variant, children }: { bg?: string; variant: 'info' | 'list' | 'drawer'; children: ComponentChildren }) {
+export function ProfileHero({ bg, variant, overhang, children }: { bg?: string; variant: 'info' | 'list' | 'drawer'; overhang?: boolean; children: ComponentChildren }) {
   const has = !!bg && isKnownProfileBg(bg);
   const season = has && isSeasonBg(bg);
   const [Legacy, setLegacy] = useState<{ C: Art } | null>(null);
@@ -23,11 +23,12 @@ export function ProfileHero({ bg, variant, children }: { bg?: string; variant: '
       dead = true;
     };
   }, [has, season]);
+  const over = season && (variant !== 'info' || !!overhang);
   return (
-    <div class={`ph ph-${variant}`} data-has-bg={has ? '1' : '0'} data-bg={has ? bg : ''}>
+    <div class={`ph ph-${variant}`} data-has-bg={has ? '1' : '0'} data-bg={has ? bg : ''} data-over={over ? '1' : undefined}>
       {has && (
         <div class="ph-art" aria-hidden="true">
-          {season ? <SeasonArt id={bg ?? ''} /> : Legacy && <Legacy.C id={bg} />}
+          {season ? <SeasonArt id={bg ?? ''} over={over} /> : Legacy && <Legacy.C id={bg} />}
         </div>
       )}
       <div class="ph-content">{children}</div>

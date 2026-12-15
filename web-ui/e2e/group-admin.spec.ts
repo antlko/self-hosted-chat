@@ -41,6 +41,7 @@ test('an admin sets the group photo: the other member sees it in the header, the
   test.setTimeout(180_000);
   const { a, b } = await groupOf(browser, stack);
   await openInfo(a);
+  await a.page.getByTestId('group-photo-tile').click(); // the Photo tile opens a sheet: Add / Change, Colour photo, Remove
   const [chooser] = await Promise.all([a.page.waitForEvent('filechooser'), a.page.getByTestId('group-photo-change').click()]);
   await chooser.setFiles(await makePhoto(a.page));
   const editor = a.page.getByRole('dialog', { name: 'Group photo' });
@@ -48,7 +49,10 @@ test('an admin sets the group photo: the other member sees it in the header, the
   await editor.getByRole('button', { name: 'Save' }).click();
   await expect(editor).toHaveCount(0);
   await expect(a.page.locator('.info-head img.avatar-img')).toBeVisible();
+  await a.page.getByTestId('group-photo-tile').click();
   await expect(a.page.getByTestId('group-photo-change')).toHaveText('Change group photo');
+  await a.page.keyboard.press('Escape');
+  await expect(a.page.getByTestId('group-photo-change')).toHaveCount(0);
 
   // Bob: the service line, the chat header and (after leaving the chat) the list row
   await expect(b.page.getByTestId('gphoto-line')).toHaveText('Alice changed the group photo', { timeout: 20_000 });
@@ -57,13 +61,14 @@ test('an admin sets the group photo: the other member sees it in the header, the
   expect(src).toMatch(/^data:image\/jpeg;base64,/);
   await openInfo(b);
   await expect(b.page.locator('.info-head img.avatar-img')).toBeVisible();
-  await expect(b.page.getByTestId('group-photo-change')).toHaveCount(0); // a plain member cannot change it
+  await expect(b.page.getByTestId('group-photo-tile')).toHaveCount(0); // a plain member cannot change it
   await expect(b.page.getByTestId('group-photo-input')).toHaveCount(0);
   await b.page.goto('/');
   await expect(b.page.locator('.chatlist .row', { hasText: 'Team' }).locator('img.avatar-img')).toBeVisible({ timeout: 20_000 });
   await expect(b.page.locator('.chatlist .row', { hasText: 'Team' })).toContainText('Group photo changed');
 
   // Remove: Bob's avatar returns to initials
+  await a.page.getByTestId('group-photo-tile').click();
   await a.page.getByTestId('group-photo-remove').click();
   await expect(a.page.locator('.info-head img.avatar-img')).toHaveCount(0);
   await expect(b.page.locator('.chatlist .row', { hasText: 'Team' }).locator('img.avatar-img')).toHaveCount(0, { timeout: 20_000 });
@@ -74,7 +79,7 @@ test('an admin promotes a member: the member then sees the admin-only controls, 
   const { a, b } = await groupOf(browser, stack);
   await openInfo(b);
   await expect(b.page.locator('.member', { hasText: 'Alice' }).locator('.tag')).toHaveText('Admin');
-  await expect(b.page.getByTestId('group-photo-change')).toHaveCount(0);
+  await expect(b.page.getByTestId('group-photo-tile')).toHaveCount(0);
   await expect(b.page.getByTestId('role-btn')).toHaveCount(0);
   await expect(b.page.getByRole('button', { name: 'Remove', exact: true })).toHaveCount(0);
 
@@ -88,6 +93,7 @@ test('an admin promotes a member: the member then sees the admin-only controls, 
 
   // Bob's open info screen updates by itself: tag on his own row, photo control, Make/Remove controls
   await expect(b.page.locator('.member', { hasText: 'You' }).locator('.tag')).toHaveText('Admin', { timeout: 20_000 });
+  await b.page.getByTestId('group-photo-tile').click();
   await expect(b.page.getByTestId('group-photo-change')).toHaveText('Add group photo');
   const aliceRow = b.page.locator('.member', { hasText: 'Alice' });
   await expect(aliceRow.getByTestId('role-btn')).toHaveText('Remove admin');
@@ -105,6 +111,6 @@ test('an admin promotes a member: the member then sees the admin-only controls, 
   await aliceRow.getByTestId('role-btn').click();
   await aliceRow.getByTestId('role-confirm').click();
   await expect(aliceRow.locator('.tag')).toHaveCount(0, { timeout: 20_000 });
-  await expect(a.page.getByTestId('group-photo-change')).toHaveCount(0, { timeout: 20_000 });
+  await expect(a.page.getByTestId('group-photo-tile')).toHaveCount(0, { timeout: 20_000 });
   await expect(a.page.getByTestId('role-btn')).toHaveCount(0);
 });

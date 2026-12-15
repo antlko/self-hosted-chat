@@ -117,3 +117,15 @@ export const IconCam = (p: P) => (
     <path d="M16 10.5l5-3v9l-5-3" />
   </svg>
 );
+export const IconFlipCam = (p: P) => (
+  <svg {...base} {...p} class="icon">
+    <path d="M20 8.5V6.2a1 1 0 00-1-1h-2.2l-1.3-1.7H8.5L7.2 5.2H5a1 1 0 00-1 1V17a1 1 0 001 1h5" />
+    <path d="M14 18h5a1 1 0 001-1v-4" />
+    <path d="M17.5 15.5L14 18l3.5 2.5M6.5 10.5L10 8M10 8L6.5 5.5" />
+  </svg>
+);
+export const IconStop = (p: P) => (
+  <svg {...base} {...p} class="icon" fill="currentColor" stroke="none">
+    <rect x="6" y="6" width="12" height="12" rx="2.6" />
+  </svg>
+);

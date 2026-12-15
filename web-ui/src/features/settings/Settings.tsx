@@ -8,7 +8,7 @@ import { type Lang, lang, t } from '../../i18n';
 import { Lazy } from '../../ui/Lazy';
 import { prefetchIdle } from '../../ui/motion';
 import { versionLabel } from '../../pwa/version';
-import { IconCopy, IconDevice, IconFolder, IconGlobe, IconKey, IconLogout, IconPalette, IconShield, IconTrash } from '../../ui/Icons';
+import { IconCopy, IconDevice, IconInfo, IconFolder, IconGlobe, IconKey, IconLogout, IconPalette, IconShield, IconTrash } from '../../ui/Icons';
 import { Dialog, DialogAction } from '../../ui/Dialog';
 import { Screen } from '../../ui/Screen';
 import './settings.css';
@@ -245,7 +245,7 @@ export function Settings() {
       <div class="settings">
         <section class="sg profile" style="--i:0">
           <div class="sg-card profile-card">
-            <ProfileHero bg={own?.bg} variant="info">
+            <ProfileHero bg={own?.bg} variant="info" overhang>
               <div class="profile-head">
                 <PhotoControl size={96} actions />
                 <NameField />
@@ -265,7 +265,9 @@ export function Settings() {
             <button type="button" class="profile-editbg" aria-label={pb('editBg')} title={pb('editBg')} data-testid="settings-editbg" onClick={() => navigate('/settings/profile-background')}>
               <IconPencil width={18} height={18} />
             </button>
-            <p class="profile-note">{ph('visible')}</p>
+            <button type="button" class="profile-info" aria-label={ph('visible')} title={ph('visible')} data-testid="settings-photo-info" onClick={() => toast(ph('visible'))}>
+              <IconInfo width={18} height={18} />
+            </button>
           </div>
         </section>
         <Group head={ss('appearance')} i={1}>

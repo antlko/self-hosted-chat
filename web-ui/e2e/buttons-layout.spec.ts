@@ -79,8 +79,9 @@ for (const lang of ['en', 'ru', 'uk'] as const) {
     // two folders so that the folder screen has rows, a dirty rename (Save) and the picker
     await p.goto('/folders');
     for (const [i, n] of ['One', 'Two'].entries()) {
-      await p.locator('.row-form').first().locator('input').fill(n);
-      await p.locator('.row-form').first().locator('input').press('Enter');
+      await p.getByTestId('folder-create').click();
+      await p.locator('.fl-create-form').locator('input').fill(n);
+      await p.locator('.fl-create-form').locator('input').press('Enter');
       await expect(p.locator('.folder-item')).toHaveCount(i + 2); // + the built-in "All" row
     }
     const problems: string[] = [];
@@ -96,11 +97,19 @@ for (const lang of ['en', 'ru', 'uk'] as const) {
       await visit('folders', async () => {
         await p.goto('/folders');
         await stable(p); // typing into a field that is still sliding in would scroll the whole app sideways (Playwright scrolls it into view)
-        await p.locator('.folder-item input[type="text"]').first().fill('A rather long folder name!!'); // dirty: Save appears
-        await expect(p.locator('.folder-item .btn.primary')).toBeVisible();
+        await p.getByTestId('folder-create').click(); // the revealed name field with Cancel / Add
+        await p.locator('.fl-create-form').locator('input').fill('A rather long folder name!!');
+        await expect(p.locator('.fl-create-form .btn.primary')).toBeVisible();
+      }, w);
+      await visit('folder edit', async () => {
+        await p.goto('/folders');
+        await stable(p);
+        await p.locator('.folder-item .fl-open').first().click();
+        await p.locator('.fl-edit input[type="text"]').fill('A rather long folder name!!'); // dirty: Save appears
+        await expect(p.locator('.fl-edit .btn.primary')).toBeVisible();
       }, w);
       await visit('folder picker', async () => {
-        await p.locator('.folder-actions .btn').first().click();
+        await p.getByRole('button', { name: /Choose chats|Выбрать чаты|Вибрати чати/ }).click();
         await expect(p.locator('.folder-picker')).toBeVisible();
       }, w);
       await visit('settings', () => p.goto('/settings'), w);

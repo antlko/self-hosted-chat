@@ -338,6 +338,13 @@
 .profile .ph[data-has-bg='1'] {
   border-radius: 0;
 }
+/* a seasonal background lets its snow go on below the card: the card stops clipping and the banner carries the rounded corners itself */
+.profile-card:has(.ph[data-over='1']) {
+  overflow: visible;
+}
+.profile .ph[data-has-bg='1'][data-over='1'] {
+  border-radius: var(--r-lg);
+}
 .profile .ph[data-has-bg='1'] > .ph-content {
   min-block-size: 260px;
   padding: 0;
@@ -500,83 +507,41 @@
   -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
 }
-.profile-note {
-  margin: 0;
-  padding: 0 20px 16px;
-  text-align: center;
-  color: var(--text-2);
-  font-size: 12.5px;
-  line-height: 1.4;
-}
-
-/* the multi-step flows (move to another device, recovery code) inside the shared dialog layer */
-.dlg-flow {
+/* the "who sees my photo" explanation lives behind this button (a toast), not in a visible line under the banner */
+.profile-info {
+  position: absolute;
+  inset-block-start: 10px;
+  inset-inline-start: 10px;
+  z-index: 2;
   display: grid;
   place-items: center;
-  padding: 20px;
-}
-.dlg-flow .card {
-  inline-size: 100%;
-}
-
-.settings-version {
-  margin: 0;
-  padding-block: 4px 8px;
-  text-align: center;
-  color: var(--text-2);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-
-/* the tooltip of a hint inside a card opens towards the card, never off the edge of the screen */
-.sg .hint-tip {
-  inset-inline-start: auto;
-  inset-inline-end: 0;
-}
-
-/* ---- active invite links ---- */
-.link-list {
-  list-style: none;
-  margin: 0;
+  inline-size: 36px;
+  block-size: 36px;
   padding: 0;
-}
-.link-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 4px 8px;
-  padding: 12px 8px 12px 16px;
-}
-.link-row .link-actions {
-  grid-column: 1 / -1;
-}
-.link-del {
+  border: 0;
+  border-radius: 50%;
+  background: var(--hover);
   color: var(--text-2);
+  cursor: pointer;
+  transition: background-color var(--dur-fast), color var(--dur-fast), scale var(--dur-fast);
 }
-.link-del:hover {
-  color: var(--danger);
+.profile-info:hover {
+  color: var(--text);
 }
-.link-row + .link-row {
-  border-block-start: 1px solid var(--line);
+.profile-info:active {
+  scale: 0.94;
 }
-.link-what {
-  font-weight: 600;
-  overflow-wrap: anywhere;
+.profile-info:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
-.link-meta {
-  color: var(--text-2);
-  font-size: 13px;
+.profile-card:has(.ph[data-has-bg='1']) .profile-info {
+  background: rgba(0, 0, 0, 0.32);
+  color: #fff;
+  -webkit-backdrop-filter: blur(6px);
+  backdrop-filter: blur(6px);
 }
-.link-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: center;
-}
-.link-actions .invite-actions {
-  display: contents;
-}
-.link-actions .btn {
-  flex: none;
-  inline-size: auto;
+:root[data-lowfx] .profile-card:has(.ph[data-has-bg='1']) :is(.profile-info, .profile-editbg) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }

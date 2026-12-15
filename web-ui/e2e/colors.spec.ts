@@ -99,6 +99,7 @@ test('a colour photo for the group arrives as an ordinary group photo for the ot
   await send(a, 'welcome');
   await expect(b.page.locator('.msg .text', { hasText: 'welcome' })).toBeVisible({ timeout: 20_000 });
   await a.page.locator('.who').click();
+  await a.page.getByTestId('group-photo-tile').click();
   await a.page.getByTestId('group-photo-colors').click();
   const ed = a.page.getByRole('dialog', { name: 'Photo from a colour' });
   await expect(ed).toBeVisible();

@@ -39,6 +39,10 @@ export const foldersStrings = {
     autoGroups: 'Groups',
     autoHint: 'Chats you tick below are added on top of these.',
     pickExtra: 'Also include these chats',
+    create: 'Create folder',
+    delFolder: 'Delete folder',
+    cancel: 'Cancel',
+    nameLabel: 'Folder name',
     allHint: 'Every chat. Move it to where you want it.',
   },
   ru: {
@@ -77,6 +81,10 @@ export const foldersStrings = {
     autoGroups: 'Группы',
     autoHint: 'Чаты, отмеченные ниже, добавляются к этим.',
     pickExtra: 'Дополнительно включить чаты',
+    create: 'Создать папку',
+    delFolder: 'Удалить папку',
+    cancel: 'Отмена',
+    nameLabel: 'Название папки',
     allHint: 'Все чаты. Переместите вкладку, куда удобно.',
   },
   uk: {
@@ -115,6 +123,10 @@ export const foldersStrings = {
     autoGroups: 'Групи',
     autoHint: 'Чати, позначені нижче, додаються до цих.',
     pickExtra: 'Додатково включити чати',
+    create: 'Створити папку',
+    delFolder: 'Видалити папку',
+    cancel: 'Скасувати',
+    nameLabel: 'Назва папки',
     allHint: 'Усі чати. Перемістіть вкладку, куди зручно.',
   },
 } as const;

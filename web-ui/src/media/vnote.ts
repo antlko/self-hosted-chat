@@ -1,7 +1,12 @@
 /**
  * Round video recording (ADR-015, docs/MEDIA.md): the camera is opened only by `start()`, which the controller calls after a >= 250 ms hold (never on a
  * tap, never pre-warmed). It reuses `VoiceRecorder` (same cleanup, interruption and container-fallback logic) with a video profile: one MediaRecorder on
- * the camera stream, no canvas re-encode, ~500 kbps video + 48 kbps audio, <= 120 s (about 8 MB). The circle is made by the players (`object-fit: cover`).
+ * the camera stream, ~500 kbps video + 48 kbps audio, <= 120 s (about 8 MB). The circle is made by the players (`object-fit: cover`).
+ *
+ * Camera flip and software zoom need a stream whose video source can change under ONE MediaRecorder (replacing a track of a recorded stream stops the
+ * recorder in Chromium and Safari). So when the device has two cameras, or its camera has no hardware zoom, the camera is drawn into a 480x480 canvas
+ * (`Compositor`, ~30 fps, centre square crop, never mirrored) and the canvas stream + the original audio track are recorded. A single camera with
+ * hardware zoom is recorded directly, exactly as before.
  */
 import { VNOTE_MAX_SIZE } from '../engine/body';
 import { type RecProfile, type RecorderDeps, type Recording, type StopReason, VoiceRecorder } from './voice';
@@ -15,9 +20,34 @@ export const VNOTE_SIDE = 480;
 export const VNOTE_THUMB_PX = 64;
 export { VNOTE_MAX_SIZE };
 
+export type Facing = 'user' | 'environment';
+export const otherFacing = (f: Facing): Facing => (f === 'user' ? 'environment' : 'user');
+/** Software zoom ceiling (a canvas crop; beyond ~3x a 480 px circle is just blur). */
+export const MAX_SOFT_ZOOM = 3;
+const HW_ZOOM_CAP = 10;
+const FRAME_MS = 33;
+
+/** Clamp a zoom factor to [min, max]; NaN falls back to min. */
+export function clampZoom(z: number, min = 1, max = MAX_SOFT_ZOOM): number {
+  if (!Number.isFinite(z)) return min;
+  return Math.min(max, Math.max(min, z));
+}
+/** Zoom after a pinch: the start zoom scaled by how much the finger distance changed (distances in px, both > 0). */
+export function pinchZoom(startZoom: number, startDist: number, dist: number, min = 1, max = MAX_SOFT_ZOOM): number {
+  if (!(startDist > 0) || !(dist > 0)) return clampZoom(startZoom, min, max);
+  return clampZoom((startZoom * dist) / startDist, min, max);
+}
+/** The centre square of a w x h frame that a `zoom`x crop shows (source pixels). */
+export function cropRect(w: number, h: number, zoom: number): { sx: number; sy: number; s: number } {
+  const side = Math.min(w, h) / Math.max(1, zoom);
+  return { sx: (w - side) / 2, sy: (h - side) / 2, s: side };
+}
+
+const videoConstraint = (facing: Facing | { exact: Facing }): MediaTrackConstraints => ({ facingMode: facing, width: { ideal: 480 }, height: { ideal: 480 }, aspectRatio: { ideal: 1 } });
+
 export const VNOTE_PROFILE: RecProfile = {
   constraints: {
-    video: { facingMode: 'user', width: { ideal: 480 }, height: { ideal: 480 }, aspectRatio: { ideal: 1 } },
+    video: videoConstraint('user'),
     audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   },
   candidates: VIDEO_CANDIDATES,
@@ -203,17 +233,112 @@ export async function thumbFromBlob(blob: Blob, timeoutMs = BLOB_TIMEOUT_MS): Pr
   }
 }
 
+/** The camera as a canvas stream: one continuous video track whose source (camera, zoom) can change while the MediaRecorder keeps running. */
+export interface Comp {
+  readonly stream: MediaStream;
+  setSource(cam: MediaStream): void;
+  setZoom(z: number): void;
+  dispose(): void;
+}
+export type MakeComp = (cam: MediaStream, d: RecorderDeps) => Comp | undefined;
+
+/** The browser compositor; undefined where a canvas cannot be captured (the recording then goes direct, without flip and software zoom). */
+export const makeCanvasComp: MakeComp = (cam, d) => {
+  if (typeof document === 'undefined') return undefined;
+  const canvas = document.createElement('canvas');
+  const cs = canvas as HTMLCanvasElement & { captureStream?: (fps?: number) => MediaStream };
+  const g = canvas.getContext('2d');
+  if (typeof cs.captureStream !== 'function' || !g) return undefined;
+  canvas.width = canvas.height = VNOTE_SIDE;
+  const v = document.createElement('video');
+  v.muted = true;
+  v.playsInline = true;
+  // Safari may not decode a video that is not in the document: keep it there, invisible and inert
+  v.setAttribute('aria-hidden', 'true');
+  v.style.cssText = 'position:fixed;inset-block-start:0;inset-inline-start:0;inline-size:2px;block-size:2px;opacity:0;pointer-events:none';
+  document.body.appendChild(v);
+  let zoom = 1;
+  const attach = (c: MediaStream) => {
+    v.srcObject = new MediaStream(c.getVideoTracks());
+    void v.play().catch(() => undefined);
+  };
+  attach(cam);
+  const draw = () => {
+    if (v.readyState < 2 || !v.videoWidth || !v.videoHeight) return; // between two cameras: the last frame stays
+    const r = cropRect(v.videoWidth, v.videoHeight, zoom);
+    g.drawImage(v, r.sx, r.sy, r.s, r.s, 0, 0, VNOTE_SIDE, VNOTE_SIDE);
+  };
+  draw();
+  const timer = d.setInterval(draw, FRAME_MS);
+  const out = cs.captureStream(30);
+  for (const a of cam.getAudioTracks()) out.addTrack(a);
+  return {
+    stream: out,
+    setSource: attach,
+    setZoom: (z) => {
+      zoom = z;
+    },
+    dispose: () => {
+      d.clearInterval(timer);
+      v.pause();
+      v.srcObject = null;
+      v.remove();
+    },
+  };
+};
+
+const hasFacing = (f: unknown): f is Facing => f === 'user' || f === 'environment';
+type ZoomCaps = { zoom?: { min?: number; max?: number } };
+
 export class VnoteRecorder {
   private readonly inner: VoiceRecorder;
   private thumbP: Promise<string | undefined> = Promise.resolve(undefined);
   private side = VNOTE_SIDE;
+  private comp?: Comp;
+  private cam?: MediaStream; // the real camera (+ mic) stream
+  private camTrack?: MediaStreamTrack;
+  private flipping = false;
+  private hwZoom = false;
+  private _facing: Facing = 'user';
+  private _canFlip = false;
+  private _zoom = 1;
+  private _zoomMin = 1;
+  private _zoomMax = 1;
+  private gone = false;
+  /** facing / zoom / flip availability changed (the UI re-reads the getters) */
+  onChange?: () => void;
 
   constructor(
     private readonly d: RecorderDeps,
     private readonly grab: (s: MediaStream) => Promise<string | undefined> = grabFirstFrame,
     private readonly fromBlob: (b: Blob) => Promise<string | undefined> = thumbFromBlob,
+    private readonly makeComp: MakeComp = makeCanvasComp,
+    private readonly countCams: () => Promise<number> = defaultCountCams,
   ) {
-    this.inner = new VoiceRecorder(d, VNOTE_PROFILE);
+    this.inner = new VoiceRecorder({ ...d, getUserMedia: (c) => this.open(c) }, VNOTE_PROFILE);
+  }
+
+  get facing(): Facing {
+    return this._facing;
+  }
+  /** a flip button makes sense: two cameras that report a facing, and a stream that can change its source */
+  get canFlip(): boolean {
+    return this._canFlip && !this.gone;
+  }
+  get busy(): boolean {
+    return this.flipping;
+  }
+  get zoom(): number {
+    return this._zoom;
+  }
+  get zoomMin(): number {
+    return this._zoomMin;
+  }
+  get zoomMax(): number {
+    return this._zoomMax;
+  }
+  get canZoom(): boolean {
+    return this._zoomMax > this._zoomMin;
   }
 
   /** the live camera stream (for the preview) while recording */
@@ -230,19 +355,164 @@ export class VnoteRecorder {
     this.inner.onEnded = f;
   }
 
+  /** getUserMedia for the inner recorder: the camera, and (when flip or software zoom is needed) the canvas stream that is recorded instead. */
+  private async open(c: MediaStreamConstraints): Promise<MediaStream> {
+    const cam = await this.d.getUserMedia(c);
+    this.cam = cam;
+    const track = cam.getVideoTracks()[0];
+    this.camTrack = track;
+    const f = track?.getSettings?.().facingMode;
+    if (hasFacing(f)) this._facing = f;
+    this.readZoomCaps();
+    const supportsFacing = !!(typeof navigator !== 'undefined' && navigator.mediaDevices?.getSupportedConstraints?.().facingMode);
+    const twoCams = hasFacing(f) && supportsFacing && (await this.countCams().catch(() => 0)) >= 2;
+    if (twoCams || !this.hwZoom) {
+      try {
+        this.comp = this.makeComp(cam, this.d);
+      } catch {
+        this.comp = undefined;
+      }
+    }
+    if (this.comp) {
+      this._canFlip = twoCams;
+      if (!this.hwZoom) this._zoomMax = MAX_SOFT_ZOOM;
+      if (track) track.onended = () => this.camLost();
+      return this.comp.stream;
+    }
+    return cam; // direct: no flip, no software zoom
+  }
+
+  private readZoomCaps(): void {
+    this.hwZoom = false;
+    this._zoom = 1;
+    this._zoomMin = 1;
+    this._zoomMax = 1;
+    try {
+      const z = (this.camTrack?.getCapabilities?.() as ZoomCaps | undefined)?.zoom;
+      if (z && typeof z.max === 'number' && z.max > (z.min ?? 1)) {
+        this.hwZoom = true;
+        this._zoomMin = z.min ?? 1;
+        this._zoomMax = Math.min(HW_ZOOM_CAP, z.max);
+        this._zoom = this._zoomMin;
+      }
+    } catch {
+      /* no capabilities: software zoom */
+    }
+  }
+
+  /** The camera died by itself (unplugged, taken by another app): the canvas would freeze, so end the take the way an ended track does. */
+  private camLost(): void {
+    if (this.flipping || this.gone) return;
+    for (const t of this.comp?.stream.getVideoTracks() ?? []) t.dispatchEvent(new Event('ended'));
+  }
+
+  /** Zoom to `z` (clamped); returns the zoom now in effect. Hardware zoom when the track has it, else the canvas crop (so the file has it too). */
+  setZoom(z: number): number {
+    const v = clampZoom(z, this._zoomMin, this._zoomMax);
+    if (v === this._zoom || this.gone) return this._zoom;
+    this._zoom = v;
+    if (this.hwZoom) {
+      void this.camTrack?.applyConstraints({ advanced: [{ zoom: v } as MediaTrackConstraintSet] }).catch(() => undefined);
+    } else this.comp?.setZoom(v);
+    this.onChange?.();
+    return v;
+  }
+
+  /** Switch front <-> back camera inside the same recording. Resolves true when the other camera is live now. */
+  async flip(): Promise<boolean> {
+    const comp = this.comp;
+    if (!comp || !this._canFlip || this.flipping || this.gone) return false;
+    this.flipping = true;
+    this.onChange?.();
+    const next = otherFacing(this._facing);
+    const old = this.camTrack;
+    let ok = false;
+    try {
+      // iOS cannot open a second camera while the first is open: release it first, the canvas keeps its last frame meanwhile
+      if (old) {
+        old.onended = null;
+        old.stop();
+      }
+      let s: MediaStream | undefined;
+      try {
+        s = await this.d.getUserMedia({ video: videoConstraint({ exact: next }) });
+        ok = true;
+      } catch {
+        this._canFlip = false; // this device has no such camera (a desktop with two webcams): stop offering it
+        s = await this.d.getUserMedia({ video: videoConstraint({ exact: this._facing }) }).catch(() => undefined);
+      }
+      if (this.gone) {
+        for (const t of s?.getTracks() ?? []) t.stop();
+        return false;
+      }
+      if (!s) {
+        this.camLostNow();
+        return false;
+      }
+      const track = s.getVideoTracks()[0];
+      this.camTrack = track;
+      if (track) track.onended = () => this.camLost();
+      comp.setSource(s);
+      if (ok) this._facing = next;
+      this.readZoomCaps();
+      if (!this.hwZoom) this._zoomMax = MAX_SOFT_ZOOM;
+      comp.setZoom(1);
+      if (this.hwZoom && track) void track.applyConstraints({ advanced: [{ zoom: this._zoomMin } as MediaTrackConstraintSet] }).catch(() => undefined);
+      return ok;
+    } finally {
+      this.flipping = false;
+      this.onChange?.();
+    }
+  }
+  private camLostNow(): void {
+    this.flipping = false;
+    this.camLost();
+  }
+
   /** Opens camera + microphone and starts. Throws the getUserMedia error; nothing stays open then. */
   async start(): Promise<void> {
-    await this.inner.start();
+    try {
+      await this.inner.start();
+    } catch (e) {
+      this.dispose();
+      throw e;
+    }
     const s = this.inner.liveStream;
     if (!s) return;
     const st = s.getVideoTracks()[0]?.getSettings?.();
     const edge = Math.min(st?.width || VNOTE_SIDE, st?.height || VNOTE_SIDE);
     this.side = Math.max(96, Math.min(720, Math.round(edge)));
     this.thumbP = this.grab(s).catch(() => undefined);
+    this.onChange?.();
+  }
+
+  /** Stops the real camera and the canvas loop (the composed stream's own tracks are released by the inner recorder). */
+  private dispose(): void {
+    this.gone = true;
+    this.comp?.dispose();
+    this.comp = undefined;
+    for (const t of this.cam?.getTracks() ?? []) {
+      t.onended = null;
+      try {
+        t.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (this.camTrack) {
+      this.camTrack.onended = null;
+      try {
+        this.camTrack.stop();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.onChange?.();
   }
 
   async finish(): Promise<VnoteRecording | null> {
     const r = await this.inner.finish();
+    this.dispose();
     if (!r) return null;
     let timer = 0;
     const late = new Promise<undefined>((res) => {
@@ -257,5 +527,11 @@ export class VnoteRecorder {
 
   cancel(): void {
     this.inner.cancel();
+    this.dispose();
   }
+}
+
+async function defaultCountCams(): Promise<number> {
+  const list = await navigator.mediaDevices.enumerateDevices();
+  return list.filter((x) => x.kind === 'videoinput').length;
 }

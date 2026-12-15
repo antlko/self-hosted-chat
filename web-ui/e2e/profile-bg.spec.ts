@@ -130,7 +130,8 @@ test('profile background: chat-list header is square and fades out; the drawer b
   const hero = a.page.locator('.chatlist .ph-list[data-has-bg="1"]');
   await expect(hero).toHaveAttribute('data-bg', 'pf-summer-3');
   expect(await hero.evaluate((e) => getComputedStyle(e).borderRadius)).toMatch(/^0(px)?$/);
-  const mask = await hero.locator('.ph-art').evaluate((e) => getComputedStyle(e).maskImage || getComputedStyle(e).webkitMaskImage);
+  // the fade is on the sky (the art box is taller than the header: the snow goes on below it, the canvas erases its own overhang)
+  const mask = await hero.locator('.ph-sky').evaluate((e) => getComputedStyle(e, '::before').maskImage || getComputedStyle(e, '::before').webkitMaskImage);
   expect(mask).toContain('linear-gradient');
   await a.page.getByRole('button', { name: 'Open menu' }).click();
   await expect(a.page.locator('.drawer .ph-drawer[data-has-bg="1"]')).toHaveAttribute('data-bg', 'pf-summer-3');

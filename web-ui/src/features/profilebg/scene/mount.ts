@@ -7,6 +7,7 @@
 import { FxLoop } from '../../wallpaper/fx/loop';
 import { watchFx } from '../../wallpaper/fx/watch';
 import { canonSeasonBg } from '../../../engine/profilebg';
+import { fallOver } from './kit';
 import { createScene, seedOf, STILL_T, type MkSprite, type Scene } from './seasons';
 
 export const SEASON_FPS = 30;
@@ -43,6 +44,8 @@ export interface SeasonMountOpts {
   id: string;
   /** A thumbnail: the still frame only, never loops (it still follows the theme kind). */
   still?: boolean;
+  /** The host is taller than the scene by the CSS variable `--ph-over` (px): the scene is built for the upper part, only falling things continue into the rest and fade out. */
+  over?: boolean;
 }
 
 export function mountSeason(o: SeasonMountOpts): () => void {
@@ -53,20 +56,50 @@ export function mountSeason(o: SeasonMountOpts): () => void {
     ctx = null;
   }
   let scene: Scene | null = null;
+  let overPx = 0; // canvas pixels of the overhang under the scene box
+  let fade: CanvasGradient | null = null; // erases the overhang towards its bottom edge (one fillRect a frame, no CSS mask on a moving canvas)
   const build = (): void => {
     const r = o.host.getBoundingClientRect();
-    const s = sceneSize(r.width || 360, r.height || 200, window.devicePixelRatio || 1);
-    if (scene && o.canvas.width === s.w && o.canvas.height === s.h) return;
+    const hh = r.height || 200;
+    const s = sceneSize(r.width || 360, hh, window.devicePixelRatio || 1);
+    let ov = 0;
+    if (o.over) {
+      const css = parseFloat(getComputedStyle(o.host).getPropertyValue('--ph-over')) || 0;
+      if (css > 0 && hh > css * 1.5) ov = Math.round((css * s.h) / hh); // not laid out yet (or a tiny box): no overhang
+    }
+    if (scene && o.canvas.width === s.w && o.canvas.height === s.h && ov === overPx) return;
     o.canvas.width = s.w;
     o.canvas.height = s.h;
-    scene = createScene(o.id, s.w, s.h, isDark(), seedOf(canonSeasonBg(o.id)), mkSprite);
+    overPx = ov;
+    scene = createScene(o.id, s.w, s.h - ov, isDark(), seedOf(canonSeasonBg(o.id)), mkSprite);
+    fade = null;
+    if (ov > 0 && ctx) {
+      const g = ctx.createLinearGradient(0, s.h - ov, 0, s.h);
+      g.addColorStop(0, 'rgba(0,0,0,0)');
+      g.addColorStop(0.45, 'rgba(0,0,0,0.4)');
+      g.addColorStop(1, 'rgba(0,0,0,1)');
+      fade = g;
+    }
   };
   const paint = (t: number, dt: number): void => {
     if (!ctx || !scene) return;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, o.canvas.width, o.canvas.height);
-    scene.draw(ctx, t, dt);
+    fallOver.px = overPx;
+    try {
+      scene.draw(ctx, t, dt);
+    } finally {
+      fallOver.px = 0;
+    }
+    if (fade) {
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalAlpha = 1;
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.fillStyle = fade;
+      ctx.fillRect(0, o.canvas.height - overPx, o.canvas.width, overPx);
+      ctx.globalCompositeOperation = 'source-over';
+    }
   };
   const loop = new FxLoop((t, dt) => paint(t + STILL_T, dt), undefined, SEASON_FPS);
   build();

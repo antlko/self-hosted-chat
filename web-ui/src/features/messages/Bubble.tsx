@@ -1,3 +1,4 @@
+import { useState } from 'preact/hooks';
 import type { MessageView } from '../../engine';
 import { timeOf } from '../../app/format';
 import { t } from '../../i18n';
@@ -42,9 +43,47 @@ function Text({ text }: { text: string }) {
   );
 }
 
+/** A text longer than this (characters) or with more lines is shown clamped, with a toggle. */
+export const COLLAPSE_CHARS = 1500;
+export const COLLAPSE_LINES = 25;
+export function isLongText(text: string): boolean {
+  if (text.length > COLLAPSE_CHARS) return true;
+  let n = 1;
+  for (let i = text.indexOf('\n'); i !== -1; i = text.indexOf('\n', i + 1)) if (++n > COLLAPSE_LINES) return true;
+  return false;
+}
+
+/**
+ * The clamp is CSS only (max height + overflow hidden): the whole text stays in the DOM, so selection, copy and find-in-page see all of it.
+ * The list's ResizeObserver re-pins / re-anchors when the toggle changes the row height.
+ */
+function LongText({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <span class={open ? 'clampable' : 'clampable clamped'} data-collapsed={open ? undefined : ''}>
+        <Text text={text} />
+      </span>
+      <button
+        type="button"
+        class="more-toggle"
+        aria-expanded={open}
+        onClick={(e) => {
+          e.stopPropagation();
+          setOpen(!open);
+        }}
+        onPointerDown={(e) => e.stopPropagation()}
+      >
+        {ms(open ? 'showLess' : 'showMore')}
+      </button>
+    </>
+  );
+}
+
 export function TextContent({ msg }: { msg: MessageView }) {
   const b = msg.body as { text?: string } | null;
-  return typeof b?.text === 'string' ? <Text text={b.text} /> : <span class="muted-text">{t('msg.unsupported')}</span>;
+  if (typeof b?.text !== 'string') return <span class="muted-text">{t('msg.unsupported')}</span>;
+  return isLongText(b.text) ? <LongText text={b.text} /> : <Text text={b.text} />;
 }
 export function CallContent() {
   return <span class="muted-text">{t('msg.call')}</span>;

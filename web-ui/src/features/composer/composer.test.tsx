@@ -4,6 +4,8 @@ import { setEngineForTests } from '../../app/state';
 import type { Engine } from '../../engine';
 import { autogrow, isEnterSend } from './autogrow';
 import { Composer } from './Composer';
+import { EngineError } from '../../engine';
+import { MAX_BODY_BYTES, textBodyBytes } from '../../engine';
 
 describe('autogrow', () => {
   it('sets the height to the content height and caps it, scrolling beyond the cap', () => {
@@ -85,5 +87,49 @@ describe('Composer', () => {
     vi.stubGlobal('matchMedia', () => ({ matches: true }));
     render(<Composer chatId="c" initialDraft="" onSent={() => undefined} focusOnOpen={false} />);
     expect(document.activeElement).not.toBe(screen.getByRole('textbox'));
+  });
+
+  describe('size limit', () => {
+    // 3 bytes per character: 18k chars = 54 kB (90 % of the cap), 21k chars = 63 kB (over)
+    const near = '\u0436'.repeat(9000); // 2 bytes each: 18 kB: short of the meter
+    const warn = '\u20AC'.repeat(17000); // 3 bytes each: 51 kB: meter, not over
+    const over = '\u20AC'.repeat(21000);
+    it('measures like the engine and skips short text', () => {
+      expect(textBodyBytes('abc')).toBe(new TextEncoder().encode('{"v":1,"t":"text","text":"abc"}').length);
+      expect(textBodyBytes(over)).toBeGreaterThan(MAX_BODY_BYTES);
+      expect(textBodyBytes(warn)).toBeLessThan(MAX_BODY_BYTES);
+    });
+    it('shows no counter for short or mid-size text, a counter near the cap, and blocks Send over it', async () => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
+      const sendText = mk();
+      render(<Composer chatId="c" initialDraft="" onSent={() => undefined} />);
+      const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+      box.value = near;
+      fireEvent.input(box);
+      expect(screen.queryByTestId('size-meter')).toBeNull();
+      box.value = warn;
+      fireEvent.input(box);
+      const meter = await screen.findByTestId('size-meter');
+      expect(meter.className).not.toContain('over');
+      box.value = over;
+      fireEvent.input(box);
+      await vi.waitFor(() => expect(screen.getByTestId('size-meter').className).toContain('over'));
+      expect(screen.getByTestId('size-meter').textContent).toContain('too long');
+      expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(true);
+      fireEvent.keyDown(box, { key: 'Enter' });
+      expect(sendText).not.toHaveBeenCalled();
+      expect(box.value).toBe(over); // never lost
+    });
+    it('MESSAGE_TOO_LARGE from the engine restores the text', async () => {
+      vi.stubGlobal('matchMedia', () => ({ matches: true }));
+      const sendText = vi.fn().mockRejectedValue(new EngineError('MESSAGE_TOO_LARGE'));
+      setEngineForTests({ sendText, setDraft: vi.fn().mockResolvedValue(undefined) } as unknown as Engine);
+      render(<Composer chatId="c" initialDraft="" onSent={() => undefined} />);
+      const box = screen.getByRole('textbox') as HTMLTextAreaElement;
+      box.value = 'hi';
+      fireEvent.input(box);
+      fireEvent.keyDown(box, { key: 'Enter' });
+      await vi.waitFor(() => expect(box.value).toBe('hi'));
+    });
   });
 });

@@ -134,4 +134,29 @@ describe('round video bubble', () => {
     const { container } = render(<VnoteBubble msg={msg('p2')} />);
     expect(container.querySelector('video')!.getAttribute('src')).toBeNull();
   });
+  it('the ring follows currentTime every animation frame while playing, straight on the SVG, and stops on pause', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => frames.push(cb));
+    vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined);
+    mediaCache.put('r1', new Blob(['v']));
+    const { container, getByRole } = render(<VnoteBubble msg={msg('r1')} />);
+    const v = container.querySelector('video') as HTMLVideoElement;
+    Object.defineProperty(v, 'duration', { value: 10, configurable: true });
+    Object.defineProperty(v, 'currentTime', { value: 0, configurable: true, writable: true });
+    fireEvent.click(getByRole('button', { name: 'Play video message' }));
+    await waitFor(() => expect(frames.length).toBeGreaterThan(0));
+    const c = container.querySelector('.vn-ring-fg') as SVGCircleElement;
+    const circ = 2 * Math.PI * 98;
+    v.currentTime = 2.5;
+    frames.splice(0).forEach((f) => f(0));
+    expect(Number(c.getAttribute('stroke-dashoffset'))).toBeCloseTo(circ * 0.75, 3);
+    expect(c.style.opacity).toBe('1');
+    v.currentTime = 5;
+    frames.splice(0).forEach((f) => f(16));
+    expect(Number(c.getAttribute('stroke-dashoffset'))).toBeCloseTo(circ * 0.5, 3);
+    fireEvent.click(getByRole('button', { name: 'Pause video message' })); // paused: the loop must not queue another frame
+    await waitFor(() => expect(getByRole('button', { name: 'Play video message' })).toBeTruthy());
+    frames.splice(0).forEach((f) => f(32));
+    expect(frames).toHaveLength(0);
+  });
 });

@@ -9,6 +9,7 @@ import { player } from '../../media/player';
 import { saveBlob } from '../../media/save';
 import { IconDownload, IconPause, IconPlay } from './icons';
 import { fetchMediaBlob, limited } from './net';
+import { trackRing } from './ring';
 
 /** Mean luma of a small image (0..255), or -1 when it cannot be read: a black thumb must never make a black disc. */
 function thumbLuma(img: HTMLImageElement): number {
@@ -45,6 +46,7 @@ export function VnoteBubble({ msg }: { msg: MessageView }) {
   const [playing, setPlaying] = useState(false);
   const [shown, setShown] = useState(false); // the first frame is there: the video covers the blurred thumb
   const [pos, setPos] = useState(0);
+  const ring = useRef<SVGCircleElement>(null);
   const seeking = useRef(false); // poster seek in flight: the t=0 frame (often black) must not cover the thumb
   const started = useRef(false); // the user pressed play at least once: only then the ring / elapsed time follow currentTime (a poster seek must not move them)
   const [luma, setLuma] = useState(-1); // of the received thumb, measured once it is decoded
@@ -64,6 +66,13 @@ export function VnoteBubble({ msg }: { msg: MessageView }) {
     },
     [id],
   );
+  // the ring follows currentTime every frame while playing (a rAF loop writing the SVG directly); one last paint on pause / end
+  useEffect(() => {
+    const v = vid.current;
+    const c = ring.current;
+    if (!v || !c || !started.current) return;
+    return trackRing(v, c, CIRC);
+  }, [playing]);
   useEffect(() => {
     const v = vid.current;
     const url = id ? mediaCache.get(id) : undefined;
@@ -132,7 +141,6 @@ export function VnoteBubble({ msg }: { msg: MessageView }) {
     }
   };
   const label = failed || unsupported ? t('media.save') : playing ? t('vnote.pause') : t('vnote.play');
-  const frac = playing || pos > 0 ? pos : 0;
   const left = playing || pos > 0 ? (vid.current?.currentTime ?? 0) : b.duration;
   return (
     <div class={`vn${playing ? ' playing' : ''}`} style={{ '--side': '240px' }}>
@@ -148,7 +156,7 @@ export function VnoteBubble({ msg }: { msg: MessageView }) {
         </button>
       </div>
       <svg class="vn-ring" viewBox="0 0 200 200" aria-hidden="true">
-        <circle cx="100" cy="100" r={R} class="vn-ring-fg" stroke-dasharray={CIRC} stroke-dashoffset={CIRC * (1 - frac)} style={{ opacity: frac > 0 ? 1 : 0 }} />
+        <circle ref={ring} cx="100" cy="100" r={R} class="vn-ring-fg" stroke-dasharray={CIRC} stroke-dashoffset={CIRC} style={{ opacity: 0 }} /* constant: ring.ts owns both values after mount */ />
       </svg>
       <span class="vn-dur">{failed || unsupported ? t('vnote.cantPlay') : formatDuration(left)}</span>
     </div>

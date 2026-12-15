@@ -1,17 +1,16 @@
 import { chats } from '../../app/state';
 import { navigate } from '../../app/router';
+import { IconLink } from '../../ui/Icons';
+import { InfoTile } from './InfoTile';
+import { inf } from './infoStrings';
 import { iv } from './inviteStrings';
 
 /** Route of the invite manager screen (a lazy chunk; this entry stays tiny so GroupInfo does not pull it in). */
 export const inviteManagerPath = (chatId: string): string => `/c/${encodeURIComponent(chatId)}/invites`;
 
-/** Entry row for GroupInfo: shown for admins of active groups only. */
+/** Quick-action tile of GroupInfo: shown for admins of active groups only. The accessible name stays the long "Manage invite links". */
 export function InviteManagerEntry({ chatId }: { chatId: string }) {
   const chat = chats.value.find((c) => c.chatId === chatId);
   if (!chat || chat.kind !== 'group' || chat.role !== 'admin' || chat.state !== 'active') return null;
-  return (
-    <button type="button" class="btn secondary" data-testid="invite-manager-entry" title={iv('entryHint')} onClick={() => navigate(inviteManagerPath(chatId))}>
-      {iv('entry')}
-    </button>
-  );
+  return <InfoTile icon={<IconLink />} label={inf('invites')} aria={iv('entry')} testId="invite-manager-entry" onClick={() => navigate(inviteManagerPath(chatId))} />;
 }

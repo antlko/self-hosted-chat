@@ -170,8 +170,9 @@ for (const l of ['en', 'ru', 'uk'] as const) {
     const p = a.page;
     const problems: string[] = [];
     await p.goto('/folders');
-    await p.locator('.row-form').first().locator('input').fill('One');
-    await p.locator('.row-form').first().locator('input').press('Enter');
+    await p.getByTestId('folder-create').click();
+    await p.locator('.fl-create-form').locator('input').fill('One');
+    await p.locator('.fl-create-form').locator('input').press('Enter');
     await expect(p.locator('.folder-item')).toHaveCount(2);
     const team = (await row(p, 'Team').getAttribute('data-chat').catch(() => null)) ?? (await (async () => { await p.goto('/'); return row(p, 'Team').getAttribute('data-chat'); })())!;
     await setLang(a, l);
@@ -188,20 +189,24 @@ for (const l of ['en', 'ru', 'uk'] as const) {
         await p.goto('/folders');
         await calm(p);
         // the "new folder" row stays one line; its field is wide enough to read the whole placeholder and the button does not cover it
-        const fb = (await p.locator('form.row-form').first().locator('input').boundingBox())!;
-        const bt = (await p.locator('form.row-form').first().locator('button').boundingBox())!;
-        const need = await p.locator('form.row-form').first().locator('input').evaluate((el: HTMLInputElement) => {
+        await p.getByTestId('folder-create').click();
+        const fb = (await p.locator('.fl-create-form').locator('input').boundingBox())!;
+        const bt = (await p.locator('.fl-create-form').locator('button[type="submit"]').boundingBox())!;
+        const need = await p.locator('.fl-create-form').locator('input').evaluate((el: HTMLInputElement) => {
           const c = document.createElement('canvas').getContext('2d')!;
           c.font = getComputedStyle(el).font;
           return c.measureText(el.placeholder).width + 24;
         });
         expect(fb.width, 'new-folder field fits its placeholder').toBeGreaterThanOrEqual(need);
-        expect(fb.x + fb.width, 'field and Add button do not overlap').toBeLessThanOrEqual(bt.x + 0.5);
-        await p.locator('.folder-item input[type="text"]').first().fill('A rather long folder name!!');
-        await expect(p.locator('.folder-item .btn.primary')).toBeVisible();
+        expect(bt.y, 'the Add button sits under the field, never over it').toBeGreaterThanOrEqual(fb.y + fb.height - 0.5);
+        await p.goto('/folders');
+        await calm(p);
+        await p.locator('.folder-item .fl-open').first().click();
+        await p.locator('.fl-edit input[type="text"]').fill('A rather long folder name!!');
+        await expect(p.locator('.fl-edit .btn.primary')).toBeVisible();
       });
       await visit('folder-picker', w, async () => {
-        await p.locator('.folder-actions .btn').first().click();
+        await p.locator('.fl-edit .srow', { hasText: /Choose chats|Выбрать чаты|Вибрати чати/ }).click();
         await expect(p.locator('.folder-picker')).toBeVisible();
       });
       await visit('settings', w, () => p.goto('/settings'));
@@ -213,6 +218,7 @@ for (const l of ['en', 'ru', 'uk'] as const) {
         await p.locator('.who').click();
       });
       await visit('group-photo-colours', w, async () => {
+        await p.getByTestId('group-photo-tile').click();
         await p.getByTestId('group-photo-colors').click();
         await expect(p.getByRole('dialog')).toBeVisible();
         await expect(p.getByTestId('preset-avatar-save')).toBeInViewport(); // Save / Cancel are pinned, not below the fold
@@ -259,33 +265,42 @@ for (const l of ['en', 'ru'] as const) {
     if (l !== 'en') await setLang(a, l);
     await p.goto('/folders');
     const mk = async (name: string) => {
-      const form = p.locator('.row-form').first();
+      await p.getByTestId('folder-create').click();
+      const form = p.locator('.fl-create-form');
       await form.locator('input').fill(name);
       await form.locator('button[type="submit"]').click();
       await expect.poll(async () => (await names()).includes(name)).toBe(true);
     };
-    const names = () => p.locator('.folder-item:not(.folder-all) input[type="text"]').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value));
+    const names = () => p.locator('.folder-item:not(.folder-all)').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')));
     await mk('Chats');
     await mk('Groups');
     await mk('Notes');
     const idx: Record<string, number> = { Chats: 0, Groups: 1, Notes: 2 };
     const item = (name: string) => p.locator('.folder-item:not(.folder-all)').nth(idx[name]!);
-    const pick = async (name: string, fn: () => Promise<void>) => {
-      await item(name).locator('.folder-actions .btn').first().click();
+    const edit = async (name: string) => {
+      await item(name).locator('.fl-open').click();
+      await expect(p.locator('.fl-edit')).toBeVisible();
+    };
+    const back = async () => {
+      await p.locator('.fl-back').click();
+      await expect(p.locator('.fl-edit')).toHaveCount(0);
+    };
+    const pick = async (name: string, sw: 'folder-direct' | 'folder-groups') => {
+      await edit(name);
+      await p.getByTestId(sw).click(); // a switch, saved at once
+      await expect(p.getByTestId(sw)).toHaveAttribute('aria-checked', 'true');
+      await p.locator('.fl-edit .srow', { hasText: /Choose chats|Выбрать чаты/ }).click();
       await expect(p.locator('.folder-picker')).toBeVisible();
       await snap(p, `03-${l}-picker-${name}-${p.viewportSize()!.width}`);
-      await fn();
       await p.locator('.folder-picker .btn.primary').click();
       await expect(p.locator('.folder-picker')).toHaveCount(0);
+      await back();
     };
-    await pick('Chats', async () => {
-      await p.getByTestId('folder-direct').check();
-    });
-    await pick('Groups', async () => {
-      await p.getByTestId('folder-groups').check();
-    });
+    await pick('Chats', 'folder-direct');
+    await pick('Groups', 'folder-groups');
     // Notes: only the chat nobody joined (its row has no real title), picked by hand
-    await item('Notes').locator('.folder-actions .btn').first().click();
+    await edit('Notes');
+    await p.locator('.fl-edit .srow', { hasText: /Choose chats|Выбрать чаты/ }).click();
     const labels = await p.locator('.pick-list .pick-row').allInnerTexts();
     note(`item3 manual picker rows: ${JSON.stringify(labels.map((x) => x.trim()))}`);
     const waiting = p.locator('.pick-list .pick-row').filter({ hasNotText: /Bob|Cara|Team/ });
@@ -293,23 +308,26 @@ for (const l of ['en', 'ru'] as const) {
     await waiting.locator('input').check();
     await p.locator('.folder-picker .btn.primary').click();
     await expect(p.locator('.folder-picker')).toHaveCount(0);
+    await back();
     await calm(p);
     await snap(p, `03-${l}-folders-all-before-move`);
     // desired order: Chats, Groups, Notes, All ; first Notes up one (between Chats and Groups), then back, All to the end
-    const order = () => p.locator('.folder-item').evaluateAll((els) => els.map((e) => (e.getAttribute('data-testid') === 'folder-all' ? 'ALL' : (e.querySelector('input') as HTMLInputElement | null)?.value ?? '?')));
+    const order = () => p.locator('.folder-item').evaluateAll((els) => els.map((e) => (e.getAttribute('data-testid') === 'folder-all' ? 'ALL' : e.getAttribute('data-name') ?? '?')));
     note(`item3 order initially ${(await order()).join(' > ')}`);
     for (let i = 0; i < 4; i++) {
       if ((await order()).at(-1) === 'ALL') break;
+      await p.getByTestId('folder-all').getByRole('button').last().focus(); // the Up / Down buttons are visually hidden until focused
       await p.getByTestId('folder-all').getByRole('button').last().click();
       await calm(p);
     }
     expect((await order()).at(-1)).toBe('ALL');
-    const byValue = async (name: string) => { const all = await p.locator('.folder-item').count(); for (let i = 0; i < all; i++) { const it = p.locator('.folder-item').nth(i); if ((await it.locator('input[type="text"]').count()) && (await it.locator('input[type="text"]').inputValue()) === name) return it; } throw new Error('no folder ' + name); };
-    await (await byValue('Notes')).getByRole('button').nth(1).click(); // move up
+    const byValue = async (name: string) => p.locator(`.folder-item[data-name="${name}"]`);
+    const press = async (name: string, nth: number) => { const b = (await byValue(name)).getByRole('button').nth(nth); await b.focus(); await b.click(); };
+    await press('Notes', 1); // move up
     await calm(p);
     note(`item3 Notes moved up between others: ${(await order()).join(' > ')}`);
     expect((await order()).slice(0, 4)).toEqual(['Chats', 'Notes', 'Groups', 'ALL'].map((x) => x));
-    await (await byValue('Notes')).getByRole('button').nth(2).click(); // move down again
+    await press('Notes', 2); // move down again
     await calm(p);
     expect(await order()).toEqual(['Chats', 'Groups', 'Notes', 'ALL']);
     // each folder says what it includes (no "(0 chats)" / "1 chats")
@@ -358,6 +376,7 @@ for (const vp of ['d', 'm'] as const) {
     await expect(b.page.locator('.msg .text', { hasText: 'hello team' })).toBeVisible({ timeout: 20_000 });
     // group photo from a colour
     await a.page.locator('.who').click();
+    await a.page.getByTestId('group-photo-tile').click();
     await a.page.getByTestId('group-photo-colors').click();
     const ed = a.page.getByRole('dialog');
     await expect(ed).toBeVisible();
@@ -574,7 +593,7 @@ for (const vp of ['d', 'm'] as const) {
     const ring = await p.evaluate(() => {
       const fg = document.querySelector('.vn-ring-fg') as SVGCircleElement;
       const dash = Number(fg.getAttribute('stroke-dasharray'));
-      const off = Number(fg.getAttribute('stroke-dashoffset'));
+      const off = parseFloat(getComputedStyle(fg).strokeDashoffset); // the ring is a CSS animation: read the animated value
       const t = document.querySelector('.rec-time')!.textContent!;
       const [mm, ss] = t.split(':').map(Number);
       return { frac: (dash - off) / dash, elapsed: mm! * 60 + ss!, t };

@@ -897,32 +897,126 @@
   transform: none;
 }
 
-/* ---- round video recording: the 200 px circle above the composer ---- */
-.rec-vn .rec-wave {
-  visibility: hidden;
+/* ---- round video recording / review: the circle in the middle of the screen over a blurred, dimmed chat, controls below it ---- */
+.rec.rec-vn {
+  position: fixed;
+  inset: 0;
+  z-index: 1; /* under the mic button (z 2) while it is held */
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 14px;
+  padding: 24px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+  border-radius: 0;
+  background: rgba(0, 0, 0, 0.5);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+.rec-vn.locked {
+  z-index: 50; /* above the composer, the header and the list */
+  background: rgba(0, 0, 0, 0.58);
+}
+/* weak devices: no blur pass over the whole chat, a flatter dim instead */
+:root[data-lowfx] .rec-vn {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  background: rgba(0, 0, 0, 0.78);
+}
+@media (prefers-reduced-motion: reduce) {
+  .rec-vn {
+    animation: none;
+  }
+}
+.rec-vn .vn-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: #fff;
+}
+.rec-vn .rec-time {
+  color: #fff;
+}
+.vn-ctl {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 18px;
+  min-block-size: 52px;
+  color: #fff;
+}
+.vn-ctl .icon-btn {
+  inline-size: 48px;
+  block-size: 48px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+.vn-ctl .icon-btn:disabled {
+  opacity: 0.5;
+}
+.vn-ctl .rec-trash {
+  color: var(--danger);
+}
+.vn-ctl .rec-send {
+  margin-inline-start: 0;
+}
+.vn-ctl.hold {
+  pointer-events: none;
+  min-inline-size: 200px;
+}
+.vn-ctl.hold .vn-flip {
+  pointer-events: auto;
+}
+.vn-ctl.hold .rec-hint,
+.vn-ctl.hold .rec-lock {
+  color: #fff;
+}
+.vn-ctl.hold .rec-lock {
+  position: absolute;
+  inset-inline-end: 0;
+}
+.rec-vn .rec-hint {
+  margin-inline-start: 0;
 }
 .vn-live {
-  position: absolute;
-  inset-inline-start: 50%;
-  inset-block-end: calc(100% + 16px);
-  translate: -50% 0;
-  inline-size: 200px;
-  block-size: 200px;
+  position: relative;
+  --vn-d: min(72vw, 320px, 52vh);
+  inline-size: var(--vn-d);
+  block-size: var(--vn-d);
+  flex: none;
   pointer-events: none;
-}
-[dir='rtl'] .vn-live {
-  translate: 50% 0;
 }
 .rec.locked .vn-live {
   pointer-events: auto;
 }
 .vn-live .vn-disc {
   position: absolute;
-  inset: 6px;
+  inset: 3%;
   border-radius: 50%;
   overflow: hidden;
   background: #000;
   box-shadow: var(--shadow);
+}
+.vn-disc.zoomable {
+  touch-action: none; /* two-finger pinch zooms the camera, it must not scroll or zoom the page */
+}
+.rec.locked .vn-disc.zoomable {
+  pointer-events: auto;
+}
+.vn-zoom {
+  position: absolute;
+  inset-block-end: 10%;
+  inset-inline: 0;
+  margin-inline: auto;
+  inline-size: fit-content;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
 }
 .vn-video {
   position: absolute;
@@ -932,7 +1026,7 @@
   object-fit: cover;
 }
 .vn-video.mirror {
-  transform: scaleX(-1); /* a mirror for the sender; the recorded file is not mirrored */
+  transform: scaleX(-1); /* a mirror for the sender (front camera only); the recorded file is not mirrored */
 }
 .vn-spin {
   position: absolute;
@@ -977,21 +1071,23 @@
 .vn-ring-fg {
   stroke: var(--accent);
   stroke-linecap: round;
-  transition: stroke-dashoffset 120ms linear;
+}
+/* the take's progress: one linear animation over the whole 2 minutes, started when the camera is live (--vn-from rewinds it by the time already recorded) */
+.vn-ring-fg.run {
+  animation: vn-ring var(--vn-len, 120s) linear var(--vn-from, 0s) 1 forwards;
+}
+@keyframes vn-ring {
+  to {
+    stroke-dashoffset: 0;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   .vn-spin {
     animation-duration: 2.4s;
   }
-  .vn-ring-fg {
-    transition: none;
-  }
 }
 :root[data-lowfx] .vn-live .vn-disc {
   box-shadow: none;
-}
-:root[data-lowfx] .vn-ring-fg {
-  transition: none;
 }
 
 /* ---- round video bubble ---- */

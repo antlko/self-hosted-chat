@@ -15,3 +15,4 @@ export { MemoryStore } from '../store/memory';
 export { openIdbStore } from '../store/idb';
 export type { LocalStore } from '../store/types';
 export type { MoveFailure, MoveIn, MoveInState, MoveOut, MoveOutState, MoveReadiness } from './move/types';
+export { textBodyBytes, TEXT_MEASURE_MIN_CHARS, MAX_BODY_BYTES } from './body';

@@ -3,6 +3,10 @@ import { lang } from '../../i18n';
 /** Reply / forward texts, kept with the feature (shared dictionaries untouched). */
 const S = {
   en: {
+    tooLong: 'Message is too long - shorten it or send it as an article or a file',
+    sizeMeter: '{used} / {max} KB',
+    showMore: 'Show more',
+    showLess: 'Show less',
     reply: 'Reply',
     forward: 'Forward',
     replyTo: 'Reply to {name}',
@@ -43,6 +47,10 @@ const S = {
     rxFail: 'Could not send the reaction',
   },
   ru: {
+    tooLong: 'Сообщение слишком длинное: сократите его или отправьте как статью или файл',
+    sizeMeter: '{used} / {max} КБ',
+    showMore: 'Показать полностью',
+    showLess: 'Свернуть',
     reply: 'Ответить',
     forward: 'Переслать',
     replyTo: 'Ответ для {name}',
@@ -83,6 +91,10 @@ const S = {
     rxFail: 'Не удалось отправить реакцию',
   },
   uk: {
+    tooLong: 'Повідомлення задовге: скоротіть його або надішліть як статтю чи файл',
+    sizeMeter: '{used} / {max} КБ',
+    showMore: 'Показати повністю',
+    showLess: 'Згорнути',
     reply: 'Відповісти',
     forward: 'Переслати',
     replyTo: 'Відповідь для {name}',

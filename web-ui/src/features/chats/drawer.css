@@ -90,6 +90,7 @@
   inline-size: 100%;
 }
 .drawer-items {
+  position: relative; /* above the profile header art, whose snow goes on a little below the header (profilebg.css) */
   list-style: none;
   margin: 0;
   padding: 8px;

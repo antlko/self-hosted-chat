@@ -271,6 +271,8 @@
   "vnote.tooBig": "The video is too large to send",
   "vnote.recording": "Recording video",
   "vnote.starting": "Starting the camera",
+  "vnote.flip": "Switch camera",
+  "vnote.stop": "Stop recording",
   "vnote.play": "Play video message",
   "vnote.pause": "Pause video message",
   "vnote.cantPlay": "Can't play here",

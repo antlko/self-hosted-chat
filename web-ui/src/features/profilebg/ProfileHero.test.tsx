@@ -147,3 +147,33 @@ describe('the theme kind', () => {
     document.documentElement.removeAttribute('data-theme');
   });
 });
+
+describe('overhang (the snow goes on below the header)', () => {
+  const ph = (variant: 'list' | 'drawer' | 'info', bg: string, overhang?: boolean) =>
+    render(
+      <ProfileHero bg={bg} variant={variant} overhang={overhang}>
+        {kids}
+      </ProfileHero>,
+    ).container.querySelector('.ph') as HTMLElement;
+  it('the list and the drawer always get it; a card only on request; a legacy art never; the sky is flagged for the taller box', () => {
+    expect(ph('list', 'pf-winter-1').dataset.over).toBe('1');
+    cleanup();
+    expect(ph('drawer', 'pf-summer-2').dataset.over).toBe('1');
+    cleanup();
+    expect(ph('info', 'pf-spring-1').dataset.over).toBeUndefined();
+    cleanup();
+    const card = ph('info', 'pf-spring-1', true);
+    expect(card.dataset.over).toBe('1');
+    expect(card.querySelector('.ph-sky.ph-sky-over canvas')).not.toBeNull();
+    cleanup();
+    expect(ph('list', 'dusk').dataset.over).toBeUndefined();
+  });
+  it('no background: no art and no flag', () => {
+    const r = render(
+      <ProfileHero variant="list">
+        {kids}
+      </ProfileHero>,
+    );
+    expect((r.container.querySelector('.ph') as HTMLElement).dataset.over).toBeUndefined();
+  });
+});

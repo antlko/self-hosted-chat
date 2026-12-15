@@ -17,3 +17,30 @@
 .folder-tab:active {
   transform: scale(0.98);
 }
+
+/* The tab change slide (tabSlide.ts): the old rows leave as an inert copy, the new list enters; both move with transform only. The column clips sideways only while it runs. */
+.chatlist.tab-sliding {
+  overflow-x: clip;
+}
+.chatlist.tab-sliding > .rows {
+  will-change: transform;
+}
+.tab-ghost {
+  position: absolute;
+  overflow: hidden;
+  pointer-events: none;
+  will-change: transform, opacity;
+  contain: layout paint;
+}
+.tab-ghost-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tab-ghost-rows > li {
+  position: relative;
+}
+/* sideways swipes change the tab; vertical pans still scroll (a pinned row being dragged keeps its own touch-action: none) */
+.chatlist > .rows:not(.reordering) {
+  touch-action: pan-y;
+}

@@ -1,7 +1,9 @@
 import { render } from '@testing-library/preact';
 import { describe, expect, it } from 'vitest';
 import type { MessageView } from '../../engine';
-import { mergeLatest } from './MessageList';
+import { mergeLatest, trimOld } from './MessageList';
+import { Bubble, isLongText } from './Bubble';
+import { fireEvent } from '@testing-library/preact';
 import { Ticks } from './Ticks';
 import { buildItems } from './grouping';
 import { linkify } from './linkify';
@@ -58,6 +60,57 @@ describe('list refresh merge', () => {
     const { added, list } = mergeLatest([pend], [msg(7, 5, { clientMsgId: 'a', outgoing: true })]);
     expect(added).toEqual([]);
     expect(list.length).toBe(1);
+  });
+});
+
+describe('merge is bounded by the window and the list by a row cap', () => {
+  it('leaves rows older than the page untouched (same objects) and handles a page of only unsequenced rows', () => {
+    const old = Array.from({ length: 700 }, (_, i) => msg(i + 1, i + 1));
+    const page = [msg(699, 699), msg(700, 700), msg(701, 701)];
+    const { list, added } = mergeLatest(old, page);
+    expect(list.length).toBe(701);
+    expect(list[10]).toBe(old[10]);
+    expect(list[698]).toBe(old[698]);
+    expect(added.map((m) => m.seq)).toEqual([701]);
+    const pend = msg(0, 9, { key: 'pending:z', seq: null, clientMsgId: 'z', outgoing: true });
+    const r = mergeLatest([...old.slice(0, 3), pend], [pend]);
+    expect(r.list.map((m) => m.key)).toEqual(['c:1', 'c:2', 'c:3', 'pending:z']);
+    expect(r.added).toEqual([]);
+  });
+  it('trimOld keeps the newest rows and the unsequenced tail, and is a no-op under the cap', () => {
+    const rows = Array.from({ length: 650 }, (_, i) => msg(i + 1, i + 1));
+    const short = rows.slice(0, 600);
+    expect(trimOld(short)).toBe(short);
+    const pend = msg(0, 9, { key: 'pending:z', seq: null, clientMsgId: 'z', outgoing: true });
+    const kept = trimOld([...rows, pend]);
+    expect(kept.length).toBe(400);
+    expect(kept[0]!.seq).toBe(252);
+    expect(kept[kept.length - 1]).toBe(pend);
+  });
+});
+
+describe('long text bubbles', () => {
+  const mount = (text: string) => render(<Bubble msg={msg(1, 1, { body: { v: 1, t: 'text', text } as never })} first last fresh={false} sender={null} locale="en" />);
+  it('classifies by characters and lines', () => {
+    expect(isLongText('a'.repeat(1500))).toBe(false);
+    expect(isLongText('a'.repeat(1501))).toBe(true);
+    expect(isLongText('x\n'.repeat(24) + 'x')).toBe(false);
+    expect(isLongText('x\n'.repeat(25) + 'x')).toBe(true);
+  });
+  it('short text has no toggle', () => {
+    expect(mount('hello').container.querySelector('.more-toggle')).toBeNull();
+  });
+  it('clamps long text, keeps the full text in the DOM and toggles', () => {
+    const text = 'word '.repeat(400);
+    const { container } = mount(text);
+    const box = container.querySelector('.clampable')!;
+    expect(box.classList.contains('clamped')).toBe(true);
+    expect(box.textContent).toBe(text);
+    const btn = container.querySelector('.more-toggle') as HTMLButtonElement;
+    expect(btn.textContent).toBe('Show more');
+    fireEvent.click(btn);
+    expect(container.querySelector('.clampable')!.classList.contains('clamped')).toBe(false);
+    expect(container.querySelector('.more-toggle')!.textContent).toBe('Show less');
   });
 });
 

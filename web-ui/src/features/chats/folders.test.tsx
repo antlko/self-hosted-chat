@@ -104,26 +104,31 @@ describe('chat list with pins and folders', () => {
     expect(chatTab.value).toBe('f1');
   });
 
-  it('switching tabs slides the list in from the side of the new tab (opacity-only under low effects)', async () => {
+  it('switching tabs slides the new list in from the side of its tab and the old one out the other way (opacity-only under low effects)', async () => {
     st({ folders: [{ id: 'f1', name: 'F', chatIds: ['b'], pins: [] }] });
-    const calls: { kf: Keyframe[] }[] = [];
+    const calls: { kf: Keyframe[]; ghost: boolean }[] = [];
     const orig = HTMLElement.prototype.animate;
-    HTMLElement.prototype.animate = function (kf: Keyframe[]) {
-      calls.push({ kf });
+    HTMLElement.prototype.animate = function (this: HTMLElement, kf: Keyframe[]) {
+      calls.push({ kf, ghost: this.classList.contains('tab-ghost') });
       return {} as Animation;
     } as typeof orig;
+    const lists = () => calls.filter((c) => !c.ghost);
     try {
       render(<ChatList />);
       fireEvent.click(screen.getAllByRole('tab')[1]!);
-      await waitFor(() => expect(calls.length).toBe(1));
-      expect(calls[0]!.kf[0]!.transform).toBe('translateX(28px)'); // the new tab is to the right: the list comes from the right
+      await waitFor(() => expect(lists().length).toBe(1));
+      expect(lists()[0]!.kf[0]!.transform).toMatch(/^translateX\(\d+px\)$/); // the new tab is to the right: the list comes from the right, over the list's width
+      const out = calls.find((c) => c.ghost)!; // the old rows leave to the left
+      expect(out.kf[1]!.transform).toMatch(/^translateX\(-\d+px\)$/);
       fireEvent.click(screen.getAllByRole('tab')[0]!);
-      await waitFor(() => expect(calls.length).toBe(2));
-      expect(calls[1]!.kf[0]!.transform).toBe('translateX(-28px)');
+      await waitFor(() => expect(lists().length).toBe(2));
+      expect(lists()[1]!.kf[0]!.transform).toMatch(/^translateX\(-\d+px\)$/);
       document.documentElement.setAttribute('data-lowfx', '');
+      const ghosts = calls.filter((c) => c.ghost).length;
       fireEvent.click(screen.getAllByRole('tab')[1]!);
-      await waitFor(() => expect(calls.length).toBe(3));
-      expect(calls[2]!.kf[0]!.transform).toBe('none');
+      await waitFor(() => expect(lists().length).toBe(3));
+      expect(lists()[2]!.kf[0]!.transform).toBe('none');
+      expect(calls.filter((c) => c.ghost).length).toBe(ghosts); // no copy of the old rows, no move
     } finally {
       document.documentElement.removeAttribute('data-lowfx');
       HTMLElement.prototype.animate = orig;
@@ -203,30 +208,32 @@ describe('folders settings screen', () => {
   it('adds, renames, reorders, deletes and picks chats through the Engine', async () => {
     st({ folders: [{ id: 'f1', name: 'One', chatIds: ['a'], pins: [] }, { id: 'f2', name: 'Two', chatIds: [], pins: [] }] });
     render(<FoldersScreen />);
+    fireEvent.click(screen.getByTestId('folder-create')); // the name field is revealed by the "Create folder" row
     const add = screen.getByLabelText(fs('newName'));
     fireEvent.input(add, { target: { value: ' New ' } });
     fireEvent.submit(add.closest('form')!);
     expect(eng.createChatFolder).toHaveBeenCalledWith(' New ');
-    const inputs = screen.getAllByLabelText(fs('rename'));
-    fireEvent.input(inputs[0]!, { target: { value: 'Uno' } });
-    fireEvent.submit(inputs[0]!.closest('form')!);
-    expect(eng.renameChatFolder).toHaveBeenCalledWith('f1', 'Uno');
     // the built-in "All" tab is the first row (it can be moved too); "One" is the second
     fireEvent.click(screen.getAllByLabelText(fs('down'))[1]!);
     expect(eng.reorderChatTabs).toHaveBeenCalledWith(['all', 'f2', 'f1']);
     expect((screen.getAllByLabelText(fs('up'))[0] as HTMLButtonElement).disabled).toBe(true);
+    // tapping a folder opens its edit view: rename
+    fireEvent.click(document.querySelector<HTMLElement>('.folder-item[data-id="f1"] .fl-open')!);
+    const input = screen.getByLabelText(fs('rename'));
+    fireEvent.input(input, { target: { value: 'Uno' } });
+    fireEvent.submit(input.closest('form')!);
+    expect(eng.renameChatFolder).toHaveBeenCalledWith('f1', 'Uno');
     // picker
-    fireEvent.click(screen.getAllByRole('button', { name: new RegExp(fs('chooseChats')) })[0]!);
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(fs('chooseChats')) }));
     const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
-    expect(boxes.map((b) => b.checked)).toEqual([false, false, true, false, false, false]); // direct, groups, then the chats
-    fireEvent.click(boxes[4]!);
+    expect(boxes.map((b) => b.checked)).toEqual([true, false, false, false]); // the chats only; the categories are switches of the edit view
+    fireEvent.click(boxes[2]!);
     fireEvent.click(screen.getByRole('button', { name: fs('save') }));
     await waitFor(() => expect(eng.setChatFolderChats).toHaveBeenCalledWith('f1', ['a', 'c']));
-    await waitFor(() => expect(eng.setChatFolderFilters).toHaveBeenCalledWith('f1', { direct: false, groups: false }));
     // delete asks first
-    fireEvent.click(screen.getAllByRole('button', { name: fs('del') })[0]!);
+    fireEvent.click(await screen.findByRole('button', { name: fs('delFolder') }));
     expect(eng.deleteChatFolder).not.toHaveBeenCalled();
-    fireEvent.click(screen.getAllByRole('button', { name: fs('del') })[0]!);
+    fireEvent.click(screen.getByRole('button', { name: fs('del') }));
     expect(eng.deleteChatFolder).toHaveBeenCalledWith('f1');
   });
 });
@@ -298,18 +305,19 @@ describe('folder categories, movable "All" tab, pinned order (UI)', () => {
     expect(tabNames()).toEqual(['Chats', 'Groups', 'All']);
   });
 
-  it('settings: the folder editor has the two category checkboxes and saves them', async () => {
+  it('settings: the folder editor has the two category switches (saved at once); the picker shows what they include as fixed', async () => {
     st({ folders: [{ id: 'f1', name: 'Mine', chatIds: [], pins: [] }] });
     render(<FoldersScreen />);
-    fireEvent.click(screen.getAllByRole('button', { name: new RegExp(fs('chooseChats')) })[0]!);
-    const direct = screen.getByTestId('folder-direct') as HTMLInputElement;
-    const groups = screen.getByTestId('folder-groups') as HTMLInputElement;
-    expect([direct.checked, groups.checked]).toEqual([false, false]);
+    fireEvent.click(document.querySelector<HTMLElement>('.folder-item .fl-open')!);
+    const direct = screen.getByTestId('folder-direct');
+    const groups = screen.getByTestId('folder-groups');
+    expect([direct.getAttribute('aria-checked'), groups.getAttribute('aria-checked')]).toEqual(['false', 'false']);
     fireEvent.click(groups);
+    expect(groups.getAttribute('aria-checked')).toBe('true');
+    await waitFor(() => expect(eng.setChatFolderFilters).toHaveBeenCalledWith('f1', { direct: false, groups: true }));
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(fs('chooseChats')) }));
     const rows = [...document.querySelectorAll<HTMLInputElement>('.pick-list input')];
     expect(rows.map((r) => [r.checked, r.disabled])).toEqual([[false, false], [false, false], [true, true], [true, true]]); // a, b | g1, g2: automatic = checked and fixed
-    fireEvent.click(screen.getByRole('button', { name: fs('save') }));
-    await waitFor(() => expect(eng.setChatFolderFilters).toHaveBeenCalledWith('f1', { direct: false, groups: true }));
   });
 
   it('settings: the "All" row can be moved; the order sent includes "all"', () => {
@@ -407,7 +415,8 @@ describe('folder summary and picker labels', () => {
     chats.value = [A, chat('w', { title: null, waitingForJoin: true })];
     st({ folders: [fold('f1', {})] });
     render(<FoldersScreen />);
-    fireEvent.click(screen.getAllByRole('button', { name: new RegExp(fs('chooseChats')) })[0]!);
+    fireEvent.click(document.querySelector<HTMLElement>('.folder-item .fl-open')!);
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(fs('chooseChats')) }));
     const labels = [...document.querySelectorAll('.pick-list label')].map((l) => l.textContent);
     expect(labels).toEqual(['Chat a', en['chats.untitled']]);
   });

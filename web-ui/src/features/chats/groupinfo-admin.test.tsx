@@ -7,7 +7,7 @@ import en from '../../i18n/en.json';
 import ru from '../../i18n/ru.json';
 import uk from '../../i18n/uk.json';
 import { GroupPhotoNote } from '../messages/GroupPhotoNote';
-import { OverlayHost, initOverlays } from '../../ui/overlays';
+import { OverlayHost, initOverlays, overlays } from '../../ui/overlays';
 import { GroupInfo } from './GroupInfo';
 import { previewOf } from './ChatRow';
 
@@ -26,7 +26,10 @@ beforeEach(() => {
   setEngineForTests(eng as unknown as Engine);
   vi.clearAllMocks();
 });
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  overlays.value = [];
+});
 
 describe('group info: admin actions', () => {
   it('an admin sees "Make admin" on a member and "Remove admin" on another admin; confirm calls setMemberRole', async () => {
@@ -72,7 +75,7 @@ describe('group info: admin actions', () => {
     chats.value = [mk('member', [member('bob', { role: 'admin' }), member('eve')])];
     render(<GroupInfo chatId="c" />);
     expect(screen.queryByTestId('role-btn')).toBeNull();
-    expect(screen.queryByTestId('group-photo-change')).toBeNull();
+    expect(screen.queryByTestId('group-photo-tile')).toBeNull();
     expect(screen.queryByTestId('group-photo-input')).toBeNull();
     expect(screen.queryByText('Remove')).toBeNull();
     expect(screen.getAllByText('Admin').length).toBe(1); // bob's tag only
@@ -97,22 +100,59 @@ describe('group info: admin actions', () => {
 });
 
 describe('group info: group photo', () => {
-  it('shows the photo in the header and offers Change + Remove to an admin; Remove calls setGroupPhoto(null)', async () => {
+  const view = () =>
+    render(
+      <>
+        <GroupInfo chatId="c" />
+        <OverlayHost />
+      </>,
+    );
+  it('shows the photo in the header; the Photo tile opens a sheet with Change + Remove for an admin; Remove calls setGroupPhoto(null)', async () => {
+    initOverlays();
     const photo = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6, 0xff, 0xd9));
     chats.value = [mk('admin', [member('bob')], { avatar: photo, avatarKey: 'k1' })];
-    const { container } = render(<GroupInfo chatId="c" />);
+    const { container } = view();
     expect(container.querySelector('.info-head img')!.getAttribute('src')).toBe(`data:image/jpeg;base64,${photo}`);
-    expect(screen.getByTestId('group-photo-change').textContent).toBe('Change group photo');
-    fireEvent.click(screen.getByTestId('group-photo-remove'));
+    expect(screen.queryByTestId('group-photo-change')).toBeNull(); // the actions live in the sheet
+    fireEvent.click(screen.getByTestId('group-photo-tile'));
+    const dlg = await screen.findByRole('dialog', { name: 'Group photo' });
+    expect(within(dlg).getByTestId('group-photo-change').textContent).toBe('Change group photo');
+    expect(within(dlg).getByTestId('group-photo-colors').textContent).toBe('Colour photo');
+    fireEvent.click(within(dlg).getByTestId('group-photo-remove'));
     await waitFor(() => expect(setGroupPhoto).toHaveBeenCalledWith('c', null));
   });
 
-  it('without a photo: initials and "Add group photo", no Remove', () => {
+  it('without a photo: initials and "Add group photo" in the sheet, no Remove', async () => {
+    initOverlays();
     chats.value = [mk('admin', [member('bob')])];
-    const { container } = render(<GroupInfo chatId="c" />);
+    const { container } = view();
     expect(container.querySelector('.info-head img')).toBeNull();
-    expect(screen.getByTestId('group-photo-change').textContent).toBe('Add group photo');
-    expect(screen.queryByTestId('group-photo-remove')).toBeNull();
+    fireEvent.click(screen.getByTestId('group-photo-tile'));
+    const dlg = await screen.findByRole('dialog', { name: 'Group photo' });
+    expect(within(dlg).getByTestId('group-photo-change').textContent).toBe('Add group photo');
+    expect(within(dlg).queryByTestId('group-photo-remove')).toBeNull();
+  });
+
+  it('choosing "Colour photo" closes the sheet and then opens the colour editor (a layer opened while the sheet pops must survive)', async () => {
+    initOverlays();
+    history.replaceState({ depth: 0 }, '', '/'); // no history entries left over from earlier tests
+    chats.value = [mk('admin', [member('bob')])];
+    view();
+    fireEvent.click(screen.getByTestId('group-photo-tile'));
+    fireEvent.click(await screen.findByTestId('group-photo-colors'));
+    expect(await screen.findByRole('dialog', { name: 'Photo from a colour' }, { timeout: 4000 })).toBeTruthy();
+    expect(screen.queryByRole('dialog', { name: 'Group photo' })).toBeNull();
+  });
+
+  it('choosing "Change" opens the file picker (the hidden input) inside the tap', async () => {
+    initOverlays();
+    chats.value = [mk('admin', [member('bob')])];
+    view();
+    const input = screen.getByTestId('group-photo-input') as HTMLInputElement;
+    const click = vi.spyOn(input, 'click');
+    fireEvent.click(screen.getByTestId('group-photo-tile'));
+    fireEvent.click(await screen.findByTestId('group-photo-change'));
+    expect(click).toHaveBeenCalledTimes(1);
   });
 
   it('a member sees the photo but cannot change it', () => {
@@ -120,7 +160,7 @@ describe('group info: group photo', () => {
     chats.value = [mk('member', [member('bob', { role: 'admin' })], { avatar: photo, avatarKey: 'k2' })];
     const { container } = render(<GroupInfo chatId="c" />);
     expect(container.querySelector('.info-head img')).not.toBeNull();
-    expect(screen.queryByTestId('group-photo-change')).toBeNull();
+    expect(screen.queryByTestId('group-photo-tile')).toBeNull();
   });
 });
 

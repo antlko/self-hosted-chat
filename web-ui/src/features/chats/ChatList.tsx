@@ -8,6 +8,7 @@ import { listHeaderExtras, listOverride } from '../../ui/extensions';
 import { IconMenu, IconPlus } from '../../ui/Icons';
 import { Lazy } from '../../ui/Lazy';
 import { intentProps, prefetchIdle, reducedMotion, usePresence } from '../../ui/motion';
+import { chatTab } from '../../app/state';
 import { mainChats } from './archive';
 import { FolderTabs } from './FolderTabs';
 import { currentTab, movePinned, pinnedIds, reorderPinned, shownPins, showTabs, tabChats, tabIds } from './folders';
@@ -16,19 +17,12 @@ import { fs } from './foldersStrings';
 import { ChatRow, onRowClick } from './ChatRow';
 import { ConnBar } from './ConnBar';
 import { railMode } from './sidebarWidth';
+import { attachTabSwipe, slideList, snapshotRows } from './tabSlide';
 import { useOwnProfile } from '../../app/profile';
 import { ProfileHero } from '../profilebg/ProfileHero';
 
 /** Only the first rows are animated (about two screens): FLIP reads the layout of every row it is given, and reorders happen at the top. */
 const FLIP_ROWS = 40;
-
-/** The list of the new tab enters from the side the tab sits on: a short slide + fade (opacity only under reduced motion / low-effects). Transform on the <ul> only for the 200 ms, nothing is left behind. */
-function slideTab(el: HTMLElement, dir: number): void {
-  if (typeof el.animate !== 'function') return;
-  const flat = reducedMotion() || document.documentElement.hasAttribute('data-lowfx') || dir === 0;
-  const from = flat ? 'none' : `translateX(${dir * 28}px)`;
-  el.animate([{ opacity: 0, transform: from }, { opacity: 1, transform: 'none' }], { duration: reducedMotion() ? 120 : 200, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
-}
 
 /** Chat list, newest activity first. Reordering is animated with FLIP (transform only). */
 export function ChatList() {
@@ -50,6 +44,9 @@ export function ChatList() {
   const drawer = usePresence(drawerOpen.value, 200);
   const order = list.map((c) => c.chatId).join(',');
   const shownTab = useRef(tab);
+  const ghost = useRef<HTMLElement | null>(null);
+  // the render pass of a tab change still sees the old rows in the DOM: keep a visual copy of them for the slide-out
+  if (shownTab.current !== tab && ul.current && !ghost.current && !reducedMotion() && !document.documentElement.hasAttribute('data-lowfx')) ghost.current = snapshotRows(ul.current);
   const locale = lang.value;
   const rail = railMode.value;
   const newLabel = t('chats.new');
@@ -63,9 +60,10 @@ export function ChatList() {
       shownTab.current = tab; // another tab is a new list, not a reorder: no rows fly across
       flip.current = createFlip({ reduced: reducedMotion });
       if (el) {
-        slideTab(el, dir);
-        if (el.previousElementSibling?.classList.contains('folder-empty')) slideTab(el.previousElementSibling as HTMLElement, dir);
+        slideList(el, ghost.current, dir);
+        if (el.previousElementSibling?.classList.contains('folder-empty')) el.previousElementSibling.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 200, easing: 'ease-out' });
       }
+      ghost.current = null;
     }
     if (!el) return;
     // a drag that was just dropped: the rows already sit in their new slots (inline transforms); drop those and do not FLIP the reorder again
@@ -85,6 +83,17 @@ export function ChatList() {
       drag.current = null;
     };
   }, [hasRows]);
+  /** Swipe the list sideways = the neighbouring tab (touch only; not while a pinned row is being dragged). */
+  useEffect(() => {
+    const el = ul.current;
+    if (!el || !hasRows || !tabsOn) return;
+    return attachTabSwipe(el, (step) => {
+      const ids = tabIds.peek();
+      const i = ids.indexOf(currentTab.peek()) + step * (document.documentElement.dir === 'rtl' ? -1 : 1);
+      const n = ids[i];
+      if (n) chatTab.value = n;
+    });
+  }, [hasRows, tabsOn]);
   /** Alt+Up / Alt+Down on a pinned row moves it (the keyboard way to reorder). */
   const rowKey = (e: KeyboardEvent) => {
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;

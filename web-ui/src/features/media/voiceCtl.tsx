@@ -5,8 +5,9 @@ import { registerBusy } from '../../pwa/busy';
 import { t } from '../../i18n';
 import { formatDuration } from '../../media/filename';
 import { HOLD_MS, MIN_VOICE_SEC, type Gesture, type Phase, type Recording, VoiceRecorder, browserRecorderDeps, idle, step, type GEvent } from '../../media/voice';
-import { MAX_VNOTE_SEC, MIN_VNOTE_SEC, VNOTE_MAX_SIZE, VnoteRecorder, type VnoteRecording } from '../../media/vnote';
-import { IconChevronLeft, IconPause, IconPlay, IconTrash } from './icons';
+import { MAX_VNOTE_SEC, MIN_VNOTE_SEC, VNOTE_MAX_SIZE, VnoteRecorder, type Facing, type VnoteRecording, pinchZoom } from '../../media/vnote';
+import { IconChevronLeft, IconFlipCam, IconPause, IconPlay, IconStop, IconTrash } from './icons';
+import { trackRing } from './ring';
 import { IconLock, IconSend } from '../../ui/Icons';
 import { takeReply } from '../messages/reply';
 import { sender } from './sender';
@@ -27,10 +28,24 @@ interface Rec {
   readonly liveStream?: MediaStream | undefined;
 }
 
+/** The round-video camera as the UI needs it (flip button, zoom badge, mirror). */
+export interface CamInfo {
+  facing: Facing;
+  canFlip: boolean;
+  busy: boolean;
+  zoom: number;
+  zoomMin: number;
+  zoomMax: number;
+  canZoom: boolean;
+}
+const camInfo = (r: VnoteRecorder): CamInfo => ({ facing: r.facing, canFlip: r.canFlip, busy: r.busy, zoom: r.zoom, zoomMin: r.zoomMin, zoomMax: r.zoomMax, canZoom: r.canZoom });
+
 export interface VoiceState {
   kind: RecKind;
   /** the live camera stream (round video, while recording) */
   stream: MediaStream | null;
+  /** the camera (round video, while recording) */
+  cam: CamInfo | null;
   /** object URL of the finished recording (round video review) */
   reviewUrl: string | null;
   phase: Phase;
@@ -43,7 +58,7 @@ const BARS = 36;
 /** Controllers that hold a recording (in progress or waiting for review): a silent app update must not reload under them. */
 const active = new Set<VoiceController>();
 registerBusy(() => active.size > 0);
-const fresh = (): VoiceState => ({ kind: 'voice', stream: null, reviewUrl: null, phase: 'idle', cancel: 0, lock: 0, elapsed: 0, bars: new Array(BARS).fill(0.06) });
+const fresh = (): VoiceState => ({ kind: 'voice', stream: null, cam: null, reviewUrl: null, phase: 'idle', cancel: 0, lock: 0, elapsed: 0, bars: new Array(BARS).fill(0.06) });
 
 /** Mic availability: no dead button where recording cannot work (insecure context, no MediaRecorder). */
 export const canRecord = (): boolean => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined';
@@ -59,6 +74,7 @@ export class VoiceController {
   readonly state = signal<VoiceState>(fresh());
   private g: Gesture = idle();
   private rec?: Rec;
+  private vrec?: VnoteRecorder;
   private kept: Recording | VnoteRecording | null = null;
   private gen = 0;
   private kind: RecKind = 'voice';
@@ -114,8 +130,15 @@ export class VoiceController {
   private async open(): Promise<void> {
     const gen = ++this.gen;
     const kind = this.kind;
-    const rec: Rec = kind === 'vnote' ? new VnoteRecorder(browserRecorderDeps()) : new VoiceRecorder(browserRecorderDeps());
+    const vr = kind === 'vnote' ? new VnoteRecorder(browserRecorderDeps()) : undefined;
+    const rec: Rec = vr ?? new VoiceRecorder(browserRecorderDeps());
     this.rec = rec;
+    this.vrec = vr;
+    if (vr) {
+      vr.onChange = () => {
+        if (this.gen === gen && this.vrec === vr) this.state.value = { ...this.state.peek(), cam: camInfo(vr) };
+      };
+    }
     this.kept = null;
     rec.onLevel = (level, elapsed) => {
       const bars = [...this.state.peek().bars.slice(1), Math.max(0.06, level)];
@@ -139,7 +162,7 @@ export class VoiceController {
       return;
     }
     navigator.vibrate?.(8);
-    if (kind === 'vnote') this.state.value = { ...this.state.peek(), stream: rec.liveStream ?? null };
+    if (vr) this.state.value = { ...this.state.peek(), stream: rec.liveStream ?? null, cam: camInfo(vr) };
     this.dispatch({ t: 'ready', at: performance.now() });
   }
 
@@ -154,7 +177,8 @@ export class VoiceController {
     this.kept = r;
     this.revoke();
     if (this.kind === 'vnote') this.url = URL.createObjectURL(r.blob);
-    this.state.value = { ...this.state.peek(), stream: null, reviewUrl: this.url };
+    this.vrec = undefined;
+    this.state.value = { ...this.state.peek(), stream: null, cam: null, reviewUrl: this.url };
     this.dispatch({ t: 'ended' });
   }
 
@@ -163,6 +187,7 @@ export class VoiceController {
     this.gen++;
     this.rec?.cancel();
     this.rec = undefined;
+    this.vrec = undefined;
     this.kept = null;
     this.g = idle();
     this.reset();
@@ -175,6 +200,7 @@ export class VoiceController {
     const kept = this.kept;
     const kind = this.kind;
     this.rec = undefined;
+    this.vrec = undefined;
     this.kept = null;
     this.gen++;
     this.reset();
@@ -201,8 +227,24 @@ export class VoiceController {
     this.gen++;
     this.rec?.cancel();
     this.rec = undefined;
+    this.vrec = undefined;
     this.g = idle();
     this.reset();
+  }
+
+  /** Front <-> back camera inside the same recording (round video). */
+  flip(): void {
+    void this.vrec?.flip();
+  }
+  /** Zoom of the round-video camera (clamped by the recorder). */
+  setZoom(z: number): void {
+    this.vrec?.setZoom(z);
+  }
+  /** The Stop button of a locked round video: finish the take and wait in review (play, send or delete). */
+  stop(): void {
+    if (this.g.phase !== 'locked') return;
+    const gen = this.gen;
+    void this.rec?.finish().then((r) => this.gen === gen && this.keep(r));
   }
 
   /** Page hidden while recording (call, app switch): stop and keep what exists for review. */
@@ -226,14 +268,19 @@ export class VoiceController {
 const R = 98;
 const CIRC = 2 * Math.PI * R;
 
-/** The 200 px circle above the composer: live camera while recording (mirrored, like a mirror; the file is not), the recording itself in review. */
-function Disc({ s }: { s: VoiceState }) {
+/** The recording circle: live camera while recording (mirrored for the front camera only, like a mirror; the file is never mirrored), the recording itself in review. Two fingers (or ctrl+wheel) zoom. */
+function Disc({ s, ctl }: { s: VoiceState; ctl: VoiceController }) {
   const vid = useRef<HTMLVideoElement>(null);
+  const ring = useRef<SVGCircleElement>(null);
   const [live, setLive] = useState(false);
   const [playing, setPlaying] = useState(false);
-  const [pos, setPos] = useState(0);
   const review = s.phase === 'review' || (s.phase === 'locked' && !s.stream && !!s.reviewUrl);
   const stream = review ? null : s.stream;
+  const cam = s.cam;
+  const pts = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ d0: number; z0: number } | null>(null);
+  const zoomNow = useRef(1);
+  zoomNow.current = cam?.zoom ?? 1;
   useEffect(() => {
     const v = vid.current;
     if (!v) return;
@@ -245,20 +292,63 @@ function Disc({ s }: { s: VoiceState }) {
       v.srcObject = null; // the element must not keep the camera stream alive
     };
   }, [stream]);
-  const frac = review ? pos : Math.min(1, s.elapsed / MAX_VNOTE_SEC);
+  // review: the ring follows the playback every frame
+  useEffect(() => {
+    const v = vid.current;
+    const c = ring.current;
+    if (!review || !v || !c) return;
+    return trackRing(v, c, CIRC);
+  }, [review, playing]);
+  // recording: one CSS animation for the whole take (compositor-friendly, no state per tick); it starts when the camera is live, offset by the time already recorded
+  const runFrom = useRef<number | null>(null);
+  const recording = !review && !!stream && live;
+  if (recording && runFrom.current === null) runFrom.current = s.elapsed;
+  if (!recording && !review) runFrom.current = null;
   const toggle = () => {
     const v = vid.current;
     if (!v || !review) return;
     if (v.paused) void v.play().catch(() => undefined);
     else v.pause();
   };
+  const zoomable = !review && !!cam?.canZoom;
+  const dist = () => {
+    const [a, b] = [...pts.current.values()];
+    return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
+  };
+  const down = (e: PointerEvent) => {
+    if (!zoomable) return;
+    pts.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      /* synthetic events */
+    }
+    if (pts.current.size === 2) pinch.current = { d0: dist(), z0: zoomNow.current };
+  };
+  const move = (e: PointerEvent) => {
+    const p = pts.current.get(e.pointerId);
+    if (!p) return;
+    p.x = e.clientX;
+    p.y = e.clientY;
+    const g = pinch.current;
+    if (g && cam && pts.current.size === 2) ctl.setZoom(pinchZoom(g.z0, g.d0, dist(), cam.zoomMin, cam.zoomMax));
+  };
+  const up = (e: PointerEvent) => {
+    pts.current.delete(e.pointerId);
+    if (pts.current.size < 2) pinch.current = null;
+  };
+  const wheel = (e: WheelEvent) => {
+    if (!zoomable || !e.ctrlKey || !cam) return; // a pinch on a trackpad arrives as ctrl+wheel
+    e.preventDefault();
+    ctl.setZoom(Math.min(cam.zoomMax, Math.max(cam.zoomMin, zoomNow.current * Math.exp(-e.deltaY * 0.01))));
+  };
   return (
     <div class={`vn-live${review ? ' review' : ''}`} data-testid="vnote-live">
-      <div class="vn-disc">
+      <div class={`vn-disc${zoomable ? ' zoomable' : ''}`} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onWheel={wheel}>
         {review ? (
-          <video ref={vid} class="vn-video" src={s.reviewUrl ?? undefined} playsInline preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPos(0)} onTimeUpdate={(e) => setPos(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0)} />
+          <video ref={vid} class="vn-video" src={s.reviewUrl ?? undefined} playsInline preload="auto" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)} />
         ) : (
-          <video ref={vid} class="vn-video mirror" muted playsInline onPlaying={() => setLive(true)} />
+          <video ref={vid} class={`vn-video${cam && cam.facing !== 'user' ? '' : ' mirror'}`} muted playsInline onPlaying={() => setLive(true)} />
         )}
         {!review && !live && <span class="vn-spin" role="status" aria-label={t('vnote.starting')} />}
         {review && (
@@ -266,16 +356,29 @@ function Disc({ s }: { s: VoiceState }) {
             {playing ? <IconPause /> : <IconPlay />}
           </button>
         )}
+        {zoomable && cam && cam.zoom > cam.zoomMin + 0.05 && <span class="vn-zoom">{cam.zoom.toFixed(1)}×</span>}
       </div>
       <svg class="vn-ring" viewBox="0 0 200 200" aria-hidden="true">
         <circle cx="100" cy="100" r={R} class="vn-ring-bg" />
-        <circle cx="100" cy="100" r={R} class="vn-ring-fg" stroke-dasharray={CIRC} stroke-dashoffset={CIRC * (1 - frac)} />
+        {review ? (
+          <circle ref={ring} cx="100" cy="100" r={R} class="vn-ring-fg" stroke-dasharray={CIRC} stroke-dashoffset={CIRC} />
+        ) : (
+          <circle
+            cx="100"
+            cy="100"
+            r={R}
+            class={`vn-ring-fg${recording ? ' run' : ''}`}
+            stroke-dasharray={CIRC}
+            stroke-dashoffset={CIRC}
+            style={recording ? { '--vn-len': `${MAX_VNOTE_SEC}s`, '--vn-from': `-${(runFrom.current ?? 0).toFixed(2)}s` } : undefined}
+          />
+        )}
       </svg>
     </div>
   );
 }
 
-/** The strip that replaces the message field while recording (and, for a round video, the circle above the composer). */
+/** The strip that replaces the message field while recording. A round video instead takes the whole screen: blurred backdrop, the circle in the middle, controls below it. */
 export function RecorderOverlay({ ctl }: { ctl: VoiceController }) {
   const s = ctl.state.value;
   const vn = s.kind === 'vnote';
@@ -285,41 +388,74 @@ export function RecorderOverlay({ ctl }: { ctl: VoiceController }) {
     if (locked && ctl.byKeyboard) send.current?.focus({ preventScroll: true }); // keyboard users land on Send, not on a page they cannot see
   }, [locked]);
   if (s.phase === 'idle' || s.phase === 'press' || (s.phase === 'starting' && !vn)) return null;
+  const trash = locked && (
+    <button type="button" class="icon-btn rec-trash" aria-label={t('voice.discard')} onClick={() => ctl.dispatch({ t: 'trash' })}>
+      <IconTrash />
+    </button>
+  );
+  const sendBtn = locked && (
+    <button type="button" ref={send} class="send in rec-send" aria-label={t('chat.send')} onClick={() => ctl.dispatch({ t: 'send' })}>
+      <IconSend />
+    </button>
+  );
+  const dot = <span class={`rec-dot${s.phase === 'review' ? ' off' : ''}`} aria-hidden="true" />;
+  const time = (
+    <span class="rec-time" role="timer" aria-live="off">
+      {formatDuration(s.elapsed)}
+    </span>
+  );
+  const hint = !locked && (
+    <span class="rec-hint" aria-hidden="true" style={{ transform: `translateX(${(document.dir === 'rtl' ? 1 : -1) * s.cancel * 48}px)`, opacity: 1 - s.cancel * 0.6 }}>
+      <IconChevronLeft />
+      <IconTrash />
+    </span>
+  );
+  const lock = !locked && (
+    <span class="rec-lock" aria-hidden="true" style={{ opacity: s.lock }}>
+      <IconLock />
+    </span>
+  );
+  if (vn) {
+    const cam = s.cam;
+    return (
+      <div class={`rec${locked ? ' locked' : ' hold'} rec-vn`} role="group" aria-label={t('vnote.recording')}>
+        <Disc s={s} ctl={ctl} />
+        <div class="vn-meta">
+          {dot}
+          {time}
+        </div>
+        <div class={`vn-ctl${locked ? '' : ' hold'}`}>
+          {trash}
+          {s.phase === 'locked' && (
+            <button type="button" class="icon-btn vn-stop" aria-label={t('vnote.stop')} onClick={() => ctl.stop()}>
+              <IconStop />
+            </button>
+          )}
+          {s.phase !== 'review' && cam?.canFlip && (
+            <button type="button" class="icon-btn vn-flip" aria-label={t('vnote.flip')} disabled={cam.busy} onClick={() => ctl.flip()}>
+              <IconFlipCam />
+            </button>
+          )}
+          {sendBtn}
+          {hint}
+          {lock}
+        </div>
+      </div>
+    );
+  }
   return (
-    <div class={`rec${locked ? ' locked' : ' hold'}${vn ? ' rec-vn' : ''}`} role="group" aria-label={t(vn ? 'vnote.recording' : 'voice.recording')}>
-      {vn && <Disc s={s} />}
-      {locked && (
-        <button type="button" class="icon-btn rec-trash" aria-label={t('voice.discard')} onClick={() => ctl.dispatch({ t: 'trash' })}>
-          <IconTrash />
-        </button>
-      )}
-      <span class={`rec-dot${s.phase === 'review' ? ' off' : ''}`} aria-hidden="true" />
-      <span class="rec-time" role="timer" aria-live="off">
-        {formatDuration(s.elapsed)}
+    <div class={`rec${locked ? ' locked' : ' hold'}`} role="group" aria-label={t('voice.recording')}>
+      {trash}
+      {dot}
+      {time}
+      <span class="rec-wave" aria-hidden="true">
+        {s.bars.map((v, i) => (
+          <i key={i} style={{ transform: `scaleY(${v.toFixed(2)})` }} />
+        ))}
       </span>
-      {vn ? (
-        <span class="rec-wave" aria-hidden="true" />
-      ) : (
-        <span class="rec-wave" aria-hidden="true">
-          {s.bars.map((v, i) => (
-            <i key={i} style={{ transform: `scaleY(${v.toFixed(2)})` }} />
-          ))}
-        </span>
-      )}
-      {!locked && (
-        <span class="rec-hint" aria-hidden="true" style={{ transform: `translateX(${(document.dir === 'rtl' ? 1 : -1) * s.cancel * 48}px)`, opacity: 1 - s.cancel * 0.6 }}>
-          <IconChevronLeft />
-          <IconTrash />
-        </span>
-      )}
-      {locked && (
-        <button type="button" ref={send} class="send in rec-send" aria-label={t('chat.send')} onClick={() => ctl.dispatch({ t: 'send' })}>
-          <IconSend />
-        </button>
-      )}
-      {!locked && <span class="rec-lock" aria-hidden="true" style={{ opacity: s.lock }}>
-          <IconLock />
-        </span>}
+      {hint}
+      {sendBtn}
+      {lock}
     </div>
   );
 }

@@ -330,6 +330,16 @@ export function encodeBody(b: MessageBody): Uint8Array {
   return bytes;
 }
 
+/**
+ * Encoded size (bytes of the JSON body, the very number `enqueue` checks against MAX_BODY_BYTES) of a text message. `extras` is a reply / forward
+ * header as `sendText` takes it (validated by `normalizeExtras`; invalid extras are measured as absent: the send itself reports them). Pure: lets the UI warn before sending.
+ */
+export function textBodyBytes(text: string, opts?: { reply?: unknown; fwd?: unknown }): number {
+  return encodeBody({ v: 1, t: 'text', text, ...normalizeExtras(opts) }).length;
+}
+/** Text longer than this (UTF-16 units) may be near the cap; shorter text never is (<= 6 bytes per unit worst case), so the UI skips measuring it. */
+export const TEXT_MEASURE_MIN_CHARS = 8000;
+
 const isStr = (x: unknown): x is string => typeof x === 'string';
 
 // ---- media bodies (S5): strict validation, a hostile sender must not be able to feed odd sizes/strings to the UI ----

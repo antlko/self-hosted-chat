@@ -8,18 +8,20 @@ test('a folder with only "Groups" ticked shows only groups; "All" can be moved t
   const p = a.page;
   await openSettingsFromMenu(p);
   await p.getByRole('button', { name: 'Set up folders' }).click();
-  const form = p.locator('.row-form').first();
+  await p.getByTestId('folder-create').click();
+  const form = p.locator('.fl-create-form');
   await form.locator('input').fill('Groups');
   const add = form.getByRole('button', { name: 'Add folder' });
   const box = (await add.boundingBox())!;
   expect(box.height).toBeLessThan(60); // one line, not "Add / folder"
   await add.click();
   await expect(p.locator('.folder-item')).toHaveCount(2);
-  await p.locator('.folder-item').nth(1).getByRole('button', { name: /Choose chats/ }).click();
-  await p.getByTestId('folder-groups').check();
-  await p.locator('.folder-picker').getByRole('button', { name: 'Save', exact: true }).click();
-  await expect(p.locator('.folder-picker')).toHaveCount(0);
+  await p.locator('.folder-item').nth(1).locator('.fl-open').click(); // the edit view of the folder
+  await p.getByTestId('folder-groups').click(); // a switch, saved at once
+  await expect(p.getByTestId('folder-groups')).toHaveAttribute('aria-checked', 'true');
+  await p.getByRole('button', { name: 'Back to folders' }).click();
   // move "All" behind "Groups"
+  await p.getByTestId('folder-all').getByRole('button', { name: 'Move down' }).focus(); // the Up / Down buttons are visually hidden until focused
   await p.getByTestId('folder-all').getByRole('button', { name: 'Move down' }).click();
   await expect(p.locator('.folder-item').last()).toHaveAttribute('data-testid', 'folder-all'); // the move is applied (and persisted) before we leave the screen
   await p.goto('/');

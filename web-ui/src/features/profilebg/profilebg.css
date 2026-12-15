@@ -158,6 +158,74 @@
 :root:not([data-theme='dark']) .ph-sky[data-s='autumn-2']::after {
   background: rgba(20, 30, 60, 0.12);
 }
+
+/* ---- overhang: the falling things go on a little below the header (list, drawer, the settings card), over the next row, and fade out ----
+   The art box is taller than the header by --ph-over. Only the sky (and its scrims) are clipped to the header; the canvas covers the whole box and
+   erases its own overhang towards the bottom (scene/mount.ts). The art sits under the following content (its rows are positioned and come later), so text stays on top. */
+.ph[data-over='1'] {
+  --ph-over: 72px;
+  --ph-fade: linear-gradient(to bottom, #000 calc(100% - 38px), rgba(0, 0, 0, 0.55) calc(100% - 22px), transparent);
+}
+.ph-drawer[data-over='1'] {
+  --ph-over: 56px;
+}
+.ph-info[data-over='1'] {
+  --ph-over: 64px;
+  --ph-fade: none;
+}
+.ph[data-has-bg='1'][data-over='1'] {
+  overflow: visible;
+}
+.ph[data-has-bg='1'][data-over='1'] > .ph-art {
+  inset-block-end: calc(-1 * var(--ph-over));
+  overflow: visible;
+  contain: none;
+  pointer-events: none;
+  -webkit-mask-image: none;
+  mask-image: none;
+}
+.ph[data-has-bg='1'][data-over='1'] > .ph-art::after {
+  inset-block-end: var(--ph-over);
+  -webkit-mask-image: var(--ph-fade);
+  mask-image: var(--ph-fade);
+}
+.ph-info[data-over='1'] > .ph-art::after,
+.ph-info[data-over='1'] .ph-sky-over::before,
+.ph-info[data-over='1'] .ph-sky-over::after {
+  border-radius: var(--r-lg, 16px);
+}
+html:root .ph-sky.ph-sky-over {
+  background: none;
+  overflow: visible;
+}
+.ph-sky-over::before {
+  content: '';
+  position: absolute;
+  inset: 0 0 var(--ph-over);
+  background: var(--l);
+  -webkit-mask-image: var(--ph-fade);
+  mask-image: var(--ph-fade);
+}
+:root[data-theme='dark'] .ph-sky-over::before {
+  background: var(--d);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .ph-sky-over::before {
+    background: var(--d);
+  }
+}
+.ph-sky-over::after {
+  inset-block-end: var(--ph-over);
+  -webkit-mask-image: var(--ph-fade);
+  mask-image: var(--ph-fade);
+}
+.ph-sky-over > .ph-cv {
+  z-index: 0;
+}
+.ph-info[data-over='1'] .ph-cv {
+  border-start-start-radius: var(--r-lg, 16px);
+  border-start-end-radius: var(--r-lg, 16px);
+}
 /* a season drawn as picker tile art / by ProfileArt */
 .wp-art[data-k='season'] {
   inset: 0;

@@ -217,12 +217,19 @@ export interface FallDraw {
   /** horizontal wind drift, design px per second */
   wind?: number;
 }
+/**
+ * Canvas pixels BELOW the scene box that falling things keep falling through (the overhang of a profile header over the first chat row). mount.ts sets it
+ * for the duration of one synchronous draw and resets it, so scenes stay pure functions of (t, size). The fall SPEED in px/s and the count do not change.
+ */
+export const fallOver = { px: 0 };
 export function drawFallers(ctx: CanvasRenderingContext2D, list: Faller[], t: number, w: number, h: number, u: number, o: FallDraw): number {
   const dir = o.dir ?? 1;
   const k = o.k ?? 1;
+  const H = h + fallOver.px;
+  const tv = (t * h) / H; // the loop is longer in screens, the speed in px stays
   for (const l of list) {
-    const p = fmod(l.y0 * o.span + l.v * t * dir, o.span) - o.margin;
-    const y = p * h;
+    const p = fmod(l.y0 * o.span + l.v * tv * dir, o.span) - o.margin;
+    const y = p * H;
     const x = fmod(l.x0 * w + sin(t * l.f + l.ph) * l.amp + (o.gust ?? 0) * 42 * u * l.sc + (o.wind ?? 0) * u * t, w + 40 * u) - 20 * u;
     if (o.spin) {
       const rot = l.ph + t * l.rs + sin(t * l.f * 1.3) * 0.6 + (o.gust ?? 0) * 1.3 * l.side;

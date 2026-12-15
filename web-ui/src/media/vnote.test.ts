@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { decodeBody, encodeBody } from '../engine/body';
-import { avgLuma, encodeThumb, waitBrightFrame, MAX_VNOTE_SEC, VNOTE_AUDIO_BPS, VNOTE_VIDEO_BPS, VnoteRecorder, vnoteMime } from './vnote';
+import { MAX_SOFT_ZOOM, avgLuma, clampZoom, cropRect, encodeThumb, otherFacing, pinchZoom, type Comp, waitBrightFrame, MAX_VNOTE_SEC, VNOTE_AUDIO_BPS, VNOTE_VIDEO_BPS, VnoteRecorder, vnoteMime } from './vnote';
 import { VIDEO_CANDIDATES, pickVideoMime } from './vnoteMime';
 import type { RecorderDeps } from './voice';
 
@@ -212,5 +212,122 @@ describe('first-frame poster', () => {
     qs.length = 0;
     expect(encodeThumb(mk([3500, 3100]))).toBeUndefined();
     expect(encodeThumb({ toDataURL: () => 'data:image/png;base64,AA' })).toBeUndefined();
+  });
+});
+
+describe('zoom and facing logic', () => {
+  it('clampZoom keeps 1x..max and survives NaN', () => {
+    expect(clampZoom(0.4)).toBe(1);
+    expect(clampZoom(2)).toBe(2);
+    expect(clampZoom(9)).toBe(MAX_SOFT_ZOOM);
+    expect(clampZoom(Number.NaN)).toBe(1);
+    expect(clampZoom(7, 1, 5)).toBe(5);
+  });
+  it('pinchZoom scales by the finger distance and clamps', () => {
+    expect(pinchZoom(1, 100, 200)).toBe(2);
+    expect(pinchZoom(2, 100, 50)).toBe(1);
+    expect(pinchZoom(2, 100, 1000)).toBe(MAX_SOFT_ZOOM);
+    expect(pinchZoom(2, 0, 100)).toBe(2);
+  });
+  it('cropRect is the centred square, shrinking with zoom', () => {
+    expect(cropRect(640, 480, 1)).toEqual({ sx: 80, sy: 0, s: 480 });
+    expect(cropRect(640, 480, 2)).toEqual({ sx: 200, sy: 120, s: 240 });
+    expect(cropRect(480, 640, 0.5)).toEqual({ sx: 0, sy: 80, s: 480 }); // never zooms out
+  });
+  it('otherFacing toggles', () => {
+    expect(otherFacing('user')).toBe('environment');
+    expect(otherFacing('environment')).toBe('user');
+  });
+});
+
+describe('VnoteRecorder camera flip and zoom', () => {
+  type T = FakeTrack & { settings: Record<string, unknown>; caps?: Record<string, unknown>; applied: unknown[]; dispatchEvent: (e: Event) => boolean };
+  const track = (kind: string, settings: Record<string, unknown> = {}, caps?: Record<string, unknown>): T => {
+    const t = new FakeTrack(kind) as T;
+    t.settings = { width: 480, height: 480, ...settings };
+    if (caps) t.caps = caps;
+    t.applied = [];
+    t.getSettings = () => t.settings as never;
+    (t as unknown as { getCapabilities: () => unknown }).getCapabilities = () => t.caps ?? {};
+    (t as unknown as { applyConstraints: (c: unknown) => Promise<void> }).applyConstraints = async (c) => void t.applied.push(c);
+    t.dispatchEvent = () => true;
+    return t;
+  };
+  const stream = (...tracks: FakeTrack[]) => ({ getTracks: () => tracks, getVideoTracks: () => tracks.filter((x) => x.kind === 'video'), getAudioTracks: () => tracks.filter((x) => x.kind === 'audio') }) as unknown as MediaStream;
+  function setup(opts: { cams?: number; hw?: boolean; backFails?: boolean } = {}) {
+    const front = track('video', { facingMode: 'user' }, opts.hw ? { zoom: { min: 1, max: 4 } } : undefined);
+    const mic = track('audio');
+    const cam = stream(front, mic);
+    const back = track('video', { facingMode: 'environment' });
+    const m = mk();
+    const gum = vi.fn(async (c: MediaStreamConstraints) => {
+      if (c.audio) return cam;
+      const f = (c.video as { facingMode: { exact: string } }).facingMode.exact;
+      if (f === 'environment') {
+        if (opts.backFails) throw new Error('Overconstrained');
+        return stream(back);
+      }
+      return stream(track('video', { facingMode: 'user' }));
+    });
+    const comp = { stream: stream(track('video'), mic), setSource: vi.fn(), setZoom: vi.fn(), dispose: vi.fn() } as unknown as Comp & { setSource: ReturnType<typeof vi.fn>; setZoom: ReturnType<typeof vi.fn> };
+    const makeComp = vi.fn(() => comp);
+    Object.defineProperty(navigator, 'mediaDevices', { value: { getSupportedConstraints: () => ({ facingMode: true }) }, configurable: true });
+    const r = new VnoteRecorder({ ...m.deps, getUserMedia: gum }, async () => undefined, async () => undefined, makeComp, async () => opts.cams ?? 2);
+    return { r, front, back, comp, gum, makeComp, mic };
+  }
+  it('two cameras: records the composed stream, flips to the back camera and releases the front one', async () => {
+    const s = setup();
+    await s.r.start();
+    expect(s.makeComp).toHaveBeenCalledTimes(1);
+    expect(s.r.liveStream).toBe(s.comp.stream);
+    expect(FakeRecorder.last.stream).toBe(s.comp.stream); // ONE recorder on the composed stream
+    expect(s.r.canFlip).toBe(true);
+    expect(s.r.facing).toBe('user');
+    const rec = FakeRecorder.last;
+    expect(await s.r.flip()).toBe(true);
+    expect(s.r.facing).toBe('environment');
+    expect(s.front.stopped).toBe(true);
+    expect(s.comp.setSource).toHaveBeenCalledTimes(1);
+    expect(FakeRecorder.last).toBe(rec); // no new MediaRecorder
+    expect(rec.state).toBe('recording');
+    expect(await s.r.flip()).toBe(true);
+    expect(s.r.facing).toBe('user');
+  });
+  it('a flip that fails (no such camera) restores the old one and hides the button', async () => {
+    const s = setup({ backFails: true });
+    await s.r.start();
+    expect(await s.r.flip()).toBe(false);
+    expect(s.r.facing).toBe('user');
+    expect(s.r.canFlip).toBe(false);
+    expect(s.comp.setSource).toHaveBeenCalledTimes(1); // the reopened front camera
+    expect(await s.r.flip()).toBe(false);
+  });
+  it('one camera: no flip; no hardware zoom -> software zoom through the compositor', async () => {
+    const s = setup({ cams: 1 });
+    await s.r.start();
+    expect(s.r.canFlip).toBe(false);
+    expect(s.r.canZoom).toBe(true);
+    expect(s.r.zoomMax).toBe(MAX_SOFT_ZOOM);
+    expect(s.r.setZoom(9)).toBe(MAX_SOFT_ZOOM);
+    expect(s.comp.setZoom).toHaveBeenCalledWith(MAX_SOFT_ZOOM);
+    expect(s.r.setZoom(0.2)).toBe(1);
+  });
+  it('one camera with hardware zoom: recorded directly, zoom through applyConstraints', async () => {
+    const s = setup({ cams: 1, hw: true });
+    await s.r.start();
+    expect(s.makeComp).not.toHaveBeenCalled();
+    expect(s.r.zoomMax).toBe(4);
+    expect(s.r.setZoom(2.5)).toBe(2.5);
+    expect(s.front.applied).toEqual([{ advanced: [{ zoom: 2.5 }] }]);
+    expect(s.r.setZoom(50)).toBe(4);
+  });
+  it('finish and cancel release the real camera and the compositor', async () => {
+    const s = setup();
+    await s.r.start();
+    s.r.cancel();
+    expect(s.front.stopped).toBe(true);
+    expect(s.mic.stopped).toBe(true);
+    expect(s.comp.dispose).toHaveBeenCalled();
+    expect(await s.r.flip()).toBe(false);
   });
 });

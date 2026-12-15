@@ -1,11 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { attempt, engine } from '../../app/state';
 import { toast } from '../../app/toast';
+import { EngineError, MAX_BODY_BYTES, TEXT_MEASURE_MIN_CHARS, textBodyBytes } from '../../engine';
 import { t } from '../../i18n';
 import { composerLeft, composerPlugins, composerRight, composerTakeover, type ComposerCtx } from '../../ui/extensions';
 import { IconSend } from '../../ui/Icons';
 import { ReplyBar } from '../messages/ReplyBar';
 import { clearReply, replyOf, replies } from '../messages/reply';
+import { ms } from '../messages/strings';
 import { autogrow, hasFinePointer, isEnterSend, maxHeightPx, supportsFieldSizing } from './autogrow';
 import { EmojiButton } from './EmojiButton';
 import './composer.css';
@@ -14,12 +16,22 @@ import { CommandPopup } from '../commands/CommandPopup';
 import type { CmdMatch } from '../commands/parse';
 import { LIST_ID, optionId, useCommands } from '../commands/useCommands';
 
+/** Encoded size of the text as the engine will measure it (with the pending reply header); 0 for short text, which is never near the cap (no measuring per keystroke). */
+export function measureText(text: string, chatId: string): number {
+  if (text.length < TEXT_MEASURE_MIN_CHARS) return 0;
+  const reply = replyOf(chatId);
+  return textBodyBytes(text.trim(), reply ? { reply: reply.ref } : undefined);
+}
+/** The counter shows from 80 % of the cap. */
+export const METER_FROM = MAX_BODY_BYTES * 0.8;
+
 /** Message input pill. Per-chat drafts live in the engine. Slots: `composerLeft` (attach) and `composerRight` (mic, shown only while empty); an empty slot renders nothing. */
 export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: { chatId: string; initialDraft: string; onSent: () => void; focusOnOpen?: boolean }) {
   const ta = useRef<HTMLTextAreaElement>(null);
   const composing = useRef(false);
   const draftTimer = useRef(0);
   const [hasText, setHasText] = useState(initialDraft.trim().length > 0);
+  const [bytes, setBytes] = useState(0);
   const [btn, setBtn] = useState<'hidden' | 'in' | 'out'>(hasText ? 'in' : 'hidden');
   const fieldSizing = useRef(supportsFieldSizing());
   const cmds = availableCommands(chatId); // reactive: /todo, /vote, /article appear when their feature registers
@@ -29,6 +41,7 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
   useLayoutEffect(() => {
     const el = ta.current!;
     el.value = initialDraft;
+    setBytes(measureText(initialDraft, chatId));
     if (!fieldSizing.current) autogrow(el, maxHeightPx());
     cmd.sync(el);
     return () => {
@@ -110,6 +123,7 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
     for (const p of composerPlugins.list()) p.onInput?.(ctx);
     const has = el.value.trim().length > 0;
     if (has !== hasText) setHasText(has);
+    setBytes(measureText(el.value, chatId));
     if (has && typeof engine.notifyTyping === 'function') engine.notifyTyping(chatId);
     if (!fieldSizing.current) autogrow(el, maxHeightPx());
     clearTimeout(draftTimer.current);
@@ -155,6 +169,7 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
     const el = ta.current!;
     const text = el.value.trim();
     if (!text) return;
+    if (measureText(text, chatId) > MAX_BODY_BYTES) return void toast(ms('tooLong')); // the text stays in the field
     const reply = replyOf(chatId);
     el.value = '';
     cmd.sync(el);
@@ -165,14 +180,15 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
     void attempt(() => engine.setDraft(chatId, '')).catch(() => undefined);
     clearReply(chatId);
     onSent();
-    attempt(() => (reply ? engine.sendText(chatId, text, { reply: reply.ref }) : engine.sendText(chatId, text))).catch(() => {
+    attempt(() => (reply ? engine.sendText(chatId, text, { reply: reply.ref }) : engine.sendText(chatId, text))).catch((e: unknown) => {
       if (reply && !replyOf(chatId)) replies.value = { ...replies.peek(), [chatId]: reply };
       if (!el.value) {
         el.value = text;
         setHasText(true);
         if (!fieldSizing.current) autogrow(el, maxHeightPx());
       }
-      toast(t('on.err.generic'));
+      setBytes(measureText(el.value, chatId));
+      toast(e instanceof EngineError && e.code === 'MESSAGE_TOO_LARGE' ? ms('tooLong') : t('on.err.generic'));
     });
   };
 
@@ -202,6 +218,7 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
   };
 
   const open = !!cmd.parsed;
+  const over = bytes > MAX_BODY_BYTES;
   return (
     <div class="composer">
       <ReplyBar chatId={chatId} />
@@ -211,6 +228,12 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
           {takeover.render(() => {
             if (composerTakeover.peek() === takeover) composerTakeover.value = null;
           })}
+        </div>
+      )}
+      {bytes >= METER_FROM && !takeover && (
+        <div class={over ? 'size-meter over' : 'size-meter'} role={over ? 'alert' : 'status'} data-testid="size-meter">
+          <span>{ms('sizeMeter', { used: (bytes / 1000).toFixed(1), max: MAX_BODY_BYTES / 1000 })}</span>
+          {over && <span>{ms('tooLong')}</span>}
         </div>
       )}
       <form
@@ -261,6 +284,7 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
               class={`send ${btn}`}
               aria-label={t('chat.send')}
               aria-hidden={btn === 'out'}
+              disabled={over}
               tabIndex={btn === 'out' ? -1 : 0}
               onMouseDown={(e) => e.preventDefault()}
               onPointerDown={(e) => e.preventDefault()}

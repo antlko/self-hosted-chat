@@ -26,18 +26,40 @@ const loadNote = () => import('../wallpaper/Note'); // one function: Lazy caches
 const PAGE = 40;
 const WINDOW = 80;
 
+/**
+ * Merges the freshest page into the rows already held. Cost is O(page + rows newer than the page start), never O(all rows held): the rows older
+ * than the page are kept untouched (found by walking back from the end; `prev` is ascending by seq with unsequenced outbox rows at the tail).
+ */
 export function mergeLatest(prev: MessageView[], page: MessageView[]): { list: MessageView[]; added: MessageView[] } {
   const firstSeq = page.find((m) => m.seq !== null)?.seq ?? undefined;
-  const older = prev.filter((m) => m.seq !== null && (firstSeq === undefined || m.seq < firstSeq));
-  const byKey = new Map(prev.map((m) => [m.key, m] as const));
-  const ids = new Set(prev.map((m) => m.clientMsgId));
+  let cut = prev.length;
+  while (cut > 0) {
+    const m = prev[cut - 1]!;
+    if (m.seq !== null && firstSeq !== undefined && m.seq < firstSeq) break;
+    if (m.seq !== null && firstSeq === undefined) break;
+    cut--;
+  }
+  const tail = prev.slice(cut);
+  const byKey = new Map(tail.map((m) => [m.key, m] as const));
+  const ids = new Set(tail.map((m) => m.clientMsgId));
   const added: MessageView[] = [];
   const list = page.map((m) => {
     if (!byKey.has(m.key) && !ids.has(m.clientMsgId)) added.push(m);
     const o = byKey.get(m.key);
     return o && sameMessage(o, m) ? o : m;
   });
-  return { list: older.length ? [...older, ...list] : list, added };
+  return { list: cut ? [...prev.slice(0, cut), ...list] : list, added };
+}
+
+/** Memory bound: above this many rows, a list that sits at the bottom drops the far-above ones (they come back through the older-page loader). */
+export const MAX_ROWS = 600;
+export const KEEP_ROWS = 400;
+/** The rows to keep, or `prev` itself when nothing needs dropping. Only sequenced history is dropped from the front; the cut never splits the tail. */
+export function trimOld(prev: MessageView[], max = MAX_ROWS, keep = KEEP_ROWS): MessageView[] {
+  if (prev.length <= max) return prev;
+  let from = prev.length - keep;
+  while (from < prev.length && prev[from]!.seq === null) from++; // start at a sequenced row: the older loader pages from the first held seq
+  return from >= prev.length ? prev : prev.slice(from);
 }
 
 const isItem = (i: Item): i is Extract<Item, { t: 'msg' }> => i.t === 'msg';
@@ -316,6 +338,14 @@ export function MessageList({ chat, apiRef, active = true }: { chat: ChatSummary
   };
 
   const selecting = isSelecting(chatId);
+  // bounded memory: a list parked at the bottom drops its far-above rows (not while selecting, jumping, or when the user is reading history)
+  useEffect(() => {
+    if (!messages || !atBottom || selecting || pendingJump.current) return;
+    const kept = trimOld(messages);
+    if (kept === messages) return;
+    setMessages(kept);
+    setHasMore(true);
+  }, [messages, atBottom, selecting]);
   // selection mode: a click anywhere on a message row toggles it and nothing else happens (no link, viewer, retry, quote jump)
   const onPick = (e: MouseEvent) => {
     if (!isSelecting(chatId)) return;
