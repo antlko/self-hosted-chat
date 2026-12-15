@@ -15,8 +15,14 @@ const freePort = (): Promise<number> =>
     s.on('error', reject);
   });
 
+/** With E2E_PG_URL (a reused Postgres, see globalSetup.ts) a host `psql` is used when installed (no docker exec round trip); else docker exec. */
+let hostPsql: boolean | undefined;
+const canHostPsql = (): boolean => (hostPsql ??= !!process.env.E2E_PG_URL && spawnSync('psql', ['--version']).status === 0);
+
 export function psql(db: string, query: string): string {
-  const r = spawnSync('docker', ['exec', process.env.E2E_PG_CONTAINER!, 'psql', '-U', 'postgres', '-h', '127.0.0.1', '-d', db, '-At', '-c', query], { encoding: 'utf8' });
+  const r = canHostPsql()
+    ? spawnSync('psql', ['-h', process.env.E2E_PG_HOST!, '-p', process.env.E2E_PG_PORT!, '-U', process.env.E2E_PG_USER!, '-d', db, '-At', '-c', query], { encoding: 'utf8', env: { ...process.env, PGPASSWORD: process.env.E2E_PG_PASSWORD } })
+    : spawnSync('docker', ['exec', process.env.E2E_PG_CONTAINER ?? 'chat-devtest-pg', 'psql', '-U', 'postgres', '-h', '127.0.0.1', '-d', db, '-At', '-c', query], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(`psql failed: ${r.stderr}`);
   return r.stdout.trim();
 }
@@ -47,7 +53,7 @@ export async function startStack(opts: { registrationMode?: 'invite' | 'open' | 
       env: {
         PATH: process.env.PATH ?? '',
         ADDR: `127.0.0.1:${port}`,
-        DATABASE_URL: `postgres://postgres:e2e@127.0.0.1:${process.env.E2E_PG_PORT}/${db}?sslmode=disable`,
+        DATABASE_URL: `postgres://${process.env.E2E_PG_USER ?? 'postgres'}:${process.env.E2E_PG_PASSWORD ?? 'e2e'}@${process.env.E2E_PG_HOST ?? '127.0.0.1'}:${process.env.E2E_PG_PORT}/${db}?sslmode=disable`,
         DATA_DIR: dataDir,
         INSECURE_COOKIES: 'true',
         ADMIN_SETUP_TOKEN: setupToken,

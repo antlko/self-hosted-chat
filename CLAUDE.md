@@ -41,6 +41,8 @@ Work-in-progress context (if present): `.agent-context/CURRENT.md`.
   (DB tests skip when the variable is unset; CI sets it).
 - Web: `cd web-ui && npx vitest run && npx tsc --noEmit && npm run lint && npm run build && npm run check:bundle`.
 - Engine vs real server: `npm run test:integration`. Browsers: `E2E_NO_PERF=1 npx playwright test` (calls: `-c playwright.calls.config.ts`).
+- Fast inner loop (NOT the gate): `scripts/fast-check.sh` / `make fast` (changed Go packages, vitest related, eslint changed, incremental tsc),
+  `npm run e2e:fast -- e2e/<spec>` (chromium, cached builds, persistent dev Postgres on :54329 via `scripts/dev-pg.sh`). See `docs/TESTING.md` "Fast loop for agents".
 - Release check: `scripts/verify-compose.sh` (own throwaway names and test-prefixed volumes; never touches `chat_*`).
 
 ## Rules

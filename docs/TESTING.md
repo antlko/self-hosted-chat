@@ -22,6 +22,33 @@ The Playwright global setup builds the SPA, builds a copy of the Go server with 
 container on a random loopback port (tmpfs, no volumes); every test gets its own database and its own server process. It never touches the
 `chat_*` volumes. `E2E_NO_PERF=1` skips the timing-sensitive perf spec; `calls.spec.ts` is never part of the main config.
 
+## Fast loop for agents
+
+Inner loop while working; **not a gate**. Before declaring done run the full gates (table above; for the browser matrix `E2E_NO_PERF=1 npx playwright test`). Measured 2026-12-14 on an 8-core macOS arm64 laptop with other agents editing the tree (so numbers are rough).
+
+| Need | Command (from the repo root) | Time |
+|---|---|---|
+| Everything that changed, one summary (per-step status and time, exit 1 on failure) | `scripts/fast-check.sh` (or `make fast`) | 35 s on a 40-file dirty tree (Go 1 s warm, web 33 s); seconds when little changed |
+| Web only: vitest for tests related to changed files (perf/bench excluded; no changes = nothing runs), eslint on changed files, incremental tsc | `cd web-ui && npm run t:fast` (`-- --all` = all unit tests except perf/bench) | vitest related 25 s for 32 changed files (114 of 199 test files; one changed leaf file such as `engine/body.ts` still pulls 110), eslint 1.6 s, tsc 2.4 s warm (7 s cold, 6 s for the old `tsc --noEmit`) |
+| One or a few unit test files | `cd web-ui && npm run t:file -- src/engine/outbox.test.ts` | a few seconds |
+| Go: changed packages (git diff), no `-race`, test cache allowed, persistent Postgres | `scripts/go-fast.sh [./internal/api ...]` | 59 s cold for `api`+`store` (DB-heavy), seconds when cached |
+| One browser spec: chromium only, `E2E_NO_PERF=1`, 4 workers, build caches, persistent Postgres | `cd web-ui && npm run e2e:fast -- e2e/avatar.spec.ts` | 18.1 s cold (builds ran), 12.7 s warm; the old `E2E_NO_PERF=1 npx playwright test e2e/avatar.spec.ts --project=chromium` took 17.7 s |
+
+Before (full runs): `npx vitest run` 40 s for 201 files / 2112 tests (it was never the slow part); `npx tsc --noEmit` 6 s; the full e2e matrix (chromium, webkit, two phone profiles) is by far the slowest step, and every run used to rebuild the SPA and the Go binary and start a new Postgres container (about 4-7 s of fixed cost per run, more on a cold Go cache).
+
+What the e2e fast options do (all opt-in; without them nothing changed):
+- `E2E_FAST=1`: `vite build` runs only if a content hash of `web-ui/{src,public,index.html,vite.config.ts,package-lock.json,tsconfig.json}` (test files excluded) or the hash of `dist/index.html` differs from the stamp written after the last build, so a stale or foreign `dist/` is rebuilt, never trusted. The Go binary is rebuilt only if the hash of the backend `.go/.sql/go.mod/go.sum` files (no tests) plus `dist/` changed. Cache: `web-ui/node_modules/.cache/e2e/` (git-ignored). The log prints `[e2e] vite build RAN|skipped`, `go build RAN|skipped`.
+- `E2E_PG_URL=postgres://postgres:devtest@127.0.0.1:54329/postgres`: use that running Postgres instead of starting a container (each test still creates and drops its own `e2e_*` database; host `psql` is used when installed, else `docker exec chat-devtest-pg psql`). `npm run e2e:fast` sets it for you.
+- Unchanged: `E2E_SKIP_BUILD`, `E2E_NO_PERF`, `E2E_FIREFOX`, the full config and the calls config.
+
+Persistent Postgres rules (`scripts/dev-pg.sh start|stop|status|url`):
+- Container `chat-devtest-pg`, loopback port `54329` (override `DEV_PG_PORT`), `postgres:17-alpine`, tmpfs data, no volumes, `fsync=off`. It is throwaway by design: stopping it loses everything. Stop it with `scripts/dev-pg.sh stop` (`make fast-pg-stop`) when you are done; it keeps running otherwise.
+- It never touches `chat_*` containers or volumes and never uses port 5432 (that may be somebody's real Postgres). Never point the fast loop at a database you care about: Go tests create and drop their own databases, and e2e creates `e2e_*` databases.
+- A killed run can leave `e2e_*` / test databases behind; they are harmless, and `scripts/dev-pg.sh stop` then `start` gives a clean server.
+- `scripts/go-fast.sh` and `scripts/fast-check.sh` start it on demand and export `TEST_DATABASE_URL`; if you set `TEST_DATABASE_URL` yourself it is used as is.
+
+What the fast loop does NOT cover (run these before saying "done"): WebKit and the phone projects (Pixel 7, iPhone 14) and Firefox; `-race` and `-count=1` Go runs (the Go test cache can hide DB-state changes); perf and bench suites; the engine integration suite (`npm run test:integration`); calls e2e (coturn); `vite build` / bundle budget (`npm run build && npm run check:bundle`); `go vet ./...` outside the changed packages; whole-tree eslint (only changed files are linted); the docker/compose checks (`scripts/verify-compose.sh`). `vitest related` follows static imports only, so a test that reaches the code via a dynamic string or global side effect is missed.
+
 ## Feature to tests
 
 | Feature | Tests |
@@ -277,3 +304,7 @@ Fast-path guards (`engine/chatstate-fastpath.test.ts`): an equal member whose co
 
 ## Reactions (engine, no UI)
 `engine/reactions.test.ts` (fake backend, fabricated peers), `store/*` conformance (reactions round-trip, sealed at rest), `engine/integration/s27-reactions.itest.ts` (real server, 3-member group: A reacts, changes and removes, B and C converge). Each test below was proven red by a temporary mutation of the code (26 mutations run, restored): sender check (`from`), seq-only ordering, listing of reaction rows (`visibleDesc`, `outboxViews`, `findView`, `findMessage`), tombstone-in-same-batch (`skip`), `at` strictly rising, refused-reaction revert, intent bounds (100/2000/120 d), 256 slots and eviction, intent spending and `from` check on the intent path, `retryOnce`/own-echo wiring, queued-vs-stored overlay, decoder rules (allowlist, normalisation, length, structure), erase list, sealed-at-rest. Equivalent mutant (not killed on purpose): the `t.deleted` check in the receive loop is redundant with the kind check because tombstones are kind `unknown`. Honest limits: the integration test was not mutation-checked; the two-client convergence under an out-of-order retry is proven on the sender's own echo plus the receiver's `(at, seq)` unit test, not with two live clients.
+
+### Cards (ADR-015) notes
+- `engine/integration/s30-cards.itest.ts` sends each event and waits for its ack before the next, after a warm-up text from the third member. Reason: a freshly joined group member's first rapid sends (profile pushes plus messages) were seen failing at another member with `REPLAY` or not arriving; the same happens with 5 plain `sendText` calls and no cards code (not verified on pristine HEAD). Open engine question; the serial sends are a workaround, not a fix.
+- The fold's junk-id budget (`features/cards/model-todo.ts`) is the only arrival-order dependence in the cards model; everything else is covered by the shuffle property tests in `features/cards/model.test.ts`.

@@ -1,4 +1,4 @@
-.PHONY: dev build test lint e2e verify release-check docker up down
+.PHONY: dev build test lint e2e verify release-check docker up down fast fast-pg-stop
 
 VERSION ?= dev
 DIST := backend/internal/webui/dist
@@ -48,3 +48,11 @@ up:
 # Deliberately no -v: volumes (database, media) must survive.
 down:
 	docker compose down
+
+# Inner loop for agents: tests only for what changed (git diff). NOT the gate; see docs/TESTING.md "Fast loop for agents".
+fast:
+	scripts/fast-check.sh
+
+# Stop the long-lived dev Postgres used by the fast loop (container chat-devtest-pg, port 54329; never touches chat_* data).
+fast-pg-stop:
+	scripts/dev-pg.sh stop
