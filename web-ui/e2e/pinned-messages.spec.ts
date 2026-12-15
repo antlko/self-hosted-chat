@@ -93,3 +93,21 @@ test('group: any member may pin and unpin; the newcomer side shows the line and 
   await expect(bar(b)).toHaveCount(0, { timeout: 20_000 });
   await expect(bar(a)).toHaveCount(0, { timeout: 20_000 });
 });
+
+test('the bar shows the LAST pinned message, not the newest by date: pinning an older message later puts it first', async ({ browser, stack }) => {
+  test.setTimeout(150_000);
+  const { a, b } = await pair(browser, stack);
+  await send(a, 'older one');
+  await send(a, 'newer one');
+  await expect(msgOf(b, 'newer one')).toBeVisible({ timeout: 20_000 });
+  await chooseFromMenu(a, 'newer one', 'Pin');
+  await expect(bar(b)).toContainText('newer one', { timeout: 20_000 });
+  await chooseFromMenu(a, 'older one', 'Pin'); // pinned last, although it is the older message
+  await expect(bar(b)).toContainText('Pinned message #1', { timeout: 20_000 });
+  await expect(bar(b)).toContainText('older one');
+  await expect(bar(a)).toContainText('older one');
+  // a tap jumps to it and the bar moves on to the previously pinned one
+  await bar(b).getByRole('button', { name: /Pinned message #1/ }).click();
+  await expect(bar(b)).toContainText('Pinned message #2');
+  await expect(bar(b)).toContainText('newer one');
+});

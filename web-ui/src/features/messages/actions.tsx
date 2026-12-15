@@ -24,13 +24,16 @@ interface MenuState {
   focus: boolean;
   /** Viewport rectangle of the tapped bubble: the menu is placed next to it (below, else above), never on top of it. null: at the pointer (mouse right-click). */
   anchor: { left: number; right: number; top: number; bottom: number } | null;
+  /** Viewport rectangle of the bubble the menu belongs to (always set when there is an opener): the scrim leaves it undimmed. */
+  target: { left: number; right: number; top: number; bottom: number } | null;
 }
 export const menu = signal<MenuState | null>(null);
 onLock(() => (menu.value = null)); // holds the message the menu was opened on
 
 export function openMenu(msg: MessageView, at: { x: number; y: number }, opener: HTMLElement | null, focus = true, anchored = false): void {
-  const r = anchored ? opener?.getBoundingClientRect() : undefined;
-  menu.value = { msg, x: at.x, y: at.y, opener, focus, anchor: r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null };
+  const r = opener?.getBoundingClientRect();
+  const box = r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null;
+  menu.value = { msg, x: at.x, y: at.y, opener, focus, anchor: anchored ? box : null, target: box };
 }
 export function closeMenu(restoreFocus: boolean): void {
   const m = menu.peek();
@@ -85,7 +88,7 @@ export function useBubbleGestures(msg: MessageView, enabled: boolean) {
       e.preventDefault();
       const el = e.currentTarget as HTMLElement;
       const r = el.getBoundingClientRect();
-      openMenu(msg, { x: msg.outgoing ? r.right - 264 : r.left + 16, y: r.bottom }, el, true, true);
+      openMenu(msg, { x: msg.outgoing ? r.right - 248 : r.left + 16, y: r.bottom }, el, true, true);
     },
     onPointerDown(e: PointerEvent) {
       st.current.pt = e.pointerType;

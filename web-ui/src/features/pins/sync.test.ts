@@ -87,15 +87,22 @@ afterEach(() => {
 const ids = async (): Promise<string[]> => (await sync.load('c')).items.map((i) => i.id);
 
 describe('applyBatch', () => {
-  it('pins resolve newest target seq first; unpin removes; ids include the pinned set', async () => {
+  it('pins resolve most recently pinned first (not by message date); unpin removes; ids include the pinned set', async () => {
     hist = [msg(1), msg(2), msg(3)];
     await sync.applyBatch('c', [prow(10, 'bob', 1, true, 1), prow(11, 'me', 3, true, 2), prow(12, 'bob', 2, true, 3)]);
-    expect(await ids()).toEqual([uid(3), uid(2), uid(1)]);
+    expect(await ids()).toEqual([uid(2), uid(3), uid(1)]); // message 2 was pinned last although message 3 is newer
     await sync.applyBatch('c', [prow(13, 'me', 2, false, 4)]);
     const l = await sync.load('c');
     expect(l.items.map((i) => i.id)).toEqual([uid(3), uid(1)]);
     expect(l.items[0]).toMatchObject({ by: 'me', seq: 3, pending: false });
     expect(l.ids.has(uid(2))).toBe(false);
+  });
+  it('re-pinning an old message puts it first again (the pin row of the latest pin decides)', async () => {
+    hist = [msg(1), msg(2), msg(3)];
+    await sync.applyBatch('c', [prow(10, 'bob', 3, true, 1), prow(11, 'bob', 2, true, 2), prow(12, 'bob', 1, true, 3)]);
+    expect(await ids()).toEqual([uid(1), uid(2), uid(3)]);
+    await sync.applyBatch('c', [prow(13, 'bob', 3, false, 4), prow(14, 'bob', 3, true, 5)]);
+    expect(await ids()).toEqual([uid(3), uid(1), uid(2)]);
   });
   it('hides targets that are missing, deleted, not pinnable or whose author differs from `from`; keeps them in the slot', async () => {
     hist = [msg(1), { ...msg(2), deleted: true }, msg(3, 'cat'), msg(4, 'bob', 'call')];
@@ -119,7 +126,7 @@ describe('applyBatch', () => {
     hist = [msg(1), msg(2)];
     await sync.applyBatch('c', [prow(10, 'bob', 2, true, 500)]);
     await sync.applyBatch('c', [prow(11, 'bob', 1, true, 400)]);
-    expect(await ids()).toEqual([uid(2), uid(1)]);
+    expect(await ids()).toEqual([uid(1), uid(2)]); // pin row 11 came after pin row 10
     await sync.applyBatch('c', [prow(12, 'bob', 1, false, 600)]);
     await sync.applyBatch('c', [prow(11, 'bob', 1, true, 400), prow(12, 'bob', 1, false, 600)]);
     expect(await ids()).toEqual([uid(2)]);

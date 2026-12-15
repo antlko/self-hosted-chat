@@ -64,7 +64,8 @@ describe('WallpaperPicker (draft)', () => {
   it('radio tiles with localized labels; "no background" is selected by default; preview is aria-hidden', async () => {
     render(<WallpaperPicker chatId="a" />);
     await ready();
-    expect(screen.getAllByRole('radio')).toHaveLength(PRESETS.length + 1);
+    const grids = [screen.getByRole('radiogroup', { name: 'Backgrounds' }), screen.getByRole('radiogroup', { name: 'Animated' })];
+    expect(grids.flatMap((g) => [...g.querySelectorAll('[role=radio]')])).toHaveLength(PRESETS.length + 1); // + none
     expect(tile('No background (default)').getAttribute('aria-checked')).toBe('true');
     expect(tile('Sky').getAttribute('aria-checked')).toBe('false');
     expect(screen.getByTestId('wp-preview').getAttribute('aria-hidden')).toBe('true');
@@ -388,12 +389,13 @@ describe('Animate background (local switch)', () => {
     fireEvent.click(box);
     expect(localStorage.getItem('wp-animate')).toBe('1');
   });
-  it('the grid has the 20 presets + none, each tile named, thumbnails drawn once as mesh canvases', async () => {
+  it('the grids hold the 20 still presets + none and the 8 animated ones, each tile named, thumbnails drawn once as mesh canvases', async () => {
     render(<WallpaperPicker chatId="a" />);
     await ready();
-    expect(screen.getAllByRole('radio')).toHaveLength(21);
+    expect(screen.getByRole('radiogroup', { name: 'Backgrounds' }).querySelectorAll('[role=radio]')).toHaveLength(21);
+    expect(screen.getByTestId('wp-fx-grid').querySelectorAll('[role=radio]')).toHaveLength(8);
     for (const n of ['Lagoon', 'Sunset', 'Lavender', 'Citrus', 'Night', 'Rose', 'Emerald', 'Cosmos']) expect(tile(n)).toBeTruthy();
-    expect(document.querySelectorAll('.wp-grid canvas.wp-mesh:not(.wp-base)')).toHaveLength(20);
+    expect(document.querySelectorAll('.wp-grid canvas.wp-mesh:not(.wp-base)')).toHaveLength(28);
   });
 });
 

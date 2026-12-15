@@ -1,0 +1,102 @@
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
+import type { MessageView } from '../../engine';
+import type { VnoteBody } from '../../engine/body';
+import { t } from '../../i18n';
+import { mediaCache } from '../../media/cache';
+import { MediaError } from '../../media/errors';
+import { formatDuration } from '../../media/filename';
+import { player } from '../../media/player';
+import { saveBlob } from '../../media/save';
+import { IconDownload, IconPause, IconPlay } from './icons';
+import { fetchMediaBlob, limited } from './net';
+
+/** The one round video that is playing: starting another (or a voice message) pauses it. */
+let current: HTMLVideoElement | null = null;
+const R = 98;
+const CIRC = 2 * Math.PI * R;
+
+/** Round video message (ADR-015): a circle (`object-fit: cover`), tap to play WITH sound (never autoplay), progress ring, duration badge, "Save" when the codec is unplayable. */
+export function VnoteBubble({ msg }: { msg: MessageView }) {
+  const b = msg.body as VnoteBody | null;
+  const id = b?.mediaId ?? '';
+  const vid = useRef<HTMLVideoElement>(null);
+  const held = useRef<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [failed, setFailed] = useState(false);
+  const [playing, setPlaying] = useState(false);
+  const [shown, setShown] = useState(false); // the first frame is there: the video covers the blurred thumb
+  const [pos, setPos] = useState(0);
+  const unsupported = useMemo(() => !b || typeof document === 'undefined' || document.createElement('video').canPlayType(b.mime) === '', [b?.mime]);
+  useEffect(
+    () => () => {
+      const v = vid.current;
+      if (v) {
+        v.pause();
+        if (current === v) current = null;
+        v.removeAttribute('src');
+        v.load(); // drop the decoded media of a bubble that left the screen
+      }
+      if (held.current !== null) mediaCache.release(held.current);
+      held.current = null;
+    },
+    [id],
+  );
+  if (!b || b.t !== 'vnote') return <span class="muted-text">{t('msg.unsupported')}</span>;
+
+  const blob = () => limited(() => fetchMediaBlob(b));
+  const save = async () => {
+    try {
+      saveBlob(await blob(), `${t('vnote.file')}.${b.mime.includes('mp4') ? 'mp4' : 'webm'}`);
+    } catch {
+      setFailed(true);
+    }
+  };
+  const toggle = async () => {
+    const v = vid.current;
+    if (!v || loading) return;
+    if (!v.paused) return void v.pause();
+    setFailed(false);
+    if (!v.getAttribute('src')) {
+      setLoading(true);
+      try {
+        const url = await mediaCache.load(id, blob);
+        if (held.current !== id) {
+          mediaCache.retain(id);
+          held.current = id;
+        }
+        v.src = url;
+      } catch (e) {
+        if (!(e instanceof MediaError && e.code === 'canceled')) setFailed(true);
+        return;
+      } finally {
+        setLoading(false);
+      }
+    }
+    if (current && current !== v) current.pause();
+    player().pause(); // a voice message that is playing stops
+    current = v;
+    try {
+      await v.play(); // sound on: the tap is the user's choice to hear it
+    } catch {
+      /* a browser that wants a fresh tap after the download: the next tap plays from the loaded source */
+    }
+  };
+  const label = failed || unsupported ? t('media.save') : playing ? t('vnote.pause') : t('vnote.play');
+  const frac = playing || pos > 0 ? pos : 0;
+  const left = playing || pos > 0 ? (vid.current?.currentTime ?? 0) : b.duration;
+  return (
+    <div class={`vn${playing ? ' playing' : ''}`} style={{ '--side': '240px' }}>
+      <div class="vn-disc">
+        {b.thumb && <img class="vn-thumb" src={`data:image/jpeg;base64,${b.thumb}`} alt="" />}
+        <video ref={vid} class={`vn-video${shown ? ' on' : ''}`} playsInline preload="none" onLoadedData={() => setShown(true)} onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); setPos(0); if (vid.current) vid.current.currentTime = 0; }} onTimeUpdate={(e) => setPos(e.currentTarget.duration ? e.currentTarget.currentTime / e.currentTarget.duration : 0)} onError={() => vid.current?.getAttribute('src') && setFailed(true)} />
+        <button type="button" class="vn-btn" aria-label={label} onClick={() => (failed || unsupported ? void save() : void toggle())}>
+          {loading ? <span class="vn-spin" /> : failed || unsupported ? <IconDownload /> : playing ? <IconPause /> : <IconPlay />}
+        </button>
+      </div>
+      <svg class="vn-ring" viewBox="0 0 200 200" aria-hidden="true">
+        <circle cx="100" cy="100" r={R} class="vn-ring-fg" stroke-dasharray={CIRC} stroke-dashoffset={CIRC * (1 - frac)} style={{ opacity: frac > 0 ? 1 : 0 }} />
+      </svg>
+      <span class="vn-dur">{failed || unsupported ? t('vnote.cantPlay') : formatDuration(left)}</span>
+    </div>
+  );
+}

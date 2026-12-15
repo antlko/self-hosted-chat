@@ -1,13 +1,14 @@
 import { useLayoutEffect, useRef } from 'preact/hooks';
 import { chatTab, folderState } from '../../app/state';
 import { lang } from '../../i18n';
-import { currentTab, tabUnread } from './folders';
+import { currentTab, tabIds, tabUnread } from './folders';
 import { fs } from './foldersStrings';
 import './folderTabs.css';
 
 /** Tabs row over the chat list ("All" + the user's folders). Rendered only when at least one folder exists. ONE indicator slides under the active tab (translateX + scaleX only). */
 export function FolderTabs() {
-  const tabs = [{ id: 'all', name: fs('tabAll') }, ...folderState.value.folders.map((f) => ({ id: f.id, name: f.name }))];
+  const names = new Map(folderState.value.folders.map((f) => [f.id, f.name] as const));
+  const tabs = tabIds.value.map((id) => ({ id, name: id === 'all' ? fs('tabAll') : (names.get(id) ?? '') }));
   const cur = currentTab.value;
   const unread = tabUnread.value;
   void lang.value;

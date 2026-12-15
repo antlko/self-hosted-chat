@@ -37,7 +37,7 @@ const applyAndLeave = async (u: User): Promise<void> => {
 };
 const choose = async (u: User, preset: string, blur?: string, dim?: string): Promise<void> => {
   await openBackground(u);
-  await u.page.getByRole('radio', { name: preset }).click();
+  await u.page.getByRole('radio', { name: preset, exact: true }).click();
   if (blur) await u.page.getByLabel('Blur').fill(blur);
   if (dim) await u.page.getByLabel('Dim').fill(dim);
 };

@@ -1,0 +1,33 @@
+/* `/` command popup: a listbox floating above the composer pill (rows: features/actions/actions.css). transform + opacity only. */
+.cmdpop {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-end: calc(100% + 8px);
+  z-index: 9;
+  max-inline-size: 420px;
+  padding: 6px;
+  border-radius: var(--r-lg);
+  background: var(--menu-bg);
+  -webkit-backdrop-filter: var(--menu-blur, none);
+  backdrop-filter: var(--menu-blur, none);
+  box-shadow: var(--elev-2);
+  transform-origin: bottom left;
+  animation: cmdpop-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+[dir='rtl'] .cmdpop {
+  transform-origin: bottom right;
+}
+@keyframes cmdpop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+}
+.cmdpop .arow {
+  min-block-size: 44px;
+}
+.cmdpop-foot {
+  padding: 6px 10px 4px;
+  color: var(--text-2);
+  font-size: 12px;
+}

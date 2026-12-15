@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
-import { peerAvatarSrc } from '../../app/profile';
+import { avatarSrc, peerAvatarSrc } from '../../app/profile';
 import { chats, connection, engine } from '../../app/state';
 import { goBack, navigate, parse, path } from '../../app/router';
 import { toast } from '../../app/toast';
@@ -20,6 +20,12 @@ import { MessageList } from './MessageList';
 import { MovedNotice } from './MovedNotice';
 import { PendingNotice } from './PendingNotice';
 import { clearSelection, isSelecting } from './selection';
+import { chatColorOf } from '../colors/state';
+
+// module-level loaders: Lazy and the chunk cache key on function identity, so a re-mount renders in the same frame
+const loadSelectionBar = () => import('./SelectionBar');
+const loadPinBar = () => import('../pins/PinBar');
+const loadWallpaperLayer = () => import('../wallpaper/Layer');
 
 export function isVerified(chat: ChatSummary): boolean {
   const others = chat.members.filter((m) => !m.self && !m.left);
@@ -73,16 +79,16 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
   };
 
   return (
-    <section class="chatview" aria-label={title}>
+    <section class="chatview" aria-label={title} data-cc={chatColorOf(chatId) || undefined}>
       {isSelecting(chatId) ? (
-        <Lazy load={() => import('./SelectionBar')} pick={(m) => m.SelectionBar} chatId={chatId} />
+        <Lazy load={loadSelectionBar} pick={(m) => m.SelectionBar} chatId={chatId} />
       ) : (
       <header class="bar chat-bar">
         <button type="button" class="icon-btn back" aria-label={t('common.back')} onClick={() => goBack('/')}>
           <IconBack />
         </button>
         <button type="button" class="who" onClick={() => navigate(`/c/${encodeURIComponent(chatId)}/info`)}>
-          <PresenceAvatar peerId={peer} id={chatId} name={title} size={40} src={peerAvatarSrc(peer)} />
+          <PresenceAvatar peerId={peer} id={chatId} name={title} size={40} src={peer ? peerAvatarSrc(peer) : avatarSrc(chatId, chat.avatar, chat.avatarKey)} />
           <span class="who-text">
             <span class="who-title"><bdi>{title}</bdi></span>
             <span class="who-status"><Marquee text={statusLine(chat, conn, presence)} /></span>
@@ -106,9 +112,9 @@ export function ChatView({ chatId, active }: { chatId: string; active: boolean }
         )}
       </header>
       )}
-      <Lazy key="pinbar" load={() => import('../pins/PinBar')} pick={(m) => m.PinBar} chatId={chatId} />
+      <Lazy key="pinbar" load={loadPinBar} pick={(m) => m.PinBar} chatId={chatId} />
       <div class="chat-body">
-        <Lazy load={() => import('../wallpaper/Layer')} pick={(m) => m.WallpaperLayer} chatId={chatId} />
+        <Lazy load={loadWallpaperLayer} pick={(m) => m.WallpaperLayer} chatId={chatId} />
         {chat.state === 'active' || chat.lastMessage ? <MessageList key={chatId} chat={chat} apiRef={api} active={active} /> : <div class="vl" />}
         {chat.waitingForJoin && chat.kind === 'direct' && !closed && parse(path.value).name === 'chat' && (
           <div class="waiting-cta">

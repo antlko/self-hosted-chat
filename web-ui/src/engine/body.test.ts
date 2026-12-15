@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DELETABLE, WALLPAPER_PHOTO_MAX_BYTES, decodeBody, encodeBody, MAX_FWD_NAME, normalizeExtras, PINNABLE, PREVIEWABLE, previewOf, REACTABLE, sanitizeFwdName, type TextBody } from './body';
+import { AVATAR_MAX_B64, DELETABLE, WALLPAPER_PHOTO_MAX_BYTES, decodeBody, encodeBody, MAX_FWD_NAME, normalizeExtras, PINNABLE, PREVIEWABLE, previewOf, REACTABLE, sanitizeFwdName, type TextBody } from './body';
 import { enc } from './text';
 
 const ID = '123e4567-e89b-42d3-a456-426614174000';
@@ -323,11 +323,48 @@ describe('pin body (ADR-013, PROTOCOL 5g)', () => {
     expect(Object.getPrototypeOf(got)).toBe(Object.prototype);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
   });
-  it('has weight 0: not previewable, deletable or reactable; PINNABLE is text, photo, file, voice', () => {
+  it('has weight 0: not previewable, deletable or reactable; PINNABLE is text, photo, file, voice and (ADR-015) the four card kinds', () => {
     expect(PREVIEWABLE.has('pin')).toBe(false);
     expect(DELETABLE.has('pin')).toBe(false);
     expect(REACTABLE.has('pin')).toBe(false);
-    expect([...PINNABLE].sort()).toEqual(['file', 'photo', 'text', 'voice']);
+    expect([...PINNABLE].sort()).toEqual(['article', 'file', 'photo', 'poll', 'text', 'todo', 'vnote', 'voice']);
     expect(previewOf(parse(ok))).toBe('');
+  });
+});
+
+describe('group photo body (PROTOCOL 5h)', () => {
+  const jpeg = btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xe0, 0, 4, 0x4a, 0x46, 1, 2, 3, 0xff, 0xd9));
+  const ok = { v: 1, t: 'gphoto', avatar: jpeg, at: 1_700_000_000_000 };
+  const unknown = { v: 1, t: 'unknown' };
+  it('decodes a valid body and a removal (empty avatar), round-trips', () => {
+    expect(parse(ok)).toEqual(ok);
+    expect(decodeBody(encodeBody(ok as never))).toEqual(ok);
+    expect(parse({ ...ok, avatar: '' })).toEqual({ ...ok, avatar: '' });
+    expect(parse({ ...ok, at: 0 })).toMatchObject({ at: 0 });
+  });
+  it('anything malformed is unknown (not a JPEG, data URL, SVG, oversize, bad clock, missing keys)', () => {
+    const bad: Record<string, unknown>[] = [
+      { avatar: undefined }, { avatar: 5 }, { avatar: null }, { avatar: btoa('<svg onload=alert(1)>') }, { avatar: `data:image/jpeg;base64,${jpeg}` },
+      { avatar: 'A'.repeat(AVATAR_MAX_B64 + 4) }, { avatar: 'abc' }, { avatar: jpeg.slice(0, -4) },
+      { at: -1 }, { at: 1.5 }, { at: '5' }, { at: null }, { at: undefined }, { at: Number.MAX_SAFE_INTEGER + 2 },
+    ];
+    for (const b of bad) expect(parse({ ...ok, ...b }), JSON.stringify(b)).toEqual(unknown);
+    expect(parse({ v: 1, t: 'gphoto' })).toEqual(unknown);
+  });
+  it('reads only its keys', () => {
+    const got = parse({ ...ok, extra: 1, name: 'x' }) as unknown as Record<string, unknown>;
+    expect(Object.keys(got).sort()).toEqual(['at', 'avatar', 't', 'v']);
+  });
+  it('is previewable (a service line in the chat list), not deletable or reactable', () => {
+    expect(PREVIEWABLE.has('gphoto')).toBe(true);
+    expect(DELETABLE.has('gphoto')).toBe(false);
+    expect(REACTABLE.has('gphoto')).toBe(false);
+  });
+  it('meta photo (newcomer hand-over) needs a real photo and a clock; meta name is unchanged', () => {
+    const m = { v: 1, t: 'meta', op: 'photo', avatar: jpeg, at: 5 };
+    expect(parse(m)).toEqual(m);
+    for (const b of [{ avatar: '' }, { avatar: 'zz' }, { at: -1 }, { at: undefined }, { avatar: undefined }]) expect(parse({ ...m, ...b }), JSON.stringify(b)).toBeNull();
+    expect(parse({ v: 1, t: 'meta', op: 'name', name: 'G' })).toEqual({ v: 1, t: 'meta', op: 'name', name: 'G' });
+    expect(parse({ v: 1, t: 'meta', op: 'other' })).toBeNull();
   });
 });

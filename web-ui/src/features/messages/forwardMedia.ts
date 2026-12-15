@@ -5,12 +5,12 @@
  * server and the upload job). The original key never leaves the body it came in; nothing but ciphertext reaches the server.
  */
 import { lockGeneration } from '../../app/lockCleanup';
-import type { FileBody, FwdInfo, PhotoBody, PhotoItem, VoiceBody } from '../../engine/body';
+import type { FileBody, FwdInfo, PhotoBody, PhotoItem, VnoteBody, VoiceBody } from '../../engine/body';
 import { mediaCache } from '../../media/cache';
 import { fetchMediaBlob, limited } from '../media/net';
 import { sender } from '../media/sender';
 
-type Media = PhotoBody | FileBody | VoiceBody;
+type Media = PhotoBody | FileBody | VoiceBody | VnoteBody;
 
 /**
  * Starts one upload per target chat; resolves once the attachment was fetched and every upload is queued, with the targets whose upload could not be started
@@ -55,6 +55,8 @@ export async function forwardMedia(body: Media, targets: string[], fwd: FwdInfo)
   purged([body.mediaId]);
   if (body.t === 'file') {
     return each((chatId) => sender().file(chatId, blob, body.name, extras));
+  } else if (body.t === 'vnote') {
+    return each((chatId) => sender().vnote(chatId, { blob, mime: body.mime, duration: body.duration, side: body.side, thumb: body.thumb }, extras));
   } else {
     return each((chatId) => sender().voice(chatId, { blob, mime: body.mime, duration: body.duration, waveform: body.waveform }, extras));
   }

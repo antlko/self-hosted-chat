@@ -6,14 +6,37 @@ export const MAX_VOICE_SEC = 15 * 60;
 export const MIN_VOICE_SEC = 1;
 export const VOICE_BITRATE = 24_000;
 export const WAVE_BUCKETS = 64;
+/** how long finish() waits for the recorder's final data after stop() before it settles with what it has: 3 s, plus 100 ms per recorded second (a long take flushes more), at most 15 s */
+export const STOP_WAIT_MS = 3000;
+export const stopWaitMs = (recordedSec: number): number => Math.min(15_000, STOP_WAIT_MS + Math.max(0, recordedSec) * 100);
+
+/** What differs between a voice message and a round video: constraints, containers, bitrates, limit. Everything else (cleanup, interruption, fallback) is shared. */
+export interface RecProfile {
+  constraints: MediaStreamConstraints;
+  candidates: readonly string[];
+  fallbackMime: string;
+  bitrates: Pick<MediaRecorderOptions, 'audioBitsPerSecond' | 'videoBitsPerSecond'>;
+  maxSec: number;
+  /** level meter (voice only) */
+  analyser: boolean;
+}
 
 // mp4/AAC first: every browser that can record it can also play it (iOS included); webm/opus only where mp4 recording is missing (old Android)
 const CANDIDATES = ['audio/mp4;codecs=mp4a.40.2', 'audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus'];
 
+export const VOICE_PROFILE: RecProfile = {
+  constraints: { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } },
+  candidates: CANDIDATES,
+  fallbackMime: 'audio/webm',
+  bitrates: { audioBitsPerSecond: VOICE_BITRATE },
+  maxSec: MAX_VOICE_SEC,
+  analyser: true,
+};
+
 /** First supported container: audio/mp4 (AAC) when recordable (Safari, Chrome 126+, new Android), else webm/opus. '' = browser default. */
-export function pickMime(isTypeSupported: ((t: string) => boolean) | undefined, skip: readonly string[] = []): string {
+export function pickMime(isTypeSupported: ((t: string) => boolean) | undefined, skip: readonly string[] = [], candidates: readonly string[] = CANDIDATES): string {
   if (!isTypeSupported) return '';
-  for (const m of CANDIDATES) {
+  for (const m of candidates) {
     if (skip.includes(m)) continue;
     try {
       if (isTypeSupported(m)) return m;
@@ -86,27 +109,36 @@ export class VoiceRecorder {
   private limitTimer = 0;
   private buf?: Uint8Array<ArrayBuffer>;
   private done = false;
-  private resolveStop?: (r: Recording | null) => void;
+  /** stop() was requested and the recorder has not fired `onstop` yet: its last `dataavailable` is still on the way (spec: `state` is already 'inactive' now) */
+  private stopping = false;
+  private stopWatch = 0;
+  private resolvers: ((r: Recording | null) => void)[] = [];
   /** live level 0..1 and elapsed seconds, ~16x/s */
   onLevel?: (level: number, elapsedSec: number) => void;
   /** recording ended by itself (15 min limit, mic taken by a call, track ended): the partial recording is available through `finish()` */
   onEnded?: (why: StopReason) => void;
 
-  constructor(private readonly d: RecorderDeps) {}
+  constructor(
+    private readonly d: RecorderDeps,
+    private readonly p: RecProfile = VOICE_PROFILE,
+  ) {}
 
-  /** Opens the mic and starts. MUST be called from a user gesture. Throws the getUserMedia error (NotAllowedError, NotFoundError...). */
+  /** The live capture stream while recording (the round-video preview), else undefined. */
+  get liveStream(): MediaStream | undefined {
+    return this.stream;
+  }
+
+  /** Opens the device and starts. MUST be called from a user gesture. Throws the getUserMedia error (NotAllowedError, NotFoundError...). */
   async start(): Promise<void> {
-    const stream = await this.d.getUserMedia({
-      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-    });
+    const stream = await this.d.getUserMedia(this.p.constraints);
     this.stream = stream;
     try {
       this.begin(stream);
       for (const t of stream.getTracks()) t.onended = () => this.end('interrupted'); // iOS: phone call / Siri / another app takes the mic
-      this.setupAnalyser(stream);
+      if (this.p.analyser) this.setupAnalyser(stream);
       this.startedAt = this.d.now();
       this.sampleTimer = this.d.setInterval(() => this.sample(), 60);
-      this.limitTimer = this.d.setTimeout(() => this.end('limit'), MAX_VOICE_SEC * 1000);
+      this.limitTimer = this.d.setTimeout(() => this.end('limit'), this.p.maxSec * 1000);
     } catch (e) {
       this.release();
       throw e;
@@ -116,19 +148,19 @@ export class VoiceRecorder {
   private tried: string[] = [];
   /** Creates + starts a MediaRecorder. Some engines claim mp4 support but fail to initialise the encoder: on an early error the next container is tried. */
   private begin(stream: MediaStream): void {
-    const requested = pickMime(this.d.MediaRecorder.isTypeSupported?.bind(this.d.MediaRecorder), this.tried);
-    const opts: MediaRecorderOptions = { audioBitsPerSecond: VOICE_BITRATE };
+    const requested = pickMime(this.d.MediaRecorder.isTypeSupported?.bind(this.d.MediaRecorder), this.tried, this.p.candidates);
+    const opts: MediaRecorderOptions = { ...this.p.bitrates };
     if (requested) opts.mimeType = requested;
     const rec = new this.d.MediaRecorder(stream, opts);
     this.rec = rec;
-    this.mime = rec.mimeType || requested || 'audio/webm';
+    this.mime = rec.mimeType || requested || this.p.fallbackMime;
     this.chunks = [];
     rec.ondataavailable = (e) => {
       if (this.rec === rec && e.data && e.data.size > 0) this.chunks.push(e.data);
     };
     rec.onerror = () => {
       if (this.rec !== rec) return;
-      if (requested && this.elapsed < 2 && this.chunks.length === 0 && pickMime(this.d.MediaRecorder.isTypeSupported?.bind(this.d.MediaRecorder), [...this.tried, requested])) {
+      if (requested && this.elapsed < 2 && this.chunks.length === 0 && pickMime(this.d.MediaRecorder.isTypeSupported?.bind(this.d.MediaRecorder), [...this.tried, requested], this.p.candidates)) {
         this.tried.push(requested);
         rec.ondataavailable = rec.onerror = rec.onstop = null;
         try {
@@ -188,7 +220,7 @@ export class VoiceRecorder {
   finish(): Promise<Recording | null> {
     if (this.done && !this.rec) return Promise.resolve(this.result ?? null);
     return new Promise((res) => {
-      this.resolveStop = res;
+      this.resolvers.push(res); // every caller gets the result, also a second finish() during the same stop
       this.stopRecorder();
     });
   }
@@ -199,27 +231,33 @@ export class VoiceRecorder {
     if (!this.duration) this.duration = this.elapsed;
     this.d.clearInterval(this.sampleTimer);
     this.d.clearTimeout(this.limitTimer);
+    if (this.stopping) return; // a stop is already under way (limit, interruption): onstop settles with the data that is still coming
     const r = this.rec;
     if (r && r.state !== 'inactive') {
+      this.stopping = true;
       try {
-        r.stop(); // onstop -> settle()
+        r.stop(); // dataavailable + onstop arrive LATER -> settle()
+        // an engine that never fires onstop must not hang the take forever
+        this.stopWatch = this.d.setTimeout(() => this.settle(), stopWaitMs(this.duration));
         return;
       } catch {
-        /* fall through */
+        this.stopping = false;
       }
     }
     this.settle();
   }
 
   private settle(): void {
-    if (this.done && this.result !== undefined && !this.resolveStop) return;
+    if (this.done && this.result !== undefined && !this.resolvers.length) return;
+    this.stopping = false;
+    this.d.clearTimeout(this.stopWatch);
     this.release();
     const blob = new Blob(this.chunks, { type: this.mime });
-    this.result = blob.size > 0 ? { blob, mime: this.mime, duration: Math.min(this.duration || this.elapsed, MAX_VOICE_SEC), waveform: bucketize(this.levels) } : null;
+    this.result = blob.size > 0 ? { blob, mime: this.mime, duration: Math.min(this.duration || this.elapsed, this.p.maxSec), waveform: bucketize(this.levels) } : null;
     this.done = true;
-    const r = this.resolveStop;
-    this.resolveStop = undefined;
-    r?.(this.result);
+    const rs = this.resolvers;
+    this.resolvers = [];
+    for (const r of rs) r(this.result);
   }
 
   private end(why: StopReason): void {
@@ -234,6 +272,8 @@ export class VoiceRecorder {
     this.levels = [];
     this.done = true;
     this.result = null;
+    this.stopping = false;
+    this.d.clearTimeout(this.stopWatch);
     this.d.clearInterval(this.sampleTimer);
     this.d.clearTimeout(this.limitTimer);
     const r = this.rec;
@@ -248,12 +288,12 @@ export class VoiceRecorder {
       }
     }
     this.release();
-    const res = this.resolveStop;
-    this.resolveStop = undefined;
-    res?.(null);
+    const rs = this.resolvers;
+    this.resolvers = [];
+    for (const r of rs) r(null);
   }
 
-  /** Stops every track (the mic indicator goes off), closes the audio graph. */
+  /** Stops every track (the mic / camera indicator goes off), closes the audio graph. */
   private release(): void {
     for (const t of this.stream?.getTracks() ?? []) {
       t.onended = null;
@@ -275,29 +315,38 @@ export class VoiceRecorder {
   }
 }
 
-// ---- gesture state machine (hold / slide-to-cancel / tap-to-lock) ------------------------------------------------
+// ---- gesture state machine (tap switches mode / hold records / slide-to-cancel / slide-up-to-lock) ----------------
 
-export const TAP_MS = 350;
-/** getUserMedia slower than this means a permission prompt (a slow mic open is well below it). */
+/** A press shorter than this is a tap (switches mic <-> camera); the device is opened only once the press has lasted this long. */
+export const HOLD_MS = 250;
+/** More movement than this before HOLD_MS: not a tap and not a hold (a drag or scroll): the press is dropped, nothing opens. */
+export const TAP_MOVE_PX = 10;
+/** getUserMedia slower than this means a permission prompt (a slow device open is well below it). */
 export const PROMPT_MS = 1500;
 export const CANCEL_PX = 90;
 export const LOCK_PX = 70;
 
-export type Phase = 'idle' | 'starting' | 'hold' | 'locked' | 'review';
+export type Phase = 'idle' | 'press' | 'starting' | 'hold' | 'locked' | 'review';
 export interface Gesture {
   phase: Phase;
   downAt: number;
   x0: number;
   y0: number;
-  /** pointer released while the mic was still opening */
+  /** pointer released while the device was still opening */
   upAt: number | null;
+  /** the pointer was cancelled by the system (permission prompt, scroll takeover) while the device was opening */
+  lost: boolean;
+  /** keyboard press (Space held): the recording starts locked, the key release is irrelevant */
+  kbd: boolean;
   /** 0..1 how far the slide-to-cancel went */
   cancel: number;
   lock: number;
 }
-export type Effect = 'open' | 'send' | 'cancel' | 'discard' | null;
+/** arm: start the HOLD_MS timer. tap: switch the mode. abort: stop the timer, nothing else. open/send/cancel/discard: recorder actions. */
+export type Effect = 'arm' | 'tap' | 'abort' | 'open' | 'send' | 'cancel' | 'discard' | null;
 export type GEvent =
-  | { t: 'down'; at: number; x: number; y: number }
+  | { t: 'down'; at: number; x: number; y: number; kbd?: boolean }
+  | { t: 'hold' }
   | { t: 'move'; x: number; y: number }
   | { t: 'up'; at: number }
   | { t: 'pointercancel' }
@@ -307,45 +356,49 @@ export type GEvent =
   | { t: 'trash' }
   | { t: 'ended' };
 
-export const idle = (): Gesture => ({ phase: 'idle', downAt: 0, x0: 0, y0: 0, upAt: null, cancel: 0, lock: 0 });
+export const idle = (): Gesture => ({ phase: 'idle', downAt: 0, x0: 0, y0: 0, upAt: null, lost: false, kbd: false, cancel: 0, lock: 0 });
 const clamp01 = (n: number) => Math.max(0, Math.min(1, n));
+const toLocked = (g: Gesture): Gesture => ({ ...g, phase: 'locked', cancel: 0, lock: 0 });
 
-/** Pure transition function; `effect` tells the controller what to do with the recorder. `rtl` flips the cancel direction. */
+/** Pure transition function; `effect` tells the controller what to do. `rtl` flips the cancel direction. */
 export function step(g: Gesture, e: GEvent, rtl = false): { g: Gesture; effect: Effect } {
   switch (e.t) {
     case 'down':
       if (g.phase !== 'idle') return { g, effect: null };
-      return { g: { ...idle(), phase: 'starting', downAt: e.at, x0: e.x, y0: e.y }, effect: 'open' };
+      return { g: { ...idle(), phase: 'press', downAt: e.at, x0: e.x, y0: e.y, kbd: !!e.kbd }, effect: 'arm' };
+    case 'hold':
+      // the timer fired and the press is still on: only now is the device opened
+      return g.phase === 'press' ? { g: { ...g, phase: 'starting' }, effect: 'open' } : { g, effect: null };
     case 'move': {
+      if (g.kbd) return { g, effect: null }; // the pointer is only hovering
+      if (g.phase === 'press') return Math.hypot(e.x - g.x0, e.y - g.y0) >= TAP_MOVE_PX ? { g: idle(), effect: 'abort' } : { g, effect: null };
       if (g.phase !== 'hold') return { g, effect: null };
       const dx = (rtl ? 1 : -1) * (e.x - g.x0);
       const dy = g.y0 - e.y;
       const cancel = clamp01(dx / CANCEL_PX);
       const lock = clamp01(dy / LOCK_PX);
       if (cancel >= 1) return { g: idle(), effect: 'cancel' };
-      if (lock >= 1) return { g: { ...g, phase: 'locked', cancel: 0, lock: 0 }, effect: null };
+      if (lock >= 1) return { g: toLocked(g), effect: null };
       return { g: { ...g, cancel, lock }, effect: null };
     }
     case 'up':
+      if (g.phase === 'press') return e.at - g.downAt < HOLD_MS ? { g: idle(), effect: 'tap' } : { g: idle(), effect: 'abort' };
+      if (g.kbd) return { g, effect: null };
       if (g.phase === 'starting') return { g: { ...g, upAt: e.at }, effect: null };
-      if (g.phase === 'hold') {
-        // a very short press that was already recording counts as a tap: lock instead of sending silence
-        if (e.at - g.downAt < TAP_MS) return { g: { ...g, phase: 'locked', cancel: 0, lock: 0 }, effect: null };
-        return { g: idle(), effect: 'send' };
-      }
+      if (g.phase === 'hold') return { g: idle(), effect: 'send' };
       return { g, effect: null };
     case 'pointercancel':
-      if (g.phase === 'hold') return { g: { ...g, phase: 'locked', cancel: 0, lock: 0 }, effect: null }; // keep the recording, let the user decide
-      if (g.phase === 'starting') return { g: { ...g, upAt: g.downAt }, effect: null };
+      if (g.phase === 'press') return { g: idle(), effect: 'abort' };
+      if (g.phase === 'hold') return { g: toLocked(g), effect: null }; // keep the recording, let the user decide
+      if (g.phase === 'starting') return { g: { ...g, lost: true }, effect: null };
       return { g, effect: null };
     case 'ready': {
       if (g.phase !== 'starting') return { g, effect: null };
-      const tap = g.upAt !== null && g.upAt - g.downAt < TAP_MS;
-      if (g.upAt === null) {
-        // pointer still down. A long wait means a permission prompt ate the pointerup: lock so that the user is never stuck.
-        return { g: { ...g, phase: e.at - g.downAt > PROMPT_MS ? 'locked' : 'hold' }, effect: null };
-      }
-      return tap ? { g: { ...g, phase: 'locked' }, effect: null } : { g: idle(), effect: 'discard' };
+      if (g.kbd || g.lost) return { g: toLocked(g), effect: null };
+      // released while the device was opening: nothing was recorded
+      if (g.upAt !== null) return { g: idle(), effect: 'discard' };
+      // pointer still down. A long wait means a permission prompt ate the pointerup: lock so that the user is never stuck.
+      return { g: { ...g, phase: e.at - g.downAt > PROMPT_MS ? 'locked' : 'hold' }, effect: null };
     }
     case 'failed':
       return { g: idle(), effect: 'discard' };

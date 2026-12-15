@@ -60,6 +60,13 @@
     mask: var(--wp-pat) 0 0 / 240px 240px repeat;
   }
 }
+/* animated built-ins: the effect canvas is drawn small and scaled smoothly (fx/effects.ts overlaySize) */
+.wp-fx {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+}
 .wp-dim {
   position: absolute;
   inset: 0;
@@ -70,6 +77,10 @@
   .wp-art {
     filter: none !important;
   }
+}
+/* weak device (app/lowfx.ts sets data-lowfx once): a full-screen blur filter is the costliest thing we paint */
+:root[data-lowfx] .wp-art {
+  filter: none !important;
 }
 
 /* ---- picker ---- */
@@ -228,4 +239,21 @@
 }
 .wp-apply {
   padding: 8px 0 4px;
+}
+
+/* banner of a direct chat's info screen: the chat's background; the avatar overlaps its lower edge */
+.info-backdrop {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  flex: none;
+  block-size: 112px;
+  margin: 0 0 -44px;
+  border-radius: var(--r-lg, 16px);
+  contain: paint;
+}
+.info-backdrop + .info-head .avatar,
+.info-backdrop + .info-head .avatar-wrap {
+  box-shadow: 0 0 0 4px var(--bg);
+  border-radius: 50%;
 }

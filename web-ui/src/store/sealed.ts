@@ -49,8 +49,8 @@ export class SealedStore implements LocalStore {
       }
       case 'chats': {
         const ch = v as unknown as ChatRecord;
-        const payload = { name: ch.name, text: ch.lastPreview?.text };
-        return { ...op, value: { ...ch, name: undefined, lastPreview: ch.lastPreview ? { ...ch.lastPreview, text: '' } : undefined, _s: await this.sealJson('chats', ch, payload) } } as unknown as StoreOp;
+        const payload = { name: ch.name, text: ch.lastPreview?.text, photo: ch.photo, photoKey: ch.photoKey };
+        return { ...op, value: { ...ch, name: undefined, photo: undefined, photoKey: undefined, lastPreview: ch.lastPreview ? { ...ch.lastPreview, text: '' } : undefined, _s: await this.sealJson('chats', ch, payload) } } as unknown as StoreOp;
       }
       case 'drafts': {
         const d = v as unknown as DraftRecord;
@@ -100,9 +100,9 @@ export class SealedStore implements LocalStore {
     const r = ch as unknown as Rec;
     if (!r._s) return ch;
     const { _s, ...rest } = r;
-    const p = await this.openJson<{ name?: string; text?: string }>('chats', ch, _s);
+    const p = await this.openJson<{ name?: string; text?: string; photo?: string; photoKey?: string }>('chats', ch, _s);
     const out = rest as unknown as ChatRecord;
-    return { ...out, name: p.name, lastPreview: out.lastPreview ? { ...out.lastPreview, text: p.text ?? '' } : undefined };
+    return { ...out, name: p.name, ...(p.photo ? { photo: p.photo, photoKey: p.photoKey } : {}), lastPreview: out.lastPreview ? { ...out.lastPreview, text: p.text ?? '' } : undefined };
   }
   private async openDraft(d: DraftRecord | undefined): Promise<DraftRecord | undefined> {
     const r = d as Rec | undefined;

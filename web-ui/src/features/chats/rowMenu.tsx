@@ -11,13 +11,15 @@ import type { ChatSummary } from '../../engine';
 import { EngineError } from '../../engine';
 import { t } from '../../i18n';
 import '../messages/menu.css';
+import { MenuScrim, type Rect } from '../../ui/MenuScrim';
 import { usePresence } from '../../ui/motion';
 import { openOverlay } from '../../ui/overlays';
 import { archiveChat, unarchiveChat } from './archive';
 import { ar } from './archiveStrings';
-import { pinChatHere, pinnedIds, unpinChatHere } from './folders';
+import { holdState } from './pinDrag';
+import { movePinned, pinChatHere, pinnedIds, shownPins, unpinChatHere } from './folders';
 import { fs } from './foldersStrings';
-import { IconArchive, IconPin, IconTrash, IconUnpin } from '../../ui/Icons';
+import { IconArchive, IconChevron, IconPin, IconTrash, IconUnpin } from '../../ui/Icons';
 import type { ComponentChildren } from 'preact';
 
 interface MenuState {
@@ -26,12 +28,15 @@ interface MenuState {
   y: number;
   /** Where focus returns to when the menu closes. */
   opener: HTMLElement | null;
+  /** Viewport rectangle of the chat row (left undimmed by the scrim). */
+  target: Rect | null;
 }
 export const rowMenu = signal<MenuState | null>(null);
 onLock(() => (rowMenu.value = null)); // holds a chat summary (title, preview)
 
 export function openRowMenu(chat: ChatSummary, at: { x: number; y: number }, opener: HTMLElement | null): void {
-  rowMenu.value = { chat, x: at.x, y: at.y, opener };
+  const r = opener?.getBoundingClientRect();
+  rowMenu.value = { chat, x: at.x, y: at.y, opener, target: r ? { left: r.left, right: r.right, top: r.top, bottom: r.bottom } : null };
 }
 export function closeRowMenu(restoreFocus: boolean): void {
   const m = rowMenu.peek();
@@ -51,6 +56,7 @@ export function useRowGestures(chat: ChatSummary) {
   return {
     onContextMenu(e: MouseEvent) {
       e.preventDefault();
+      if (holdState.armed) return; // a pinned row is held for dragging: the menu opens on release
       const el = e.currentTarget as HTMLElement;
       const r = el.getBoundingClientRect();
       const fromKeyboard = e.clientX === 0 && e.clientY === 0;
@@ -64,6 +70,7 @@ export function useRowGestures(chat: ChatSummary) {
       st.current.x = e.clientX;
       st.current.y = e.clientY;
       st.current.timer = setTimeout(() => {
+        if (holdState.armed) return; // the hold armed the drag of a pinned row (pinDrag.ts)
         st.current.fired = true;
         openRowMenu(chat, { x: st.current.x, y: st.current.y }, el);
       }, LONG_PRESS_MS);
@@ -147,7 +154,7 @@ export function DeleteChatDialog({ chatId, active, close }: { chatId: string; ac
 
 // ---- menu ------------------------------------------------------------------------------------------------------------
 
-const MENU_W = 220;
+const MENU_W = 216;
 
 export function RowMenuHost() {
   const m = rowMenu.value;
@@ -185,9 +192,15 @@ export function RowMenuHost() {
     const pinned = pinnedIds.peek().has(chat.chatId);
     items.push(pinned ? { key: 'unpin', label: fs('unpin'), icon: <IconUnpin />, run: () => void unpinChatHere(chat.chatId) } : { key: 'pin', label: fs('pin'), icon: <IconPin />, run: () => void pinChatHere(chat.chatId) });
   }
+  const sp = shownPins.peek();
+  const at = sp.indexOf(chat.chatId);
+  if (at >= 0 && sp.length > 1) {
+    if (at > 0) items.push({ key: 'up', label: fs('up'), icon: <IconChevron class="icon-up" />, run: () => void movePinned(chat.chatId, at - 1) });
+    if (at < sp.length - 1) items.push({ key: 'down', label: fs('down'), icon: <IconChevron class="icon-down" />, run: () => void movePinned(chat.chatId, at + 1) });
+  }
   if (chat.state === 'active') items.push(chat.archived ? { key: 'unarchive', label: ar('unarchive'), icon: <IconArchive />, run: () => void unarchiveChat(chat.chatId) } : { key: 'archive', label: ar('archive'), icon: <IconArchive />, run: () => void archiveChat(chat.chatId) });
   items.push({ key: 'delete', label: ar('del'), icon: <IconTrash />, danger: true, run: () => openDeleteChatDialog(chat, shown.opener) });
-  const h = items.length * 44;
+  const h = items.length * 40 + 12;
   const left = Math.max(8, Math.min(shown.x, innerWidth - MENU_W - 8));
   const top = Math.max(8, Math.min(shown.y, innerHeight - h - 8));
   // grows from the pointer / long-press point
@@ -198,6 +211,8 @@ export function RowMenuHost() {
     els[(i + dir + els.length) % els.length]?.focus({ preventScroll: true });
   };
   return (
+    <>
+    <MenuScrim rect={shown.target} phase={pres.phase} radius={12} />
     <div
       ref={ref}
       class="msg-menu row-menu rm-fade"
@@ -233,5 +248,6 @@ export function RowMenuHost() {
         </button>
       ))}
     </div>
+    </>
   );
 }

@@ -9,7 +9,8 @@ import { WallpaperArt } from './Layer';
 import { processPhoto } from './image';
 import { animatePref, setAnimatePref } from './mesh';
 import { reducedMotion } from '../../ui/motion';
-import { MAX_DIM, NONE, PRESETS, sameWallpaper, type Wallpaper } from './model';
+import { FX_PRESETS, MAX_DIM, NONE, STILL_PRESETS, isFxPreset, sameWallpaper, type Preset, type Wallpaper } from './model';
+import { ChatColorSection } from '../colors/ChatColorSection';
 import type { Loaded } from './store';
 import { clearLocal, isShareable, load, photoBytes, setLocal, share, sharePhoto, subscribe } from './sync';
 import { wp, type WpKey } from './strings';
@@ -55,7 +56,11 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
     setW(next);
   };
   // coming from a photo or the default: the photo's blur / dim / no-pattern must not carry over to the gradient
-  const pickPreset = (id: string): void => edit(w.kind === 'preset' ? { ...w, id } : { ...NONE, kind: 'preset', id });
+  // an animated one starts sharp and without the doodle pattern (the effect is the picture); the sliders and the switch still work
+  const pickPreset = (id: string): void => {
+    const base = w.kind === 'preset' ? w : { ...NONE, kind: 'preset' as const };
+    edit(isFxPreset(id) ? { ...base, id, blur: 0, pattern: false } : { ...base, id, ...(isFxPreset(w.id) ? { pattern: true } : {}) });
+  };
   const pickNone = (): void => edit({ ...NONE });
   const onFile = async (f: File): Promise<void> => {
     setErr('');
@@ -121,6 +126,24 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
     void clearLocal(chatId).catch(() => toast(wp('saveFailed')));
   };
   const ready = !!eff;
+  const tile = (p: Preset) => (
+    <button
+      key={p.id}
+      type="button"
+      role="radio"
+      aria-checked={w.kind === 'preset' && w.id === p.id}
+      aria-label={wp(p.id as WpKey)}
+      data-preset={p.id}
+      class={`wp-tile${w.kind === 'preset' && w.id === p.id ? ' on' : ''}`}
+      disabled={!ready}
+      onClick={() => pickPreset(p.id)}
+    >
+      <WallpaperArt wp={{ kind: 'preset', id: p.id, blur: 0, dim: 0, pattern: !p.fx }} still />
+      <span class="wp-tile-name" aria-hidden="true">
+        {wp(p.id as WpKey)}
+      </span>
+    </button>
+  );
 
   const title = wp('title');
   const none = w.kind === 'none';
@@ -148,29 +171,17 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
         <button type="button" role="radio" aria-checked={none} aria-label={wp('none')} class={`wp-tile wp-tile-none${none ? ' on' : ''}`} disabled={!ready} onClick={pickNone}>
           <span aria-hidden="true">∅</span>
         </button>
-        {PRESETS.map((p) => (
-          <button
-            key={p.id}
-            type="button"
-            role="radio"
-            aria-checked={w.kind === 'preset' && w.id === p.id}
-            aria-label={wp(p.id as WpKey)}
-            data-preset={p.id}
-            class={`wp-tile${w.kind === 'preset' && w.id === p.id ? ' on' : ''}`}
-            disabled={!ready}
-            onClick={() => pickPreset(p.id)}
-          >
-            <WallpaperArt wp={{ kind: 'preset', id: p.id, blur: 0, dim: 0, pattern: true }} />
-            <span class="wp-tile-name" aria-hidden="true">
-              {wp(p.id as WpKey)}
-            </span>
-          </button>
-        ))}
+        {STILL_PRESETS.map(tile)}
         {photoUrl && (
           <button type="button" role="radio" aria-checked={w.kind === 'photo'} aria-label={wp('photoSet')} class={`wp-tile${w.kind === 'photo' ? ' on' : ''}`} onClick={() => edit({ ...w, kind: 'photo', id: '' })}>
             <WallpaperArt wp={{ kind: 'photo', id: '', blur: 0, dim: 0, pattern: false }} photoUrl={photoUrl} />
           </button>
         )}
+      </div>
+
+      <h4 class="section">{wp('animated')}</h4>
+      <div class="wp-grid" role="radiogroup" aria-label={wp('animated')} data-testid="wp-fx-grid">
+        {FX_PRESETS.map(tile)}
       </div>
 
       <div class="wp-actions">
@@ -208,6 +219,8 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
           <span>{wp('pattern')}</span>
         </label>
       </div>
+
+      <ChatColorSection chatId={chatId} />
 
       <div class="wp-ctl">
         <label class="wp-check">

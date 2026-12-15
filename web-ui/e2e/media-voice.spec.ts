@@ -1,12 +1,22 @@
 import { expect, pair, settled, test } from './fixtures';
 import { denyMicrophone } from './denyMic';
 import { watchText } from './observe';
+import type { Page } from '@playwright/test';
+
+/** ADR-015: a tap on the mic now switches mic <-> camera. A locked voice recording is started by holding and sliding up (70 px). */
+async function holdAndLock(p: Page, cx: number, cy: number): Promise<void> {
+  await p.mouse.move(cx, cy);
+  await p.mouse.down();
+  await expect(p.locator('.rec')).toBeVisible({ timeout: 10_000 });
+  await p.mouse.move(cx, cy - 100, { steps: 6 });
+  await p.mouse.up();
+}
 
 // Firefox does not know the 'microphone' permission name (hence the conditional below).
 // Chromium: its own fake capture device (the launch flags are in playwright.config.ts: Linux WebKit refuses Chromium flags and does not start).
 // WebKit: a synthetic stream (e2e/syntheticMedia.ts, installed by fixtures.ts newUser).
 
-test('hold to record sends; B plays it; slide-left cancels; tap locks', async ({ browser, stack, browserName }, info) => {
+test('hold to record sends; B plays it; slide-left cancels; slide-up locks', async ({ browser, stack, browserName }, info) => {
   test.setTimeout(120_000);
   const { a, b } = await pair(browser, stack, 'Alice', 'Bob', { permissions: browserName === 'firefox' ? [] : ['microphone'] });
   test.skip(await a.page.evaluate(() => typeof MediaRecorder === 'undefined'), 'this browser build has no MediaRecorder (Playwright WebKit on Linux)');
@@ -40,8 +50,8 @@ test('hold to record sends; B plays it; slide-left cancels; tap locks', async ({
   await expect(b.page.locator('.vb-rate')).toBeVisible();
   await b.page.locator('.vb-rate').click();
   await expect(b.page.locator('.vb-rate')).toHaveText('1.5×');
-  // tap locks, then send
-  await a.page.mouse.click(cx, cy);
+  // hold + slide up locks, then send
+  await holdAndLock(a.page, cx, cy);
   await expect(a.page.locator('.rec.locked')).toBeVisible({ timeout: 10_000 });
   await a.page.waitForTimeout(1500);
   await a.page.locator('.rec-send').click();
@@ -54,8 +64,11 @@ test('microphone denied shows one calm line', async ({ browser, stack }) => {
   await denyMicrophone(a.page);
   // the toast lives 2.8 s: observe it instead of polling for it (a slow machine can poll past it)
   const shown = await watchText(a.page, '.toast', 'Microphone is off. Allow it in browser settings.');
-  await a.page.getByRole('button', { name: 'Voice message' }).click();
+  const mb = (await a.page.getByRole('button', { name: 'Voice message' }).boundingBox())!;
+  await a.page.mouse.move(mb.x + mb.width / 2, mb.y + mb.height / 2);
+  await a.page.mouse.down(); // a hold opens the device (a tap would only switch to the camera)
   await expect.poll(shown).toBe(1); // one calm line, once
+  await a.page.mouse.up();
   await expect(a.page.locator('.rec')).toHaveCount(0);
 });
 
@@ -108,7 +121,7 @@ for (const dir of ['ltr', 'rtl'] as const) {
     const field = await rect('.composer .field');
     const mic = await rect('.mic');
     const mb = (await p.getByRole('button', { name: 'Voice message' }).boundingBox())!;
-    await p.mouse.click(mb.x + mb.width / 2, mb.y + mb.height / 2);
+    await holdAndLock(p, mb.x + mb.width / 2, mb.y + mb.height / 2);
     await expect(p.locator('.rec.locked')).toBeVisible({ timeout: 10_000 });
     await settled(p); // the strip fades in and the send button pops in
     near(await rect('.rec'), field); // no jump: same box as the field

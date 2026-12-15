@@ -1,0 +1,96 @@
+/* Rows shared by the paperclip menu (media.css) and the `/` popup (commands.css). Logical properties; no animation here. */
+.arow {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  inline-size: 100%;
+  min-block-size: 40px;
+  padding: 0 10px 0 6px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 15px;
+  text-align: start;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.arow:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.arow:active {
+  background: var(--hover);
+}
+@media (hover: hover) {
+  .arow:hover {
+    background: var(--hover);
+  }
+}
+.arow[data-active] {
+  background: var(--accent-soft);
+}
+.arow-ico {
+  display: grid;
+  place-items: center;
+  flex: none;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  color: #fff;
+  background: var(--tile-grey);
+}
+.arow-ico .icon {
+  inline-size: 18px;
+  block-size: 18px;
+}
+.arow-ico[data-tone='blue'] {
+  background: var(--tile-blue);
+}
+.arow-ico[data-tone='green'] {
+  background: var(--tile-green);
+}
+.arow-ico[data-tone='orange'] {
+  background: var(--tile-orange);
+}
+.arow-ico[data-tone='red'] {
+  background: var(--tile-red);
+}
+.arow-ico[data-tone='purple'] {
+  background: var(--tile-purple);
+}
+.arow-ico[data-tone='teal'] {
+  background: var(--tile-teal);
+}
+.arow-label {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.arow-cmd {
+  display: none;
+  flex: none;
+  color: var(--text-2);
+  font-size: 13px;
+}
+@media (hover: hover) and (pointer: fine) {
+  .arow-cmd {
+    display: block;
+  }
+}
+.arow-cmdlead {
+  flex: none;
+  font-weight: 600;
+}
+.arow-desc {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

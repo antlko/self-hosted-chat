@@ -61,3 +61,6 @@ State: sealed IndexedDB `pins` (label `h:<chatId>`, listed in `KNOWN_DBS` of `ap
 ## Update 2026-12-14: how a pin shows in the chat (UI only, no wire change)
 - A pinned bubble shows a small pin icon left of its time (one signal `features/pins/marks.ts`, fed by the single per-chat subscription of the pin bar; no per-bubble subscription).
 - The service line quotes the target: `You pinned "text"` / `{name} pinned "text"`; text is cut at 32 graphemes with an ellipsis, photo / file / voice read `pinned a photo` / `pinned a file` / `pinned a voice message` (never the file name or caption), a missing or deleted target reads `pinned a message`. `sync.target()` now returns `{seq, view}`.
+
+## Amendment 2026-12-14: the bar shows the LAST pinned message
+Order of `items` (and so of the bar and the "#N" cycle) is now by pin recency, not by target seq: my queued pins first (by `at`), then the seq of the applied pin row (the server's order, immune to clock skew), then `at`, then target seq (`model.byPinRecency`). Re-pinning an old message puts it first. Tap behaviour is unchanged: jump to the shown pin, then show the next older pin (wrapping). No wire or storage change (`rowSeq` and `lastAt` were already kept). The earlier "newest first by seq" lines above are superseded.

@@ -1,3 +1,4 @@
+import { wakeSearch } from './wake';
 import { render } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ChatSummary } from '../../engine';
@@ -56,7 +57,11 @@ export function ChatSearchButton({ chat }: { chat: ChatSummary }) {
 
   if (chat.state !== 'active' && !chat.lastMessage) return null;
   return (
-    <button ref={btn} type="button" class={`icon-btn${open ? ' on' : ''}`} aria-label={ts('inChat')} aria-pressed={!!open} onClick={() => (open ? close() : setOpen('plain'))}>
+    <button ref={btn} type="button" class={`icon-btn${open ? ' on' : ''}`} aria-label={ts('inChat')} aria-pressed={!!open} onClick={() => {
+      wakeSearch();
+      if (open) close();
+      else setOpen('plain');
+    }}>
       <IconSearch />
     </button>
   );

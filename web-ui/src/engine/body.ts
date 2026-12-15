@@ -61,11 +61,19 @@ export interface TextBody extends Extras {
   text: string;
 }
 /** Group name etc. Sent by the group admin; re-sent to each newcomer (history is not served to them). */
-export interface MetaBody {
+export type MetaBody =
+  | { v: 1; t: 'meta'; op: 'name'; name: string }
+  /** The current group photo handed to a newcomer (PROTOCOL.md 5h): same authorization and ordering as GroupPhotoBody, but silent (no service line). `avatar` is never '' here. */
+  | { v: 1; t: 'meta'; op: 'photo'; avatar: string; at: number };
+/**
+ * Group photo change by a group admin (PROTOCOL.md 5h): `avatar` is a raw base64 JPEG (isValidAvatar) or '' = removed, `at` = sender clock (ms) ordering changes.
+ * The receiver honours it only if the authenticated sender is an active ADMIN of that chat as the receiver knows it. PREVIEWABLE: a service line "X changed the group photo".
+ */
+export interface GroupPhotoBody {
   v: 1;
-  t: 'meta';
-  op: 'name';
-  name: string;
+  t: 'gphoto';
+  avatar: string;
+  at: number;
 }
 export interface ProfileBody {
   v: 1;
@@ -200,25 +208,104 @@ export interface PinBody {
   on: boolean;
   at: number;
 }
+/** `h: 1` = "hidden": an unknown kind that asked to draw no row (PROTOCOL.md 5i; future event kinds). Weight 0, not listed in the UI. */
 export interface UnknownBody {
   v: 1;
   t: 'unknown';
+  h?: 1;
 }
 
-export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | XferBody | PhotoBody | FileBody | VoiceBody | DeleteBody | ReactionBody | WallpaperBody | PinBody | UnknownBody;
+// ---- cards (ADR-015, PROTOCOL.md 5i-5l): checklist, poll, article, round video + their hidden event rows ----
+export const MAX_TODO_TITLE = 200;
+export const MAX_TODO_TEXT = 200;
+export const MAX_TODO_ITEMS = 50;
+/** Items a checklist can hold after `add` / `set` (hard cap of the fold). */
+export const MAX_TODO_ITEMS_TOTAL = 100;
+export const MAX_TODO_ADD = 10;
+export const MAX_POLL_Q = 300;
+export const MAX_POLL_OPT = 100;
+export const MIN_POLL_OPTS = 2;
+export const MAX_POLL_OPTS = 10;
+export const MAX_ARTICLE_TITLE = 200;
+export const MAX_ARTICLE_MD = 50_000;
+export const VNOTE_MAX_SIZE = 16 * 1024 * 1024;
+export const VNOTE_MAX_DURATION = 90;
+export interface TodoItem {
+  /** `[a-z0-9]{1,8}`, unique within the list */
+  id: string;
+  /** 1..200 */
+  text: string;
+}
+export interface TodoBody extends Extras {
+  v: 1;
+  t: 'todo';
+  /** 0..200; '' is shown as the localized "Checklist" */
+  title: string;
+  /** 1..50 */
+  items: TodoItem[];
+  /** others may tick and add (only the author ever edits: `set`) */
+  shared: boolean;
+}
+export type TodoOpBody = { v: 1; t: 'todo_op'; id: string; from: string; at: number; h: 1 } & (
+  | { op: 'check'; item: string; on: boolean }
+  | { op: 'add'; items: TodoItem[] }
+  | { op: 'set'; title: string; items: TodoItem[] }
+);
+/** Polls carry `reply` only (no `fwd`: a poll is not forwardable). */
+export interface PollBody {
+  v: 1;
+  t: 'poll';
+  q: string;
+  opts: string[];
+  multi: boolean;
+  reply?: ReplyRef;
+}
+export type VoteBody = { v: 1; t: 'vote'; id: string; from: string; at: number; h: 1 } & ({ ch: number[] } | { end: true });
+export interface ArticleBody extends Extras {
+  v: 1;
+  t: 'article';
+  title: string;
+  md: string;
+}
+/** Round video message: `side` = edge of the square the circle is cut from. */
+export interface VnoteBody extends MediaCommon, Extras {
+  v: 1;
+  t: 'vnote';
+  duration: number;
+  side: number;
+}
+
+export type MessageBody = TextBody | MetaBody | ProfileBody | MemberAddBody | CallBody | XferBody | PhotoBody | FileBody | VoiceBody | DeleteBody | ReactionBody | WallpaperBody | PinBody | GroupPhotoBody | TodoBody | TodoOpBody | PollBody | VoteBody | ArticleBody | VnoteBody | UnknownBody;
 export type MessageKind = MessageBody['t'];
 
 /** Kinds that count for unread badges and last-message previews. A shared background change counts too (2026-12-10): it reads like a new message in the chat list. */
-export const PREVIEWABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'call', 'wallpaper', 'xfer']);
+export const PREVIEWABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'call', 'wallpaper', 'gphoto', 'xfer', 'todo', 'poll', 'article', 'vnote']);
 
-/** Kinds a user can delete (text and attachments). Calls, meta, profile, member_add, delete are protocol/system messages. */
-export const DELETABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'xfer']);
+/** The four visible card kinds of ADR-015 (weight 1). Their event rows (`todo_op`, `vote`) are EVENT_KINDS. */
+export const CARD_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>(['todo', 'poll', 'article', 'vnote']);
+
+/** Kinds a user can delete (text and attachments). Calls, meta, profile, member_add, delete are protocol/system messages; event rows are never deletable. */
+export const DELETABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'xfer', 'todo', 'poll', 'article', 'vnote']);
 
 /** Kinds that can carry reactions. */
 export const REACTABLE: ReadonlySet<MessageKind> = DELETABLE;
 
 /** Kinds a message must have to be pinned (ADR-013). The `pin` row itself has weight 0: not PREVIEWABLE, DELETABLE or REACTABLE. */
-export const PINNABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice']);
+export const PINNABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'todo', 'poll', 'article', 'vnote']);
+
+/** Kinds a reply may quote (PROTOCOL.md 5b): the receiver shows the quote only for these, and only when the stored sender equals `reply.from`. */
+export const QUOTABLE: ReadonlySet<MessageKind> = PINNABLE;
+
+/** Kinds the forward picker offers (poll is NOT forwardable: a copy would not carry the votes; todo is re-sent as a fresh unchecked copy). */
+export const FORWARDABLE: ReadonlySet<MessageKind> = new Set<MessageKind>(['text', 'photo', 'file', 'voice', 'todo', 'article', 'vnote']);
+
+/** Hidden weight-0 event rows (ADR-015): stored, sequenced and carried by `stored`, but never listed by loadLatest / loadBefore / findMessage. */
+export const EVENT_KINDS: ReadonlySet<MessageKind> = new Set<MessageKind>(['todo_op', 'vote']);
+
+/** A row that the message list never shows: control messages (delete, reaction), card events, and unknown kinds that sent `"h":1`. */
+export function isHiddenRow(r: { kind: MessageKind; body?: MessageBody | null }): boolean {
+  return r.kind === 'delete' || r.kind === 'reaction' || EVENT_KINDS.has(r.kind) || (r.kind === 'unknown' && !!r.body && r.body.t === 'unknown' && r.body.h === 1);
+}
 
 /** Picker set, in display order. */
 export const REACTIONS: readonly string[] = ['\u2764\uFE0F', '👍', '😁', '🤣', '😢', '🔥', '👀'];
@@ -398,6 +485,77 @@ function decodeVoice(o: Record<string, unknown>): VoiceBody | null {
   return { v: 1, t: 'voice', ...c, duration: o.duration, waveform: o.waveform as number[], ...decodeExtras(o) };
 }
 
+// ---- cards: strict decoders (only the known keys are read, nothing of the sender's objects is copied) ----
+const ITEM_ID_RE = /^[a-z0-9]{1,8}$/;
+const VNOTE_MIME_RE = /^video\/(mp4|webm)(;codecs=[\w.,+\- "]+)?$/;
+export const isItemId = (x: unknown): x is string => isStr(x) && ITEM_ID_RE.test(x);
+const isPlainObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+
+/** 1..max items with unique ids; fresh objects. null on any failure. */
+export function decodeTodoItems(x: unknown, max: number): TodoItem[] | null {
+  if (!Array.isArray(x) || x.length < 1 || x.length > max) return null;
+  const seen = new Set<string>();
+  const out: TodoItem[] = [];
+  for (const it of x) {
+    if (!isPlainObject(it) || !isItemId(it.id) || !isStr(it.text) || it.text.length < 1 || it.text.length > MAX_TODO_TEXT || seen.has(it.id)) return null;
+    seen.add(it.id);
+    out.push({ id: it.id, text: it.text });
+  }
+  return out;
+}
+
+function decodeTodo(o: Record<string, unknown>): TodoBody | null {
+  if (!isStr(o.title) || o.title.length > MAX_TODO_TITLE || typeof o.shared !== 'boolean') return null;
+  const items = decodeTodoItems(o.items, MAX_TODO_ITEMS);
+  return items ? { v: 1, t: 'todo', title: o.title, items, shared: o.shared, ...decodeExtras(o) } : null;
+}
+
+function decodeTodoOp(o: Record<string, unknown>): TodoOpBody | null {
+  if (o.h !== 1 || !isUuid(o.id) || !isStr(o.from) || !USER_RE.test(o.from) || !isInt(o.at, 0, Number.MAX_SAFE_INTEGER)) return null;
+  const base = { v: 1 as const, t: 'todo_op' as const, id: o.id, from: o.from, at: o.at, h: 1 as const };
+  if (o.op === 'check') return isItemId(o.item) && typeof o.on === 'boolean' ? { ...base, op: 'check', item: o.item, on: o.on } : null;
+  if (o.op === 'add') {
+    const items = decodeTodoItems(o.items, MAX_TODO_ADD);
+    return items ? { ...base, op: 'add', items } : null;
+  }
+  if (o.op === 'set') {
+    const items = decodeTodoItems(o.items, MAX_TODO_ITEMS_TOTAL);
+    return items && isStr(o.title) && o.title.length <= MAX_TODO_TITLE ? { ...base, op: 'set', title: o.title, items } : null;
+  }
+  return null;
+}
+
+function decodePoll(o: Record<string, unknown>): PollBody | null {
+  if (!isStr(o.q) || o.q.length < 1 || o.q.length > MAX_POLL_Q || typeof o.multi !== 'boolean') return null;
+  if (!Array.isArray(o.opts) || o.opts.length < MIN_POLL_OPTS || o.opts.length > MAX_POLL_OPTS) return null;
+  if (!o.opts.every((x) => isStr(x) && x.length >= 1 && x.length <= MAX_POLL_OPT)) return null;
+  const reply = o.reply !== undefined ? decodeReply(o.reply) : undefined; // polls never carry `fwd`
+  return { v: 1, t: 'poll', q: o.q, opts: [...(o.opts as string[])], multi: o.multi, ...(reply ? { reply } : {}) };
+}
+
+function decodeVote(o: Record<string, unknown>): VoteBody | null {
+  if (o.h !== 1 || !isUuid(o.id) || !isStr(o.from) || !USER_RE.test(o.from) || !isInt(o.at, 0, Number.MAX_SAFE_INTEGER)) return null;
+  const base = { v: 1 as const, t: 'vote' as const, id: o.id, from: o.from, at: o.at, h: 1 as const };
+  if (o.end !== undefined) return o.end === true && o.ch === undefined ? { ...base, end: true } : null;
+  if (!Array.isArray(o.ch) || o.ch.length > MAX_POLL_OPTS || !o.ch.every((x) => isInt(x, 0, MAX_POLL_OPTS - 1)) || new Set(o.ch).size !== o.ch.length) return null;
+  return { ...base, ch: [...(o.ch as number[])] };
+}
+
+function decodeArticle(o: Record<string, unknown>, bytes: number): ArticleBody | null {
+  if (bytes > MAX_BODY_BYTES || !isStr(o.title) || o.title.length < 1 || o.title.length > MAX_ARTICLE_TITLE || !isStr(o.md) || o.md.length < 1 || o.md.length > MAX_ARTICLE_MD) return null;
+  return { v: 1, t: 'article', title: o.title, md: o.md, ...decodeExtras(o) };
+}
+
+function decodeVnote(o: Record<string, unknown>): VnoteBody | null {
+  const c = decodeCommon(o);
+  if (!c || !VNOTE_MIME_RE.test(c.mime) || c.size > VNOTE_MAX_SIZE) return null;
+  if (typeof o.duration !== 'number' || !(o.duration >= 0 && o.duration <= VNOTE_MAX_DURATION) || !isInt(o.side, 96, 720)) return null;
+  return { v: 1, t: 'vnote', ...c, duration: o.duration, side: o.side, ...decodeExtras(o) };
+}
+
+/** Malformed event rows still ask to stay hidden when they say so; every other malformed card is a visible "unsupported". */
+const unknownOf = (o: Record<string, unknown>): UnknownBody => (o.h === 1 ? { v: 1, t: 'unknown', h: 1 } : { v: 1, t: 'unknown' });
+
 /** Lenient on unknown kinds (forward compatible), strict on the kinds this stage understands. Returns null when unusable. */
 export function decodeBody(bytes: Uint8Array): MessageBody | null {
   let j: unknown;
@@ -413,6 +571,7 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
     case 'text':
       return isStr(o.text) ? { v: 1, t: 'text', text: o.text, ...decodeExtras(o) } : null;
     case 'meta':
+      if (o.op === 'photo') return isValidAvatar(o.avatar) && isInt(o.at, 0, Number.MAX_SAFE_INTEGER) ? { v: 1, t: 'meta', op: 'photo', avatar: o.avatar, at: o.at } : null;
       return o.op === 'name' && isStr(o.name) && o.name.length <= 200 ? { v: 1, t: 'meta', op: 'name', name: o.name } : null;
     case 'profile':
       return isStr(o.name) && o.name.length <= 200 ? { v: 1, t: 'profile', name: o.name, avatar: decodeAvatar(o.avatar), ...decodeApp(o) } : null;
@@ -451,6 +610,8 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
       return isUuid(o.id) && isStr(o.from) && USER_RE.test(o.from) && isInt(o.seq, 1, 2 ** 31 - 1) && typeof o.on === 'boolean' && isInt(o.at, 0, Number.MAX_SAFE_INTEGER)
         ? { v: 1, t: 'pin', id: o.id, from: o.from, seq: o.seq, on: o.on, at: o.at }
         : { v: 1, t: 'unknown' };
+    case 'gphoto': // only the three known keys are read; '' = removed, else a strictly valid JPEG; anything malformed = unknown
+      return (o.avatar === '' || isValidAvatar(o.avatar)) && isInt(o.at, 0, Number.MAX_SAFE_INTEGER) ? { v: 1, t: 'gphoto', avatar: o.avatar, at: o.at } : { v: 1, t: 'unknown' };
     case 'wallpaper': // only the known keys are read; anything malformed = unknown
       return decodeWallpaper(o) ?? { v: 1, t: 'unknown' };
     case 'photo':
@@ -459,8 +620,20 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
       return decodeFile(o);
     case 'voice':
       return decodeVoice(o);
+    case 'todo':
+      return decodeTodo(o) ?? { v: 1, t: 'unknown' };
+    case 'todo_op':
+      return decodeTodoOp(o) ?? unknownOf(o);
+    case 'poll':
+      return decodePoll(o) ?? { v: 1, t: 'unknown' };
+    case 'vote':
+      return decodeVote(o) ?? unknownOf(o);
+    case 'article':
+      return decodeArticle(o, bytes.length) ?? { v: 1, t: 'unknown' };
+    case 'vnote':
+      return decodeVnote(o) ?? { v: 1, t: 'unknown' };
     default:
-      return { v: 1, t: 'unknown' };
+      return unknownOf(o); // a future kind that sent "h":1 stays hidden (weight 0); any other draws "Unsupported message"
   }
 }
 
@@ -468,7 +641,7 @@ export function decodeBody(bytes: Uint8Array): MessageBody | null {
 export function mediaIdsOf(b: MessageBody | null): string[] {
   if (!b) return [];
   if (b.t === 'photo') return [b.mediaId, ...(b.more ?? []).map((m) => m.mediaId)];
-  if (b.t === 'file' || b.t === 'voice') return [b.mediaId];
+  if (b.t === 'file' || b.t === 'voice' || b.t === 'vnote') return [b.mediaId];
   return [];
 }
 
@@ -485,6 +658,13 @@ export function previewOf(b: MessageBody | null): string {
       return b.name;
     case 'voice':
       return `${Math.floor(b.duration / 60)}:${String(Math.floor(b.duration % 60)).padStart(2, '0')}`; // duration only: the UI adds the localized label
+    case 'vnote':
+      return `${Math.floor(b.duration / 60)}:${String(Math.floor(b.duration % 60)).padStart(2, '0')}`; // duration only: the UI adds the localized label
+    case 'todo':
+    case 'article':
+      return b.title.slice(0, 140); // a checklist without a title: the UI shows the localized "Checklist"
+    case 'poll':
+      return b.q.slice(0, 140);
     default:
       return '';
   }

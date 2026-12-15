@@ -65,7 +65,7 @@ describe.skipIf(!!skipReason())('S28: shared wallpaper body, direct chat', () =>
     // kind photo (2026-12-10): the body is a media reference, no pixels; an oversized or non-JPEG reference arrives as unknown
     const photo = { v: 1, t: 'wallpaper', kind: 'photo', id: '', blur: 10, dim: 20, pattern: false, at: Date.now(), mediaId: '123e4567-e89b-42d3-a456-426614174000', key: 'A'.repeat(43), noncePrefix: 'B'.repeat(11), ctSha256: 'C'.repeat(43), mime: 'image/jpeg', size: 250_000, w: 1280, h: 720 } as const;
     const idOk = await a.engine.enqueueBody(chatId, { ...photo });
-    const idBig = await a.engine.enqueueBody(chatId, { ...photo, at: photo.at + 1, size: 400_001 } as never);
+    const idBig = await a.engine.enqueueBody(chatId, { ...photo, at: photo.at + 1, size: 1_200_001 } as never); // one byte over WALLPAPER_PHOTO_MAX_BYTES (the cap was raised from 400_000 to 1_200_000 on 2026-12-10; this value was stale)
     const idPng = await a.engine.enqueueBody(chatId, { ...photo, at: photo.at + 2, mime: 'image/png' } as never);
     const photoRows = async () => (await b.messages(chatId)).filter((m) => [idOk, idBig, idPng].includes(m.clientMsgId));
     await waitFor('B has all three rows with a seq', async () => (await photoRows()).length === 3 && (await photoRows()).every((m) => m.seq != null), 30_000);

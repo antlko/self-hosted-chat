@@ -8,11 +8,14 @@ const w = (o: Partial<Wallpaper>): Wallpaper => ({ kind: 'preset', id: 'sky', bl
 
 const OLD_IDS = ['sky', 'dusk', 'mint', 'sand', 'ocean', 'berry', 'forest', 'peach', 'slate', 'aurora', 'candy', 'graphite'];
 const NEW_IDS = ['lagoon', 'sunset', 'lavender', 'citrus', 'night', 'rose', 'emerald', 'cosmos'];
+const FX_IDS = ['fx-aurora', 'fx-shimmer', 'fx-bokeh', 'fx-waves', 'fx-stars', 'fx-snow', 'fx-rain', 'fx-embers'];
 
 describe('presets', () => {
-  it('20 unique ids: the 12 old ones in their old order, then the 8 new ones; a name in every language; 4 colours per theme', () => {
-    expect(PRESETS.map((p) => p.id)).toEqual([...OLD_IDS, ...NEW_IDS]);
-    expect(new Set(PRESETS.map((p) => p.id)).size).toBe(20);
+  it('28 unique ids: the 12 old ones in their old order, then the 8 new ones, then the 8 animated ones; a name in every language; 4 colours per theme', () => {
+    expect(PRESETS.map((p) => p.id)).toEqual([...OLD_IDS, ...NEW_IDS, ...FX_IDS]);
+    expect(new Set(PRESETS.map((p) => p.id)).size).toBe(28);
+    expect(PRESETS.filter((p) => p.fx).map((p) => p.id)).toEqual(FX_IDS);
+    for (const id of FX_IDS) expect(id.length, id).toBeLessThanOrEqual(16); // the wire decoder's cap (engine/body.ts)
     for (const p of PRESETS) {
       for (const l of ['en', 'ru', 'uk'] as const) expect((wpStrings[l] as Record<string, string>)[p.id], `${l}.${p.id}`).toBeTruthy();
       expect(p.light).toHaveLength(4);

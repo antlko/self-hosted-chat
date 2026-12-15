@@ -116,6 +116,16 @@
   backdrop-filter: blur(8px);
   transition: transform var(--dur-fast), background-color var(--dur-fast);
 }
+:root[data-lowfx] .call-btn {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .call-btn {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
 .call-btn:active {
   transform: scale(0.94);
 }

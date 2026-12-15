@@ -4,7 +4,7 @@ import { drawerOpen } from '../../app/drawer';
 import { path } from '../../app/router';
 import { chatTab, chats, folderState, lockCleanup, setEngineForTests } from '../../app/state';
 import { toasts } from '../../app/toast';
-import { type ChatFoldersState, type ChatSummary, type Engine, MAX_PINS } from '../../engine';
+import { type ChatFolder, type ChatSummary, type Engine, MAX_PINS } from '../../engine';
 import { LANGS, setDict, type Lang } from '../../i18n';
 import en from '../../i18n/en.json';
 import { overlays, initOverlays } from '../../ui/overlays';
@@ -33,11 +33,15 @@ const eng = {
   deleteChatFolder: vi.fn<(a0: string) => Promise<void>>(async () => undefined),
   setChatFolderChats: vi.fn<(a0: string, a1: string[]) => Promise<void>>(async () => undefined),
   reorderChatFolders: vi.fn<(a0: string[]) => Promise<void>>(async () => undefined),
+  reorderChatTabs: vi.fn<(a0: string[]) => Promise<void>>(async () => undefined),
+  setChatFolderFilters: vi.fn<(a0: string, a1: { direct: boolean; groups: boolean }) => Promise<void>>(async () => undefined),
+  reorderPinnedChats: vi.fn<(a0: string[], a1?: string | null) => Promise<void>>(async () => undefined),
   setOpenChat: vi.fn(),
   getShowPresence: async () => true,
   listInvites: async () => [],
 };
-const st = (s: Partial<ChatFoldersState>) => (folderState.value = { pins: [], folders: [], ...s });
+type TestFolder = Omit<ChatFolder, 'direct' | 'groups'> & Partial<Pick<ChatFolder, 'direct' | 'groups'>>;
+const st = (s: { pins?: string[]; folders?: TestFolder[]; allIndex?: number }) => (folderState.value = { pins: [], allIndex: 0, ...s, folders: (s.folders ?? []).map((f) => ({ direct: false, groups: false, ...f })) });
 const titles = () => [...document.querySelectorAll('.row-title')].map((e) => e.textContent);
 
 beforeEach(() => {
@@ -179,16 +183,18 @@ describe('folders settings screen', () => {
     fireEvent.input(inputs[0]!, { target: { value: 'Uno' } });
     fireEvent.submit(inputs[0]!.closest('form')!);
     expect(eng.renameChatFolder).toHaveBeenCalledWith('f1', 'Uno');
-    fireEvent.click(screen.getAllByLabelText(fs('down'))[0]!);
-    expect(eng.reorderChatFolders).toHaveBeenCalledWith(['f2', 'f1']);
+    // the built-in "All" tab is the first row (it can be moved too); "One" is the second
+    fireEvent.click(screen.getAllByLabelText(fs('down'))[1]!);
+    expect(eng.reorderChatTabs).toHaveBeenCalledWith(['all', 'f2', 'f1']);
     expect((screen.getAllByLabelText(fs('up'))[0] as HTMLButtonElement).disabled).toBe(true);
     // picker
     fireEvent.click(screen.getAllByRole('button', { name: new RegExp(fs('chooseChats')) })[0]!);
     const boxes = screen.getAllByRole('checkbox') as HTMLInputElement[];
-    expect(boxes.map((b) => b.checked)).toEqual([true, false, false, false]);
-    fireEvent.click(boxes[2]!);
+    expect(boxes.map((b) => b.checked)).toEqual([false, false, true, false, false, false]); // direct, groups, then the chats
+    fireEvent.click(boxes[4]!);
     fireEvent.click(screen.getByRole('button', { name: fs('save') }));
     await waitFor(() => expect(eng.setChatFolderChats).toHaveBeenCalledWith('f1', ['a', 'c']));
+    await waitFor(() => expect(eng.setChatFolderFilters).toHaveBeenCalledWith('f1', { direct: false, groups: false }));
     // delete asks first
     fireEvent.click(screen.getAllByRole('button', { name: fs('del') })[0]!);
     expect(eng.deleteChatFolder).not.toHaveBeenCalled();
@@ -208,5 +214,134 @@ describe('strings', () => {
         expect(v.match(/\{\w+\}/g) ?? []).toEqual((foldersStrings.en as Record<string, string>)[k]!.match(/\{\w+\}/g) ?? []);
       }
     }
+  });
+});
+
+describe('folder categories, movable "All" tab, pinned order (UI)', () => {
+  const G1 = chat('g1', { kind: 'group', lastActivityTs: 900 });
+  const G2 = chat('g2', { kind: 'group', lastActivityTs: 800 });
+  beforeEach(() => {
+    chats.value = [A, B, G1, G2];
+  });
+  const tabNames = () => [...document.querySelectorAll('.folder-tab bdi')].map((e) => e.textContent);
+
+  it('a folder with only "Groups" lists only groups; explicit chats are added on top; "Direct" lists 1:1 chats; both = everything', () => {
+    st({ folders: [{ id: 'g', name: 'Groups', chatIds: [], pins: [], groups: true }] });
+    chatTab.value = 'g';
+    render(<ChatList />);
+    expect(titles()).toEqual(['Chat g1', 'Chat g2']);
+    cleanup();
+    st({ folders: [{ id: 'g', name: 'Groups', chatIds: ['b'], pins: [], groups: true }] });
+    render(<ChatList />);
+    expect(titles().sort()).toEqual(['Chat b', 'Chat g1', 'Chat g2']);
+    cleanup();
+    st({ folders: [{ id: 'g', name: 'Direct', chatIds: [], pins: [], direct: true }] });
+    render(<ChatList />);
+    expect(titles()).toEqual(['Chat a', 'Chat b']);
+    cleanup();
+    st({ folders: [{ id: 'g', name: 'Both', chatIds: [], pins: [], direct: true, groups: true }] });
+    render(<ChatList />);
+    expect(titles()).toHaveLength(4);
+    chatTab.value = 'all';
+  });
+
+  it('a folder without categories keeps listing only its chosen chats (older records)', () => {
+    st({ folders: [{ id: 'g', name: 'Old', chatIds: ['g1'], pins: [] }] });
+    chatTab.value = 'g';
+    render(<ChatList />);
+    expect(titles()).toEqual(['Chat g1']);
+    chatTab.value = 'all';
+  });
+
+  it('unread of a folder tab counts what its categories include', () => {
+    st({ folders: [{ id: 'g', name: 'Direct', chatIds: [], pins: [], direct: true }] });
+    chatTab.value = 'all';
+    render(<ChatList />);
+    expect(document.querySelector('.folder-tab[data-tab="g"] .folder-unread')?.textContent).toBe('2'); // B has 2 unread, groups none
+  });
+
+  it('the "All" tab sits where allIndex says (first by default)', () => {
+    st({ folders: [{ id: 'f1', name: 'Chats', chatIds: [], pins: [], direct: true }, { id: 'f2', name: 'Groups', chatIds: [], pins: [], groups: true }] });
+    render(<ChatList />);
+    expect(tabNames()).toEqual(['All', 'Chats', 'Groups']);
+    cleanup();
+    st({ allIndex: 2, folders: [{ id: 'f1', name: 'Chats', chatIds: [], pins: [], direct: true }, { id: 'f2', name: 'Groups', chatIds: [], pins: [], groups: true }] });
+    render(<ChatList />);
+    expect(tabNames()).toEqual(['Chats', 'Groups', 'All']);
+  });
+
+  it('settings: the folder editor has the two category checkboxes and saves them', async () => {
+    st({ folders: [{ id: 'f1', name: 'Mine', chatIds: [], pins: [] }] });
+    render(<FoldersScreen />);
+    fireEvent.click(screen.getAllByRole('button', { name: new RegExp(fs('chooseChats')) })[0]!);
+    const direct = screen.getByTestId('folder-direct') as HTMLInputElement;
+    const groups = screen.getByTestId('folder-groups') as HTMLInputElement;
+    expect([direct.checked, groups.checked]).toEqual([false, false]);
+    fireEvent.click(groups);
+    const rows = [...document.querySelectorAll<HTMLInputElement>('.pick-list input')];
+    expect(rows.map((r) => [r.checked, r.disabled])).toEqual([[false, false], [false, false], [true, true], [true, true]]); // a, b | g1, g2: automatic = checked and fixed
+    fireEvent.click(screen.getByRole('button', { name: fs('save') }));
+    await waitFor(() => expect(eng.setChatFolderFilters).toHaveBeenCalledWith('f1', { direct: false, groups: true }));
+  });
+
+  it('settings: the "All" row can be moved; the order sent includes "all"', () => {
+    st({ folders: [{ id: 'f1', name: 'One', chatIds: [], pins: [] }, { id: 'f2', name: 'Two', chatIds: [], pins: [] }] });
+    render(<FoldersScreen />);
+    const all = screen.getByTestId('folder-all');
+    expect((within(all).getByLabelText(fs('up')) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(within(all).getByLabelText(fs('down')));
+    expect(eng.reorderChatTabs).toHaveBeenCalledWith(['f1', 'all', 'f2']);
+  });
+
+  it('pinned order: the list shows the pins in the stored order; Alt+Down / Alt+Up move a pinned row and persist', async () => {
+    st({ pins: ['b', 'a', 'g1'] });
+    render(<ChatList />);
+    expect(titles().slice(0, 3)).toEqual(['Chat b', 'Chat a', 'Chat g1']);
+    const rowA = document.querySelector<HTMLElement>('a[data-chat="a"]')!;
+    expect(rowA.getAttribute('aria-keyshortcuts')).toContain('Alt+ArrowDown');
+    fireEvent.keyDown(rowA, { key: 'ArrowDown', altKey: true });
+    await waitFor(() => expect(eng.reorderPinnedChats).toHaveBeenCalledWith(['b', 'g1', 'a'], null));
+    fireEvent.keyDown(document.querySelector<HTMLElement>('a[data-chat="b"]')!, { key: 'ArrowUp', altKey: true }); // already first: nothing
+    expect(eng.reorderPinnedChats).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(document.querySelector<HTMLElement>('a[data-chat="g2"]')!, { key: 'ArrowUp', altKey: true }); // not pinned: nothing
+    expect(eng.reorderPinnedChats).toHaveBeenCalledTimes(1);
+  });
+
+  it('row menu of a pinned chat offers Move up / Move down where possible', async () => {
+    st({ pins: ['b', 'a', 'g1'] });
+    render(
+      <>
+        <ChatList />
+        <RowMenuHost />
+      </>,
+    );
+    fireEvent.contextMenu(document.querySelector('a[data-chat="a"]')!, { clientX: 5, clientY: 5 });
+    const menu = await screen.findByRole('menu');
+    fireEvent.click(within(menu).getByRole('menuitem', { name: fs('down') }));
+    await waitFor(() => expect(eng.reorderPinnedChats).toHaveBeenCalledWith(['b', 'g1', 'a'], null));
+    closeRowMenu(false);
+    fireEvent.contextMenu(document.querySelector('a[data-chat="b"]')!, { clientX: 5, clientY: 5 });
+    const m2 = await screen.findByRole('menu');
+    expect(within(m2).queryByRole('menuitem', { name: fs('up') })).toBeNull(); // first pin: cannot go up
+    expect(within(m2).queryByRole('menuitem', { name: fs('down') })).not.toBeNull();
+  });
+
+  it('the preview of a photo / file / voice message has an accent label, text stays plain', () => {
+    chats.value = [
+      chat('p', { lastMessage: { kind: 'photo', preview: '', ts: 1, outgoing: false } }),
+      chat('q', { lastMessage: { kind: 'photo', preview: 'sunset', ts: 1, outgoing: false } }),
+      chat('r', { lastMessage: { kind: 'file', preview: 'a.pdf', ts: 1, outgoing: false } }),
+      chat('s', { lastMessage: { kind: 'voice', preview: '0:12', ts: 1, outgoing: false } }),
+      chat('t'),
+    ];
+    render(<ChatList />);
+    const pv = (id: string) => document.querySelector(`a[data-chat="${id}"] .row-preview`)!;
+    expect(pv('p').querySelector('.pv-label')?.textContent).toBe('Photo');
+    expect(pv('p').textContent).toBe('Photo');
+    expect(pv('q').querySelector('.pv-label')?.textContent).toBe('Photo');
+    expect(pv('q').textContent).toBe('Photo sunset');
+    expect(pv('r').textContent).toBe('File a.pdf');
+    expect(pv('s').querySelector('.pv-label')?.textContent).toBe('Voice message');
+    expect(pv('t').querySelector('.pv-label')).toBeNull();
   });
 });

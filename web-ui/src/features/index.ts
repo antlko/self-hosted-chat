@@ -6,3 +6,6 @@ import './transfer';
 import './notifications';
 import './wallpaper';
 import './pins';
+import './cards';
+import './cards/ui/entry';
+import './colors';

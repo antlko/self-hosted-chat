@@ -1,0 +1,23 @@
+/* Composer extension points (ui/extensions.ts): the takeover sheet replaces the pill in place. */
+.composer .composer-form[hidden] {
+  display: none;
+}
+.composer .takeover {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 46px;
+  max-block-size: calc(var(--vvh, 100dvh) * 0.6); /* --vvh follows the visual viewport (app/viewport.ts): the keyboard shrinks it */
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  border-radius: 24px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+  animation: takeover-in var(--dur-fast) var(--ease-out) backwards;
+  transform-origin: bottom center;
+}
+@keyframes takeover-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+}

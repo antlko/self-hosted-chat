@@ -17,3 +17,4 @@ composerRight.register('media.mic', 10, Mic);
 bubbleKinds.register('photo', lazyBubble('photo', () => import('./PhotoBubble').then((m) => m.PhotoBubble), PhotoPlaceholder));
 bubbleKinds.register('file', lazyBubble('file', () => import('./FileBubble').then((m) => m.FileBubble), () => <Fixed h={48} />));
 bubbleKinds.register('voice', lazyBubble('voice', () => import('./VoiceBubble').then((m) => m.VoiceBubble), () => <Fixed h={62} />));
+bubbleKinds.register('vnote', lazyBubble('vnote', () => import('./VnoteBubble').then((m) => m.VnoteBubble), () => <Fixed h={240} />));

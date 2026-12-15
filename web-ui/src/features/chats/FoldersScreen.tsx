@@ -1,19 +1,23 @@
 import { useState } from 'preact/hooks';
 import { chats, engine, folderState } from '../../app/state';
 import { toast } from '../../app/toast';
-import { EngineError, MAX_FOLDERS, MAX_FOLDER_NAME, type ChatFolder } from '../../engine';
+import { EngineError, MAX_FOLDERS, MAX_FOLDER_NAME, folderIncludes, type ChatFolder } from '../../engine';
 import { lang } from '../../i18n';
 import { IconChevron } from '../../ui/Icons';
 import { Screen } from '../../ui/Screen';
 import '../settings/settings.css';
 import { fs } from './foldersStrings';
 import { mainChats } from './archive';
+import { tabIds } from './folders';
 
 const fail = (e: unknown): void => toast(e instanceof EngineError && e.code === 'BAD_ARGUMENT' ? fs('nameBad') : fs('errFailed'));
 
 function Picker({ folder, done }: { folder: ChatFolder; done: () => void }) {
   const list = mainChats.value;
   const [sel, setSel] = useState(() => new Set(folder.chatIds));
+  const [direct, setDirect] = useState(folder.direct);
+  const [groups, setGroups] = useState(folder.groups);
+  const auto = (c: { chatId: string; kind: string }) => folderIncludes({ chatIds: [], direct, groups }, c);
   const toggle = (id: string) => {
     const n = new Set(sel);
     if (!n.delete(id)) n.add(id);
@@ -23,13 +27,29 @@ function Picker({ folder, done }: { folder: ChatFolder; done: () => void }) {
     // keep chats the picker cannot show (archived ones that were chosen earlier)
     const shown = new Set(list.map((c) => c.chatId));
     const keep = folder.chatIds.filter((id) => !shown.has(id));
-    engine.setChatFolderChats(folder.id, [...keep, ...list.filter((c) => sel.has(c.chatId)).map((c) => c.chatId)]).then(done, () => toast(fs('errFailed')));
+    engine
+      .setChatFolderChats(folder.id, [...keep, ...list.filter((c) => sel.has(c.chatId)).map((c) => c.chatId)])
+      .then(() => engine.setChatFolderFilters(folder.id, { direct, groups }))
+      .then(done, () => toast(fs('errFailed')));
   };
   return (
     <section class="folder-picker">
       <h4 class="section">
         {fs('pickTitle')}: <bdi>{folder.name}</bdi>
       </h4>
+      <fieldset class="folder-auto">
+        <legend class="field-label">{fs('autoTitle')}</legend>
+        <label class="pick-row">
+          <input type="checkbox" data-testid="folder-direct" checked={direct} onChange={() => setDirect(!direct)} />
+          <span>{fs('autoDirect')}</span>
+        </label>
+        <label class="pick-row">
+          <input type="checkbox" data-testid="folder-groups" checked={groups} onChange={() => setGroups(!groups)} />
+          <span>{fs('autoGroups')}</span>
+        </label>
+        <p class="muted small-note">{fs('autoHint')}</p>
+      </fieldset>
+      <h4 class="section">{fs('pickExtra')}</h4>
       {list.length === 0 ? (
         <p class="muted" role="status">
           {fs('pickEmpty')}
@@ -38,8 +58,8 @@ function Picker({ folder, done }: { folder: ChatFolder; done: () => void }) {
         <ul class="pick-list">
           {list.map((c) => (
             <li key={c.chatId}>
-              <label class="pick-row">
-                <input type="checkbox" checked={sel.has(c.chatId)} onChange={() => toggle(c.chatId)} />
+              <label class={`pick-row${auto(c) ? ' auto' : ''}`}>
+                <input type="checkbox" checked={sel.has(c.chatId) || auto(c)} disabled={auto(c)} onChange={() => toggle(c.chatId)} />
                 <bdi>{c.title ?? ''}</bdi>
               </label>
             </li>
@@ -58,16 +78,38 @@ function Picker({ folder, done }: { folder: ChatFolder; done: () => void }) {
   );
 }
 
+/** Moves the tab at position `i` (the built-in "All" tab counts) one place; persisted on this device. */
+function moveTab(i: number, d: -1 | 1): void {
+  const o = [...tabIds.value];
+  [o[i], o[i + d]] = [o[i + d]!, o[i]!];
+  engine.reorderChatTabs(o).catch(() => toast(fs('errFailed')));
+}
+
+/** The built-in "All" tab: cannot be renamed or deleted, but can sit anywhere among the tabs. */
+function AllRow({ i, n }: { i: number; n: number }) {
+  return (
+    <li class="folder-item folder-all" data-testid="folder-all">
+      <div class="folder-all-head">
+        <strong>{fs('tabAll')}</strong>
+        <span class="muted">{fs('allHint')}</span>
+      </div>
+      <div class="folder-actions">
+        <button type="button" class="icon-btn" aria-label={fs('up')} title={fs('up')} disabled={i === 0} onClick={() => moveTab(i, -1)}>
+          <IconChevron class="icon-up" />
+        </button>
+        <button type="button" class="icon-btn" aria-label={fs('down')} title={fs('down')} disabled={i === n - 1} onClick={() => moveTab(i, 1)}>
+          <IconChevron class="icon-down" />
+        </button>
+      </div>
+    </li>
+  );
+}
+
 function FolderRow({ f, i, n }: { f: ChatFolder; i: number; n: number }) {
   const [name, setName] = useState(f.name);
   const [confirm, setConfirm] = useState(false);
   const [picking, setPicking] = useState(false);
-  const all = folderState.value.folders.map((x) => x.id);
-  const move = (d: -1 | 1) => {
-    const o = [...all];
-    [o[i], o[i + d]] = [o[i + d]!, o[i]!];
-    engine.reorderChatFolders(o).catch(() => toast(fs('errFailed')));
-  };
+  const move = (d: -1 | 1) => moveTab(i, d);
   if (picking) return <Picker folder={f} done={() => setPicking(false)} />;
   const dirty = name.trim() !== f.name && name.trim().length > 0;
   return (
@@ -144,9 +186,10 @@ export function FoldersScreen() {
           </p>
         ) : (
           <ul class="folder-list">
-            {folders.map((f, i) => (
-              <FolderRow key={f.id} f={f} i={i} n={folders.length} />
-            ))}
+            {tabIds.value.map((id, i, all) => {
+              const f = folders.find((x) => x.id === id);
+              return f ? <FolderRow key={id} f={f} i={i} n={all.length} /> : <AllRow key="all" i={i} n={all.length} />;
+            })}
           </ul>
         )}
       </div>

@@ -301,7 +301,18 @@
   font: inherit;
   font-size: 14px;
   font-weight: 600;
+  line-height: 1.2;
+  padding-inline: 2px;
+  min-inline-size: 0;
+  /* the segments are equal and fixed in number: long words (ru / uk) shrink the type instead of breaking */
+  overflow-wrap: normal;
+  word-break: normal;
   transition: color var(--dur-fast);
+}
+@media (max-width: 380px) {
+  .sseg button {
+    font-size: 13px;
+  }
 }
 .sseg button.on {
   color: var(--text);

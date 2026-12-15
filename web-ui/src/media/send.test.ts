@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
-import { decodeBody, encodeBody, type FileBody, type PhotoBody, type VoiceBody } from '../engine/body';
+import { decodeBody, encodeBody, type FileBody, type PhotoBody, type VnoteBody, type VoiceBody } from '../engine/body';
 import { runLockCleanup } from '../app/lockCleanup';
 import { MediaCache } from './cache';
 import { Sender } from './send';
@@ -152,5 +152,18 @@ describe('send orchestration', () => {
     u.sender.photos('c1', [photo(100)]);
     await until(() => u.enq.mock.calls.length === 1 && sendViews.value.length === 0);
     expect(u.cache.size).toBe(1);
+  });
+
+  it('a round video uploads as one blob and becomes ONE valid vnote message (thumb, duration, side, extras) the receiver accepts', async () => {
+    const t = setup();
+    const reply = { id: '00000000-0000-4000-8000-0000000000aa', from: 'u' + 'a'.repeat(20), seq: 2 };
+    t.sender.vnote('c1', { blob: new Blob([new Uint8Array(4000)]), mime: 'video/webm;codecs=vp8,opus', duration: 7.26, side: 480, thumb: 'AAAA' }, { reply });
+    expect(sendViews.value[0]).toMatchObject({ kind: 'vnote', thumb: 'AAAA', count: 1 });
+    await until(() => t.enq.mock.calls.length === 1);
+    const body = t.enq.mock.calls[0]![1] as VnoteBody;
+    expect(body).toMatchObject({ t: 'vnote', mime: 'video/webm;codecs=vp8,opus', size: 4000, duration: 7.3, side: 480, thumb: 'AAAA', reply });
+    expect(decodeBody(encodeBody(body))).toEqual(body);
+    await until(() => sendViews.value.length === 0);
+    expect(t.cache.size).toBe(1); // own round video plays without a re-download
   });
 });

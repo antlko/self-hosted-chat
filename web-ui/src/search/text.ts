@@ -11,8 +11,20 @@ export function textOfBody(body: unknown): string | null {
   if ((b.t === 'photo' || b.t === 'file') && (typeof b.caption === 'string' || typeof b.name === 'string')) {
     return [typeof b.name === 'string' ? b.name : '', typeof b.caption === 'string' ? b.caption : ''].filter(Boolean).join(' ');
   }
+  // cards (ADR-015): what the sender wrote; later `set` / `add` edits are not re-indexed. vnote and the hidden event rows have no text.
+  const strs = (x: unknown): string[] => (Array.isArray(x) ? x.filter((y): y is string => typeof y === 'string') : []);
+  const c = body as { title?: unknown; items?: unknown; q?: unknown; opts?: unknown; md?: unknown };
+  if (b.t === 'todo' && Array.isArray(c.items)) {
+    const items = (c.items as unknown[]).map((i) => (i && typeof i === 'object' && typeof (i as { text?: unknown }).text === 'string' ? (i as { text: string }).text : ''));
+    return [typeof c.title === 'string' ? c.title : '', ...items].filter(Boolean).join(' ');
+  }
+  if (b.t === 'poll' && typeof c.q === 'string') return [c.q, ...strs(c.opts)].join(' ');
+  if (b.t === 'article' && typeof c.title === 'string' && typeof c.md === 'string') return `${c.title} ${c.md.slice(0, ARTICLE_INDEX_CHARS)}`;
   return null;
 }
+
+/** Characters of an article body that are indexed (ADR-015). */
+export const ARTICLE_INDEX_CHARS = 20000;
 
 export type Matcher = (term: string) => boolean;
 

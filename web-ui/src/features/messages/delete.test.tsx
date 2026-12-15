@@ -106,7 +106,7 @@ describe('message actions menu', () => {
     expect(below.left).toBe(100);
     const above = await tapAt(rectOf(560, 700), true);
     expect(above.top + H).toBeLessThanOrEqual(560); // no room below: above the bubble
-    expect(above.left).toBe(400 - 264); // own messages: right edges line up
+    expect(above.left).toBe(400 - 248); // own messages: right edges line up
   });
 
   it('a tap on a link, the quote, or any control inside the bubble keeps its own meaning and opens no menu', () => {

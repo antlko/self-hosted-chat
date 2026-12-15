@@ -14,10 +14,13 @@ import { canAct, closeMenu, menu } from './actions';
 import { type Item, buildItems } from './grouping';
 import { registerJumper } from './reply';
 import { picker } from './reactions';
+import { GroupPhotoNote } from './GroupPhotoNote';
 import { ms } from './strings';
 import { clearSelection, isSelecting, justStarted, pruneSelection, toggleSelect } from './selection';
 
 const loadPinNote = () => import('../pins/PinNote');
+const loadReactionPicker = () => import('./ReactionPicker');
+const loadMenuHost = () => import('./menuHost');
 const loadNote = () => import('../wallpaper/Note'); // one function: Lazy caches the chunk per `load`, so rows re-mounted by scrolling render at once
 
 const PAGE = 40;
@@ -344,6 +347,7 @@ export function MessageList({ chat, apiRef, active = true }: { chat: ChatSummary
           if (it.t === 'date') return <div class="date"><span>{dayLabel(it.ts)}</span></div>;
           if (it.t === 'unread') return <div class="unread-div"><span>{t('msg.new')}</span></div>;
           if (it.msg.kind === 'pin') return <Lazy load={loadPinNote} pick={(m) => m.PinNote} msg={it.msg} />;
+          if (it.msg.kind === 'gphoto') return <GroupPhotoNote msg={it.msg} />;
           if (it.msg.kind === 'wallpaper') return <Lazy load={loadNote} pick={(m) => m.WallpaperNote} msg={it.msg} />;
           const sender = chat.kind === 'group' && it.first && !it.msg.outgoing ? names.get(it.msg.senderUserId) || null : null;
           return <Bubble msg={it.msg} first={it.first} last={it.last} fresh={fresh.current.has(it.key)} sender={sender} locale={lang.value} />;
@@ -355,8 +359,8 @@ export function MessageList({ chat, apiRef, active = true }: { chat: ChatSummary
           {chat.unread > 0 && <span class="badge">{chat.unread > 99 ? '99+' : chat.unread}</span>}
         </button>
       )}
-      {picker.value && <Lazy load={() => import('./ReactionPicker')} pick={(m) => m.ReactionPicker} />}
-      {menu.value && <Lazy load={() => import('./menuHost')} pick={(m) => m.MessageMenuHost} />}
+      {picker.value && <Lazy load={loadReactionPicker} pick={(m) => m.ReactionPicker} />}
+      {menu.value && <Lazy load={loadMenuHost} pick={(m) => m.MessageMenuHost} />}
       <div class="sr-only" role="status" aria-live="polite">
         {live}
       </div>

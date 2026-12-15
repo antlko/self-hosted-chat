@@ -21,7 +21,7 @@ import { ApiError, EngineError } from './errors';
 import { type ChatRecord, type ContactRecord, type MemberRecord, type StoreOp, type TrustLevel, del, put } from '../store/types';
 import { outgoingStatus } from '../sync/status';
 import type { Ctx } from './ctx';
-import type { MemberAddBody } from './body';
+import { type MemberAddBody, isValidAvatar } from './body';
 import { dec, enc } from './text';
 import type { ChatSummary, InvitePreview, MemberView, SafetyInfo } from './types';
 import { b64, hex, isUuid, randomBytes, unb64, unhex, uuidToBytes } from './util';
@@ -178,8 +178,8 @@ export class ChatService {
       state: chat.state,
       name: chat.name ?? null,
       title,
-      avatar: chat.kind === 'direct' ? others[0]?.avatar : undefined,
-      ...(chat.kind === 'direct' && others[0]?.avatarKey ? { avatarKey: others[0].avatarKey } : {}),
+      avatar: chat.kind === 'direct' ? others[0]?.avatar : chat.photo,
+      ...(chat.kind === 'direct' ? (others[0]?.avatarKey ? { avatarKey: others[0].avatarKey } : {}) : chat.photo ? { avatarKey: chat.photoKey ?? avatarKeyOf(chat.photo) } : {}),
       role: chat.role,
       unread: chat.unread,
       lastActivityTs: chat.lastActivityTs,
@@ -466,7 +466,7 @@ export class ChatService {
   }
 
   /** `member` frame. */
-  async onMemberFrame(f: { chatId: string; op: 'join' | 'leave' | 'removed' | 'promoted'; userId: string; deviceBundle?: WireBundle; joinProof?: string; invitedBy?: string }): Promise<void> {
+  async onMemberFrame(f: { chatId: string; op: 'join' | 'leave' | 'removed' | 'promoted' | 'demoted'; userId: string; deviceBundle?: WireBundle; joinProof?: string; invitedBy?: string }): Promise<void> {
     const c = this.c;
     const chat = c.chats.get(f.chatId);
     if (!chat) return;
@@ -501,19 +501,22 @@ export class ChatService {
       c.emitChats(f.chatId);
       return;
     }
-    if (f.op === 'promoted') {
+    if (f.op === 'promoted' || f.op === 'demoted') {
+      const role = f.op === 'promoted' ? ('admin' as const) : ('member' as const);
       await c.locks.run(f.chatId, async () => {
         const m = c.members.get(f.chatId)?.get(f.userId);
-        if (!m) return;
-        const nm = { ...m, role: 'admin' as const };
+        const cur = c.chats.get(f.chatId);
+        if (!m || !cur || m.left || m.role === role) return;
+        const nm = { ...m, role };
         const ops: StoreOp[] = [put('members', nm)];
+        let nc: ChatRecord | undefined;
         if (f.userId === self) {
-          const nc = { ...chat, role: 'admin' as const };
+          nc = { ...cur, role };
           ops.push(put('chats', nc));
-          c.chats.set(f.chatId, nc);
         }
         await c.apply(ops);
         c.members.get(f.chatId)!.set(f.userId, nm);
+        if (nc) c.chats.set(f.chatId, nc);
       });
       c.emitChats(f.chatId);
       return;
@@ -587,6 +590,20 @@ export class ChatService {
     } finally {
       this.leaving.delete(chatId);
     }
+  }
+
+  /** Group admin only: promote (`admin`) or demote (`member`) another active member. The local roles change when the server's `member` frame arrives (the caller gets it too). */
+  async setMemberRole(chatId: string, userId: string, role: 'admin' | 'member'): Promise<void> {
+    const c = this.c;
+    const chat = c.chats.get(chatId);
+    if (!chat) throw new EngineError('NOT_FOUND');
+    if (chat.state !== 'active') throw new EngineError('CHAT_CLOSED');
+    if (chat.kind !== 'group') throw new EngineError('NOT_GROUP');
+    if (chat.role !== 'admin') throw new EngineError('NOT_ADMIN');
+    const m = c.members.get(chatId)?.get(userId);
+    if (!m || m.left || userId === c.session.userId) throw new EngineError('NOT_FOUND', 'no such active member');
+    await this.rest(() => c.api.setMemberRole(chatId, userId, role));
+    await this.onMemberFrame({ chatId, op: role === 'admin' ? 'promoted' : 'demoted', userId }); // idempotent with the frame the server also pushes to us
   }
 
   async removeMember(chatId: string, userId: string): Promise<void> {
@@ -793,7 +810,15 @@ export class ChatService {
       await c.msgs.enqueueInternal(chatId, { v: 1, t: 'member_add', userId, deviceId: m.deviceId, fp, ...(others.length ? { others } : {}) });
     }
     if (chat.kind === 'group' && chat.name && how === 'proof') await c.msgs.enqueueInternal(chatId, { v: 1, t: 'meta', op: 'name', name: chat.name });
+    // The group photo is not in history a newcomer is served: an admin hands it over (the inviter, or else the admin with the smallest user id, so one copy per newcomer).
+    if (chat.kind === 'group' && chat.photo && chat.photoAt !== undefined && chat.role === 'admin' && (how === 'proof' || this.lowestAdmin(chatId) === c.session.userId)) {
+      await c.msgs.enqueueInternal(chatId, { v: 1, t: 'meta', op: 'photo', avatar: chat.photo, at: chat.photoAt });
+    }
     await c.msgs.sendProfile(chatId);
+  }
+
+  private lowestAdmin(chatId: string): string | undefined {
+    return this.c.activeMembers(chatId).filter((m) => m.role === 'admin').map((m) => m.userId).sort()[0];
   }
 
   private async saveEarly(): Promise<void> {
@@ -860,6 +885,46 @@ export class ChatService {
     if (ct.trust === 'awaiting' || ct.trust === 'rejected') await this.setContact({ ...ct, trust: 'unverified' });
     if (await this.trustInChat(chatId, userId)) await this.onAccepted(chatId, userId, 'tofu');
     c.emitChats(...this.chatsWithUser(userId));
+  }
+
+  /**
+   * Group photo (PROTOCOL.md 5h) from the AUTHENTICATED sender of a `gphoto` or `meta{op:"photo"}` message. Honoured only when the chat is a group,
+   * the sender is an ACTIVE member whose role is `admin` in OUR records (server-announced roles, as for the group name) and `at` is newer than the
+   * change we already hold (so a newcomer's re-sent photo never overrides a later change, and an old one never overrides a newer one).
+   * avatar '' = removed (kept as a dated tombstone: `photoAt` stays).
+   */
+  applyGroupPhoto(chatId: string, senderUserId: string, avatar: string, at: number): Promise<void> {
+    const c = this.c;
+    return c.locks.run(chatId, async () => {
+      const chat = c.chats.get(chatId);
+      const sender = c.members.get(chatId)?.get(senderUserId);
+      if (!chat || chat.kind !== 'group' || !sender || sender.left || sender.role !== 'admin' || senderUserId === c.session.userId) return;
+      if (at <= (chat.photoAt ?? -1)) return;
+      if (avatar !== '' && !isValidAvatar(avatar)) return;
+      await this.storePhoto(chat, avatar === '' ? undefined : avatar, at);
+    });
+  }
+
+  private async storePhoto(chat: ChatRecord, photo: string | undefined, at: number): Promise<void> {
+    const c = this.c;
+    const nc: ChatRecord = { ...chat, photo, photoKey: photo ? avatarKeyOf(photo) : undefined, photoAt: at };
+    await c.apply([put('chats', nc)]);
+    c.chats.set(chat.chatId, nc);
+    c.emitChats(chat.chatId);
+  }
+
+  /** Group admin only: set (`photo` = validated base64 JPEG) or remove (null) the group photo; every member sees it (a `gphoto` message). */
+  async setGroupPhoto(chatId: string, photo: string | null): Promise<void> {
+    const c = this.c;
+    const chat = c.chats.get(chatId);
+    if (!chat) throw new EngineError('NOT_FOUND');
+    if (chat.state !== 'active') throw new EngineError('CHAT_CLOSED');
+    if (chat.kind !== 'group') throw new EngineError('NOT_GROUP');
+    if (chat.role !== 'admin') throw new EngineError('NOT_ADMIN');
+    if (photo !== null && !isValidAvatar(photo)) throw new EngineError('BAD_ARGUMENT', 'not a valid photo');
+    const at = Math.max(c.now(), (chat.photoAt ?? 0) + 1);
+    // The outbox row and my own chat record change in ONE atomic write (chatPatch), so a crash never leaves one without the other.
+    await c.msgs.enqueue(chatId, { v: 1, t: 'gphoto', avatar: photo ?? '', at }, { chatPatch: { photo: photo ?? undefined, photoKey: photo ? avatarKeyOf(photo) : undefined, photoAt: at } });
   }
 
   applyMeta(chatId: string, senderUserId: string, name: string): Promise<void> {

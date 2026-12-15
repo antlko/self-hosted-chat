@@ -9,6 +9,7 @@ import { openSaveSink } from '../../media/filesink';
 import { classify, mediaLimits, refreshLimits, ttlHours } from '../../media/limits';
 import { IconAlert, IconCheck, IconDownload, IconFileKind, Ring } from './icons';
 import { fetchMediaBlob, streamMedia } from './net';
+import { cs } from '../cards/ui/strings';
 
 type St = { s: 'idle' | 'loading' | 'done' | 'error' | 'expired'; p: number; err?: string };
 /** From this size a file is written to disk as it arrives instead of being collected in memory first. */
@@ -64,7 +65,18 @@ export function FileBubble({ msg }: { msg: MessageView }) {
   };
 
   const note = expired ? t('media.bigExpired', { h: String(ttlHours(lim)) }) : st.s === 'error' && st.err === 'unsupported' ? t('media.cantSaveBig') : big ? t('media.bigKept', { h: String(ttlHours(lim)) }) : '';
-  return (
+  const isMd = /\.(md|markdown)$/i.test(name) && b.size <= 60_000 && !expired;
+  const openArticle = async () => {
+    try {
+      const blob = await fetchMediaBlob(b, {});
+      const md = (await blob.text()).slice(0, 50_000);
+      const { openReader } = await import('../article/ArticleBubble');
+      await openReader(name.replace(/\.(md|markdown)$/i, ''), md, `file:${msg.chatId}:${msg.senderUserId}:${msg.clientMsgId}`);
+    } catch {
+      setSt({ s: 'error', p: 0 });
+    }
+  };
+  const main = (
     <button type="button" class={`fb st-${expired ? 'expired' : st.s}`} onClick={() => void tap()} aria-label={`${name}, ${formatBytes(b.size, currentLang())}`}>
       <span class="fb-icon">
         {st.s === 'loading' && <Ring value={st.p} size={48} />}
@@ -81,5 +93,15 @@ export function FileBubble({ msg }: { msg: MessageView }) {
         {st.s === 'idle' && <IconDownload />}
       </span>
     </button>
+  );
+  return isMd ? (
+    <span class="fb-wrap">
+      {main}
+      <button type="button" class="fb-art" onClick={() => void openArticle()}>
+        {cs('artOpenAs')}
+      </button>
+    </span>
+  ) : (
+    main
   );
 }

@@ -12,7 +12,10 @@
     "typecheck": "tsc --noEmit",
     "test:integration": "vitest run --config src/engine/integration/vitest.config.ts",
     "check:bundle": "node scripts/check-bundle.mjs dist",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "t:fast": "node scripts/t-fast.mjs",
+    "t:file": "vitest run",
+    "e2e:fast": "node scripts/e2e-fast.mjs"
   },
   "dependencies": {
     "@preact/signals": "^2.11.4",

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { sanitizeFileName, fileKind, formatBytes, formatDuration } from './filename';
 import { Sha256, sha256 } from './sha256';
-import { CANCEL_PX, LOCK_PX, MAX_VOICE_SEC, TAP_MS, VOICE_BITRATE, VoiceRecorder, baseMime, bucketize, idle, pickMime, step, type Gesture, type GEvent, type RecorderDeps } from './voice';
+import { CANCEL_PX, HOLD_MS, LOCK_PX, MAX_VOICE_SEC, STOP_WAIT_MS, TAP_MOVE_PX, stopWaitMs, VOICE_BITRATE, VoiceRecorder, baseMime, bucketize, idle, pickMime, step, type Gesture, type GEvent, type RecorderDeps } from './voice';
 
 describe('recorder format selection', () => {
   const only = (...ok: string[]) => (t: string) => ok.includes(t);
@@ -44,7 +44,13 @@ class FakeRecorder {
   onerror: (() => void) | null = null;
   constructor(public stream: FakeStream, public opts: { mimeType?: string; audioBitsPerSecond?: number }) { this.mimeType = opts.mimeType ?? ''; FakeRecorder.instances.push(this); }
   start() { this.state = 'recording'; }
-  stop() { this.state = 'inactive'; this.ondataavailable?.({ data: new Blob([new Uint8Array(3000)]) }); this.onstop?.(); }
+  stop() {
+    this.state = 'inactive'; // per spec the state flips now; the last data and `stop` arrive LATER
+    setTimeout(() => {
+      this.ondataavailable?.({ data: new Blob([new Uint8Array(3000)]) });
+      this.onstop?.();
+    }, 0);
+  }
 }
 class FakeAudioContext {
   static last: FakeAudioContext;
@@ -144,9 +150,12 @@ describe('VoiceRecorder (mock MediaRecorder)', () => {
     m.advance(3000);
     m.stream.tracks[0]!.onended!();
     expect(ended).toHaveBeenCalledWith('interrupted');
-    expect(m.stream.tracks[0]!.stopped).toBe(true);
+    // onEnded handlers call finish() right away, while the recorder's last data is still on the way (state is already 'inactive')
     const out = await r.finish();
+    expect(out).not.toBeNull(); // regression: the second stop used to settle an EMPTY blob and lose the take
+    expect(out!.blob.size).toBe(3000);
     expect(out?.duration).toBeCloseTo(3, 0);
+    expect(m.stream.tracks[0]!.stopped).toBe(true);
     expect(ended).toHaveBeenCalledTimes(1);
   });
 
@@ -172,7 +181,11 @@ describe('VoiceRecorder (mock MediaRecorder)', () => {
       m.advance(MAX_VOICE_SEC * 1000 + 5000);
       vi.advanceTimersByTime(MAX_VOICE_SEC * 1000 + 100);
       expect(ended).toHaveBeenCalledWith('limit');
-      const out = await r.finish();
+      const p = r.finish();
+      vi.advanceTimersByTime(10); // the recorder's final data event
+      const out = await p;
+      expect(out).not.toBeNull(); // regression: the limit used to lose the take
+      expect(out!.blob.size).toBe(3000);
       expect(out!.duration).toBeLessThanOrEqual(MAX_VOICE_SEC);
       expect(m.stream.tracks[0]!.stopped).toBe(true);
     } finally {
@@ -190,6 +203,48 @@ describe('VoiceRecorder (mock MediaRecorder)', () => {
   });
 });
 
+describe('stop handshake', () => {
+  it('the watchdog wait grows with the take: 3 s + 100 ms per second, at most 15 s', () => {
+    expect(stopWaitMs(0)).toBe(STOP_WAIT_MS);
+    expect(stopWaitMs(60)).toBe(9000);
+    expect(stopWaitMs(900)).toBe(15_000);
+  });
+  it('a recorder that never fires onstop settles after the scaled wait with NO data (null), and every finish() caller is resolved', async () => {
+    vi.useFakeTimers();
+    try {
+      class Mute extends FakeRecorder {
+        stop() { this.state = 'inactive'; } // no dataavailable, no stop event
+      }
+      const m = mkDeps({ MediaRecorder: Mute as unknown as RecorderDeps['MediaRecorder'], setTimeout: (cb, ms) => setTimeout(cb, ms) as unknown as number, clearTimeout: (id) => clearTimeout(id), setInterval: (cb, ms) => setInterval(cb, ms) as unknown as number, clearInterval: (id) => clearInterval(id) });
+      const r = new VoiceRecorder(m.deps);
+      await r.start();
+      m.advance(30_000); // a 30 s take: wait 6 s
+      let a: unknown = 'pending';
+      let b: unknown = 'pending';
+      void r.finish().then((x) => (a = x));
+      void r.finish().then((x) => (b = x)); // a second caller during the same stop
+      vi.advanceTimersByTime(5900);
+      await Promise.resolve();
+      expect(a).toBe('pending');
+      vi.advanceTimersByTime(200);
+      await Promise.resolve();
+      expect([a, b]).toEqual([null, null]);
+      expect(m.stream.tracks[0]!.stopped).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+  it('two finish() calls during a normal stop both get the same take', async () => {
+    const m = mkDeps();
+    const r = new VoiceRecorder(m.deps);
+    await r.start();
+    m.advance(2000);
+    const [x, y] = await Promise.all([r.finish(), r.finish()]);
+    expect(x).not.toBeNull();
+    expect(y).toBe(x);
+  });
+});
+
 describe('gesture state machine', () => {
   const run = (events: GEvent[], start: Gesture = idle()) => {
     let g = start;
@@ -201,59 +256,83 @@ describe('gesture state machine', () => {
     }
     return { g, fx };
   };
-  it('hold: down -> ready -> release sends', () => {
-    const r = run([{ t: 'down', at: 0, x: 100, y: 100 }, { t: 'ready', at: 50 }, { t: 'move', x: 90, y: 100 }, { t: 'up', at: 2000 }]);
-    expect(r.fx).toEqual(['open', 'send']);
+  const down = (x = 100, y = 100, at = 0): GEvent => ({ t: 'down', at, x, y });
+  it('down only arms the hold timer: nothing is opened on the press', () => {
+    const r = run([down()]);
+    expect(r.fx).toEqual(['arm']);
+    expect(r.g.phase).toBe('press');
+  });
+  it('a quick release (< HOLD_MS, < TAP_MOVE_PX) is a tap that opens nothing', () => {
+    const r = run([down(), { t: 'move', x: 104, y: 103 }, { t: 'up', at: HOLD_MS - 1 }]);
+    expect(r.fx).toEqual(['arm', 'tap']);
+    expect(r.g.phase).toBe('idle');
+  });
+  it('moving 10 px or more before the hold drops the press (a drag is neither tap nor hold)', () => {
+    const r = run([down(), { t: 'move', x: 100 + TAP_MOVE_PX, y: 100 }, { t: 'hold' }, { t: 'up', at: 100 }]);
+    expect(r.fx).toEqual(['arm', 'abort']);
+    expect(r.g.phase).toBe('idle');
+  });
+  it('a late release (timer starved) after HOLD_MS is not a tap; pointercancel in the press aborts', () => {
+    expect(run([down(), { t: 'up', at: HOLD_MS + 5 }]).fx).toEqual(['arm', 'abort']);
+    expect(run([down(), { t: 'pointercancel' }]).fx).toEqual(['arm', 'abort']);
+  });
+  it('hold: the timer opens, ready, release sends', () => {
+    const r = run([down(), { t: 'hold' }, { t: 'ready', at: 300 }, { t: 'move', x: 90, y: 100 }, { t: 'up', at: 2000 }]);
+    expect(r.fx).toEqual(['arm', 'open', 'send']);
     expect(r.g.phase).toBe('idle');
   });
   it('slide left past the threshold cancels; a partial slide does not', () => {
-    let r = run([{ t: 'down', at: 0, x: 200, y: 100 }, { t: 'ready', at: 50 }, { t: 'move', x: 200 - CANCEL_PX / 2, y: 100 }]);
+    const open = [down(200, 100), { t: 'hold' } as GEvent, { t: 'ready', at: 300 } as GEvent];
+    let r = run([...open, { t: 'move', x: 200 - CANCEL_PX / 2, y: 100 }]);
     expect(r.g.cancel).toBeCloseTo(0.5);
-    r = run([{ t: 'down', at: 0, x: 200, y: 100 }, { t: 'ready', at: 50 }, { t: 'move', x: 200 - CANCEL_PX, y: 100 }]);
-    expect(r.fx).toEqual(['open', 'cancel']);
+    r = run([...open, { t: 'move', x: 200 - CANCEL_PX, y: 100 }]);
+    expect(r.fx).toEqual(['arm', 'open', 'cancel']);
     expect(r.g.phase).toBe('idle');
     // slide back before releasing: recording continues
-    r = run([{ t: 'down', at: 0, x: 200, y: 100 }, { t: 'ready', at: 50 }, { t: 'move', x: 150, y: 100 }, { t: 'move', x: 200, y: 100 }, { t: 'up', at: 3000 }]);
-    expect(r.fx).toEqual(['open', 'send']);
+    r = run([...open, { t: 'move', x: 150, y: 100 }, { t: 'move', x: 200, y: 100 }, { t: 'up', at: 3000 }]);
+    expect(r.fx).toEqual(['arm', 'open', 'send']);
   });
-  it('slide up locks', () => {
-    const r = run([{ t: 'down', at: 0, x: 100, y: 200 }, { t: 'ready', at: 50 }, { t: 'move', x: 100, y: 200 - LOCK_PX }, { t: 'up', at: 3000 }]);
+  it('slide up locks (release afterwards keeps recording)', () => {
+    const r = run([down(100, 200), { t: 'hold' }, { t: 'ready', at: 300 }, { t: 'move', x: 100, y: 200 - LOCK_PX }, { t: 'up', at: 3000 }]);
     expect(r.g.phase).toBe('locked');
-    expect(r.fx).toEqual(['open']);
-  });
-  it('tap locks (quick release), then send / trash buttons decide', () => {
-    let r = run([{ t: 'down', at: 0, x: 0, y: 0 }, { t: 'ready', at: 40 }, { t: 'up', at: TAP_MS - 50 }]);
-    expect(r.g.phase).toBe('locked');
+    expect(r.fx).toEqual(['arm', 'open']);
     expect(run([{ t: 'send' }], r.g).fx).toEqual(['send']);
     expect(run([{ t: 'trash' }], r.g).fx).toEqual(['cancel']);
-    // released BEFORE the mic opened (slow getUserMedia), still a tap
-    r = run([{ t: 'down', at: 0, x: 0, y: 0 }, { t: 'up', at: 100 }, { t: 'ready', at: 300 }]);
-    expect(r.g.phase).toBe('locked');
-    // long press released before the mic opened: nothing is recorded
-    r = run([{ t: 'down', at: 0, x: 0, y: 0 }, { t: 'up', at: 1200 }, { t: 'ready', at: 1300 }]);
+  });
+  it('released while the device was still opening: nothing was recorded', () => {
+    const r = run([down(), { t: 'hold' }, { t: 'up', at: 400 }, { t: 'ready', at: 600 }]);
     expect(r.g.phase).toBe('idle');
-    expect(r.fx).toEqual(['open', 'discard']);
+    expect(r.fx).toEqual(['arm', 'open', 'discard']);
   });
   it('a permission prompt that swallowed the pointerup does not leave the user stuck in hold', () => {
-    const r = run([{ t: 'down', at: 0, x: 0, y: 0 }, { t: 'ready', at: 3500 }]);
-    expect(r.g.phase).toBe('locked');
-    // a merely slow microphone open (600 ms) with the finger still down stays a normal hold
-    expect(run([{ t: 'down', at: 0, x: 0, y: 0 }, { t: 'ready', at: 600 }]).g.phase).toBe('hold');
+    expect(run([down(), { t: 'hold' }, { t: 'ready', at: 3500 }]).g.phase).toBe('locked');
+    // a merely slow device open (600 ms) with the finger still down stays a normal hold
+    expect(run([down(), { t: 'hold' }, { t: 'ready', at: 600 }]).g.phase).toBe('hold');
+    // the system cancelled the pointer while the device opened (prompt): keep the recording for review instead of losing it
+    expect(run([down(), { t: 'hold' }, { t: 'pointercancel' }, { t: 'ready', at: 700 }]).g.phase).toBe('locked');
   });
   it('pointercancel while holding keeps the recording (locked); failure resets', () => {
-    expect(run([{ t: 'down', at: 0, x: 0, y: 0 }, { t: 'ready', at: 40 }, { t: 'pointercancel' }]).g.phase).toBe('locked');
-    const r = run([{ t: 'down', at: 0, x: 0, y: 0 }, { t: 'failed' }]);
+    expect(run([down(), { t: 'hold' }, { t: 'ready', at: 300 }, { t: 'pointercancel' }]).g.phase).toBe('locked');
+    const r = run([down(), { t: 'hold' }, { t: 'failed' }]);
     expect(r.g.phase).toBe('idle');
-    expect(r.fx).toEqual(['open', 'discard']);
+    expect(r.fx).toEqual(['arm', 'open', 'discard']);
+  });
+  it('keyboard: quick Space press is a tap; held Space starts a LOCKED recording whatever happens to the key', () => {
+    const kd: GEvent = { t: 'down', at: 0, x: 0, y: 0, kbd: true };
+    expect(run([kd, { t: 'up', at: 100 }]).fx).toEqual(['arm', 'tap']);
+    const r = run([kd, { t: 'move', x: 500, y: 500 }, { t: 'hold' }, { t: 'up', at: 400 }, { t: 'ready', at: 500 }]); // released while the camera opened
+    expect(r.g.phase).toBe('locked');
+    expect(r.fx).toEqual(['arm', 'open']);
+    expect(run([kd, { t: 'hold' }, { t: 'ready', at: 500 }, { t: 'up', at: 900 }]).g.phase).toBe('locked');
   });
   it('interruption moves recording phases to review (send/trash still available)', () => {
-    const r = run([{ t: 'down', at: 0, x: 0, y: 0 }, { t: 'ready', at: 40 }, { t: 'up', at: 100 }, { t: 'ended' }]);
+    const r = run([down(), { t: 'hold' }, { t: 'ready', at: 300 }, { t: 'pointercancel' }, { t: 'ended' }]);
     expect(r.g.phase).toBe('review');
     expect(run([{ t: 'send' }], r.g).fx).toEqual(['send']);
   });
   it('ignores a second down while busy', () => {
-    const r = run([{ t: 'down', at: 0, x: 0, y: 0 }, { t: 'down', at: 5, x: 0, y: 0 }]);
-    expect(r.fx).toEqual(['open']);
+    const r = run([down(), down()]);
+    expect(r.fx).toEqual(['arm']);
   });
 });
 

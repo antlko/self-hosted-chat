@@ -6,7 +6,7 @@ import { put } from '../store/types';
 import { Engine } from './engine';
 import { EngineError } from './errors';
 import { FakeBackend } from './fake-backend.test-util';
-import { MAX_PINS } from './folders';
+import { MAX_PINS, folderIncludes, tabOrder } from './folders';
 
 vi.setConfig({ testTimeout: 30_000 });
 
@@ -119,7 +119,7 @@ describe('pinned chats and folders (engine)', () => {
     const stored = await s.e.internals.ctx.store.getSetting<{ pins: string[]; folders: { name: string }[] }>('chatFolders');
     expect(stored!.folders[0]!.name).toBe('Keep');
     await s.restart();
-    expect(s.e.getChatFolders()).toEqual({ pins: [s.ids[2]], folders: [{ id: f, name: 'Keep', chatIds: [s.ids[0], s.ids[1]], pins: [s.ids[1]] }] });
+    expect(s.e.getChatFolders()).toEqual({ pins: [s.ids[2]], folders: [{ id: f, name: 'Keep', chatIds: [s.ids[0], s.ids[1]], pins: [s.ids[1]], direct: false, groups: false }], allIndex: 0 });
     await s.e.stop();
   });
 
@@ -135,7 +135,82 @@ describe('pinned chats and folders (engine)', () => {
     // simulate a crash between the erase and the prune: stale ids in the store
     await s.e.internals.ctx.apply([put('settings', { key: 'chatFolders', value: { pins: [a, b, 'ghost'], folders: [{ id: f, name: 'F', chatIds: [a, b, 'ghost'], pins: ['ghost', b] }] } })]);
     await s.restart();
-    expect(s.e.getChatFolders()).toEqual({ pins: [b], folders: [{ id: f, name: 'F', chatIds: [b], pins: [b] }] });
+    expect(s.e.getChatFolders()).toEqual({ pins: [b], folders: [{ id: f, name: 'F', chatIds: [b], pins: [b], direct: false, groups: false }], allIndex: 0 });
+    await s.e.stop();
+  });
+
+  it('migration: a record written before categories / the movable "All" tab keeps its behaviour (explicit chats only, "All" first)', async () => {
+    const s = await setup(3);
+    const [a, b] = s.ids as [string, string];
+    await s.e.internals.ctx.apply([put('settings', { key: 'chatFolders', value: { pins: [b], folders: [{ id: 'f-old', name: 'Old', chatIds: [a], pins: [a] }] } })]);
+    await s.restart();
+    expect(s.e.getChatFolders()).toEqual({ pins: [b], folders: [{ id: 'f-old', name: 'Old', chatIds: [a], pins: [a], direct: false, groups: false }], allIndex: 0 });
+    expect(folderIncludes(s.e.getChatFolders().folders[0]!, { chatId: b, kind: 'group' })).toBe(false); // no category: only the explicit chat
+    await s.e.stop();
+  });
+
+  it('categories: direct / groups are automatic, explicit chats are added on top (union), pins follow membership', async () => {
+    const s = await setup(2); // two groups
+    const d = await s.e.createChat('direct');
+    const f = await s.e.createChatFolder('Mixed', [d]);
+    const inF = (id: string) => folderIncludes(s.e.getChatFolders().folders[0]!, { chatId: id, kind: id === d ? 'direct' : 'group' });
+    expect([inF(d), inF(s.ids[0]!), inF(s.ids[1]!)]).toEqual([true, false, false]);
+    await s.e.setChatFolderFilters(f, { direct: false, groups: true });
+    expect([inF(d), inF(s.ids[0]!), inF(s.ids[1]!)]).toEqual([true, true, true]); // d stays through the explicit choice
+    await s.e.pinChat(s.ids[0]!, f); // a group: belongs through the category, not in chatIds
+    expect(s.e.getChatFolders().folders[0]!.pins).toEqual([s.ids[0]]);
+    await s.e.setChatFolderFilters(f, { direct: false, groups: false });
+    expect(s.e.getChatFolders().folders[0]!.pins).toEqual([]); // no longer in the folder: the pin goes
+    expect(await code(s.e.pinChat(s.ids[0]!, f))).toBe('BAD_ARGUMENT');
+    await s.e.setChatFolderFilters(f, { direct: true, groups: false });
+    expect(await code(s.e.pinChat(d, f))).toBe('ok');
+    await s.restart();
+    expect(s.e.getChatFolders().folders[0]).toMatchObject({ direct: true, groups: false, pins: [d] }); // persisted
+    expect(await code(s.e.setChatFolderFilters('nope', { direct: true, groups: true }))).toBe('NOT_FOUND');
+    await s.e.stop();
+  });
+
+  it('pinned chats can be reordered, per tab; the order persists; unknown ids are ignored, missing ones keep their place after', async () => {
+    const s = await setup(4);
+    const [a, b, c, d] = s.ids as [string, string, string, string];
+    const f = await s.e.createChatFolder('F', [a, b, c]);
+    for (const id of [a, b, c]) await s.e.pinChat(id); // pins: c b a (newest first)
+    await s.e.pinChat(a, f);
+    await s.e.pinChat(b, f);
+    expect(s.e.getChatFolders().pins).toEqual([c, b, a]);
+    await s.e.reorderPinnedChats([a, 'ghost', c, b]);
+    expect(s.e.getChatFolders().pins).toEqual([a, c, b]);
+    expect(s.e.getChatFolders().folders[0]!.pins).toEqual([b, a]); // the folder's own order is untouched
+    await s.e.reorderPinnedChats([a, b], f);
+    expect(s.e.getChatFolders().folders[0]!.pins).toEqual([a, b]);
+    await s.e.reorderPinnedChats([b]); // c, a not mentioned: after b, in their old relative order
+    expect(s.e.getChatFolders().pins).toEqual([b, a, c]);
+    const seen: string[] = [];
+    s.e.events.on('chatFolders', () => seen.push('f'));
+    await s.e.reorderPinnedChats([b, a, c]); // no change: nothing stored, nothing emitted
+    expect(seen).toEqual([]);
+    await s.restart();
+    expect(s.e.getChatFolders().pins).toEqual([b, a, c]);
+    expect(await code(s.e.reorderPinnedChats([a], 'nope'))).toBe('NOT_FOUND');
+    void d;
+    await s.e.stop();
+  });
+
+  it('the "All" tab moves among the tabs; persists; deleting a folder before it keeps its place; default is first', async () => {
+    const s = await setup(1);
+    const f1 = await s.e.createChatFolder('One');
+    const f2 = await s.e.createChatFolder('Two');
+    expect(tabOrder(s.e.getChatFolders())).toEqual(['all', f1, f2]);
+    await s.e.reorderChatTabs([f1, f2, 'all']);
+    expect(tabOrder(s.e.getChatFolders())).toEqual([f1, f2, 'all']);
+    await s.e.reorderChatTabs([f1, 'all', f2]);
+    expect(s.e.getChatFolders().allIndex).toBe(1);
+    await s.e.reorderChatTabs([f2, f1]); // "all" not mentioned: unchanged position index (clamped by tabOrder)
+    expect(tabOrder(s.e.getChatFolders())).toEqual([f2, 'all', f1]);
+    await s.restart();
+    expect(tabOrder(s.e.getChatFolders())).toEqual([f2, 'all', f1]);
+    await s.e.deleteChatFolder(f2); // "all" was behind it: it moves up with the others
+    expect(tabOrder(s.e.getChatFolders())).toEqual(['all', f1]);
     await s.e.stop();
   });
 });

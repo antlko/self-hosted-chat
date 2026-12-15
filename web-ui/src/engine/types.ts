@@ -155,9 +155,9 @@ export interface ChatSummary {
   name: string | null;
   /** Display title: group name, else peer name(s) from `profile` messages; null when still unknown. */
   title: string | null;
-  /** Direct chats: the peer's profile photo (same format as MemberView.avatar). Groups: always undefined (initials). */
+  /** Direct chats: the peer's profile photo (same format as MemberView.avatar). Groups: the group photo an admin set (or undefined = initials). */
   avatar?: string;
-  /** `MemberView.avatarKey` of that peer. */
+  /** `MemberView.avatarKey` of that peer / of the group photo. */
   avatarKey?: string;
   role: 'admin' | 'member';
   unread: number;

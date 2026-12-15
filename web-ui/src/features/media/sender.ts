@@ -11,7 +11,7 @@ export function sender(): Sender {
   void refreshLimits();
   s ??= new Sender({
     makeJob: (p) => new UploadJob({ ...p, bigFrom: mediaLimits.peek().smallMax }, browserUploadDeps()),
-    enqueue: (chatId, body) => sendMedia(engine, chatId, body),
+    enqueue: (chatId, body) => (body.t === 'vnote' ? engine.sendVnote(chatId, body) : sendMedia(engine, chatId, body)),
     cache: mediaCache,
     uuid: () => crypto.randomUUID(),
   });

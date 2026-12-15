@@ -2,7 +2,7 @@
 .msg-menu {
   position: fixed;
   z-index: 40;
-  inline-size: 264px;
+  inline-size: 248px; /* the reaction pill; the action list is narrower (212 px) and hangs off the bubble's side */
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -28,10 +28,13 @@
     transform: scale(0.94);
   }
 }
-/* the action card (message menu) and the chat-row menu share one look */
+/* the action card (message menu) and the chat-row menu share one look: compact rows, no divider lines (spacing + hover / active background) */
 .msg-menu-list,
 .row-menu {
-  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
   overflow: hidden;
   border-radius: var(--r-lg);
   background: var(--menu-bg);
@@ -39,26 +42,28 @@
   backdrop-filter: var(--menu-blur, none);
   box-shadow: var(--elev-2), inset 0 0 0 1px var(--line);
 }
+.msg-menu-list {
+  inline-size: 212px;
+  align-self: flex-start;
+}
+.msg-menu.out .msg-menu-list {
+  align-self: flex-end;
+}
 .msg-menu-item {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 12px;
   inline-size: 100%;
-  min-block-size: 44px;
-  padding-inline: 16px;
+  min-block-size: 38px;
+  padding-inline: 10px;
   border: 0;
-  border-radius: 0;
+  border-radius: 10px;
   background: transparent;
   color: var(--danger);
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 500;
   text-align: start;
   transition: background-color var(--dur-xs), transform var(--dur-xs) var(--ease-std);
-}
-.msg-menu-item + .msg-menu-item,
-.msg-menu-item + .msg-menu-item-ph,
-.msg-menu-item-ph + .msg-menu-item {
-  border-block-start: 1px solid var(--line);
 }
 .msg-menu-item .icon {
   inline-size: 20px;
@@ -76,9 +81,9 @@
 .msg-menu-item-ph {
   display: flex;
   align-items: center;
-  gap: 14px;
-  min-block-size: 44px;
-  padding-inline: 16px;
+  gap: 12px;
+  min-block-size: 38px;
+  padding-inline: 10px;
 }
 .msg-menu-item-ph i {
   display: block;
@@ -93,25 +98,43 @@
 .msg-menu-item-ph i:last-child {
   inline-size: 72px;
 }
-/* mobile: a light scrim behind the menu (the message stays readable) */
-.msg-menu-scrim {
-  display: none;
+/* Menu scrim (message menu and chat-row menu): dims (and, unless low-effects, softly blurs) everything except the target, which stays in place:
+   the scrim is clipped with a rounded hole (inline clip-path from MenuScrim) at the target's rectangle. Only opacity animates. */
+:root {
+  --scrim-bg: rgba(0, 0, 0, 0.2);
+  --scrim-blur: blur(4px);
 }
-@media (max-width: 640px) {
-  .msg-menu-scrim {
-    display: block;
-    position: fixed;
-    inset: 0;
-    z-index: 39;
-    background: rgba(0, 0, 0, 0.18);
-    pointer-events: none;
+:root[data-theme='dark'] {
+  --scrim-bg: rgba(0, 0, 0, 0.34);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    --scrim-bg: rgba(0, 0, 0, 0.34);
   }
-  .msg-menu-scrim[data-phase='enter'] {
-    animation: msg-scrim-in 180ms linear backwards;
+}
+:root[data-lowfx] {
+  --scrim-blur: none;
+  --scrim-bg: rgba(0, 0, 0, 0.32);
+}
+@media (prefers-reduced-transparency: reduce) {
+  html:root {
+    --scrim-blur: none;
   }
-  .msg-menu-scrim[data-phase='exit'] {
-    animation: msg-scrim-out var(--dur-xs) linear forwards;
-  }
+}
+.menu-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  background: var(--scrim-bg);
+  -webkit-backdrop-filter: var(--scrim-blur);
+  backdrop-filter: var(--scrim-blur);
+  pointer-events: none;
+}
+.menu-scrim[data-phase='enter'] {
+  animation: msg-scrim-in 200ms linear backwards;
+}
+.menu-scrim[data-phase='exit'] {
+  animation: msg-scrim-out var(--dur-xs) linear forwards;
 }
 @keyframes msg-scrim-in {
   from {
@@ -125,14 +148,20 @@
 }
 .segmented {
   display: flex;
+  flex-wrap: wrap; /* options that do not fit on one line move to the next one instead of breaking their words */
   background: var(--input-bg);
   border-radius: 12px;
   padding: 3px;
   gap: 3px;
 }
 .segmented button {
-  flex: 1;
+  flex: 1 1 0;
+  min-inline-size: max-content;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
   min-block-size: 42px;
+  padding-inline: 10px;
   border: 0;
   border-radius: 10px;
   background: transparent;
@@ -175,6 +204,12 @@
   transform: scale(0.9);
 }
 .row-menu {
-  inline-size: 220px;
-  gap: 0;
+  inline-size: 216px;
+}
+/* chevrons used as up / down arrows ("Move up" / "Move down" of a pinned chat row) */
+.msg-menu-item .icon-up {
+  transform: rotate(-90deg);
+}
+.msg-menu-item .icon-down {
+  transform: rotate(90deg);
 }

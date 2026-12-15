@@ -24,7 +24,8 @@ import { TypingService } from './typing';
 import { OutboxMap } from './outbox-index';
 import { ProfileSync } from './profsync';
 import { MessageService } from './messages';
-import { type FwdInfo, type MessageBody, type ReplyRef, isValidAvatar, normalizeExtras } from './body';
+import { type FwdInfo, type MessageBody, type ReplyRef, type TodoItem, type VnoteBody, isValidAvatar, normalizeExtras } from './body';
+import { sendArticle, sendPoll, sendTodo, sendTodoOp, sendVnote, sendVote } from './cards';
 import type { MoveIn, MoveOut } from './move/types';
 import type { ChatSummary, ConnectionState, DeleteChatResult, DeleteResult, EngineEvents, EngineOptions, InviteLinkView, InvitePreview, MessagePage, MessageView, ReactionOutcome, SafetyInfo } from './types';
 import { type LockHandle, type LockProvider, defaultLocks, noLocks } from './locks';
@@ -964,6 +965,21 @@ export class Engine {
     this.guard();
     return this.ctx.folders.reorderFolders(folderIds);
   }
+  /** The automatic categories of a folder (every 1:1 chat / every group; union with the explicit choice). Pins that no longer belong to it are dropped. */
+  setChatFolderFilters(folderId: string, filters: { direct: boolean; groups: boolean }): Promise<void> {
+    this.guard();
+    return this.ctx.folders.setFolderFilters(folderId, filters);
+  }
+  /** Order of the tabs including the built-in "All" tab (id `'all'`); persisted (`allIndex`). */
+  reorderChatTabs(tabIds: string[]): Promise<void> {
+    this.guard();
+    return this.ctx.folders.reorderTabs(tabIds);
+  }
+  /** New display order of the pinned chats of a tab (`folderId` null/undefined = "All"); persisted on this device. */
+  reorderPinnedChats(chatIds: string[], folderId?: string | null): Promise<void> {
+    this.guard();
+    return this.ctx.folders.reorderPins(chatIds, folderId);
+  }
   /**
    * Erases a chat from THIS device (messages, outbox, drafts, keys, invite links, search entries, cached media) and remembers its id so the
    * server cannot bring it back. A closed chat is erased directly. An ACTIVE chat is left on the server first; if that fails
@@ -1001,6 +1017,18 @@ export class Engine {
   removeMember(chatId: string, userId: string): Promise<void> {
     this.guard();
     return this.ctx.chatsvc.removeMember(chatId, userId);
+  }
+
+  /** Group admin only: promote (`admin`) or demote (`member`) another active member. Throws NOT_ADMIN / NOT_GROUP / NOT_FOUND (no such active member) / ApiError from the server. */
+  setMemberRole(chatId: string, userId: string, role: 'admin' | 'member'): Promise<void> {
+    this.guard();
+    return this.ctx.chatsvc.setMemberRole(chatId, userId, role);
+  }
+
+  /** Group admin only: set (`photo` = raw base64 JPEG accepted by `isValidAvatar`) or remove (null) the group photo for every member. Read it back as `ChatSummary.avatar`. */
+  setGroupPhoto(chatId: string, photo: string | null): Promise<void> {
+    this.guard();
+    return this.ctx.chatsvc.setGroupPhoto(chatId, photo);
   }
 
   getSafetyNumber(userId: string): Promise<SafetyInfo> {
@@ -1218,6 +1246,47 @@ export class Engine {
   enqueueBody(chatId: string, body: MessageBody): Promise<string> {
     this.guard();
     return this.ctx.msgs.enqueue(chatId, body);
+  }
+
+  // ---- cards (ADR-015): checklist, poll, article, and their hidden event rows ---------------------------------------
+
+  /** Queues a checklist (`items` 1..50 with unique `[a-z0-9]{1,8}` ids, see `newItemId`). `fwd` is the forward header of a fresh unchecked copy. Invalid input: BAD_ARGUMENT, nothing queued. */
+  sendTodo(chatId: string, t: { title: string; items: TodoItem[]; shared: boolean }, opts?: { reply?: ReplyRef; fwd?: FwdInfo }): Promise<string> {
+    this.guard();
+    return sendTodo(this, chatId, t, opts);
+  }
+  /** Queues a checklist event (`check` / `add` / `set`); `id` = the checklist's clientMsgId, `from` its real author. Sent hidden (`h:1`). The feature layer chooses `at` and checks rights. */
+  sendTodoOp(chatId: string, op: Parameters<typeof sendTodoOp>[2]): Promise<string> {
+    this.guard();
+    return sendTodoOp(this, chatId, op);
+  }
+  /** Queues a poll (2..10 options). A poll carries `reply` only; passing `fwd` is BAD_ARGUMENT (polls are not forwardable). */
+  sendPoll(chatId: string, p: { q: string; opts: string[]; multi: boolean }, opts?: { reply?: ReplyRef }): Promise<string> {
+    this.guard();
+    return sendPoll(this, chatId, p, opts);
+  }
+  /** Queues a vote (`ch` = chosen option indexes, `[]` takes it back) or the poll author's `end: true`. Sent hidden (`h:1`). */
+  sendVote(chatId: string, v: Parameters<typeof sendVote>[2]): Promise<string> {
+    this.guard();
+    return sendVote(this, chatId, v);
+  }
+  /** Queues an article (markdown `md`, the whole body must stay under 60 000 bytes: MESSAGE_TOO_LARGE). */
+  sendArticle(chatId: string, a: { title: string; md: string }, opts?: { reply?: ReplyRef; fwd?: FwdInfo }): Promise<string> {
+    this.guard();
+    return sendArticle(this, chatId, a, opts);
+  }
+  /** Queues a round video message (ADR-015 / PROTOCOL 5l) for an already uploaded media blob: mp4/webm, <= 16 MiB, duration 0..90 s, side 96..720. Invalid body, `reply` or `fwd`: BAD_ARGUMENT, nothing queued. */
+  sendVnote(chatId: string, body: VnoteBody): Promise<string> {
+    this.guard();
+    return sendVnote(this, chatId, body);
+  }
+  /** One card event row (`todo_op` / `vote`) of a chat, still queued (`seq` null) or stored; null otherwise. Events are invisible to `findMessage` / `loadLatest`. */
+  findEvent(chatId: string, clientMsgId: string): Promise<MessageView | null> {
+    return this.ctx.msgs.findEvent(chatId, clientMsgId);
+  }
+  /** Stored card event rows with seq > `upTo`, ascending, reading at most `maxScan` rows newest -> oldest. `newest` is the next `upTo`; `capped` = older rows were skipped. */
+  scanEvents(chatId: string, upTo: number, maxScan: number): Promise<{ rows: (MessageView & { senderDevice: string })[]; newest: number; capped: boolean }> {
+    return this.ctx.msgs.scanEvents(chatId, upTo, maxScan);
   }
 
   /** Queues the (sealed) call-invite message of a 1:1 call. */

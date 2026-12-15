@@ -1,0 +1,450 @@
+/* Checklist / poll cards and editors (ADR-015). Logical properties; motion = transform + opacity only (ADR-014); reduced motion is handled globally. */
+
+/* ---- editor sheet (inside the composer takeover) ---- */
+.cd-sheet {
+  display: flex;
+  flex-direction: column;
+  min-block-size: 0;
+}
+.cd-head {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  background: var(--panel);
+}
+.cd-ico {
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  background: var(--tile-green);
+  color: #fff;
+}
+.cd-ico .icon {
+  inline-size: 18px;
+  block-size: 18px;
+}
+.cd-title {
+  flex: 1;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+.cd-body {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 14px 12px;
+}
+.cd-body[hidden] {
+  display: none;
+}
+.cd-title-in,
+.cd-in,
+.tc-add-in {
+  inline-size: 100%;
+  min-inline-size: 0;
+  border: 0;
+  border-block-end: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  padding: 9px 2px;
+  outline: none;
+  border-radius: 0;
+}
+.cd-title-in {
+  font-weight: 600;
+  font-size: 16px;
+}
+.cd-title-in:focus,
+.cd-in:focus,
+.tc-add-in:focus {
+  border-block-end-color: var(--accent);
+}
+.cd-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.cd-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.cd-bullet {
+  flex: none;
+  inline-size: 8px;
+  block-size: 8px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-2);
+}
+.cd-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 28px;
+  block-size: 28px;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  border-radius: 50%;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-xs);
+}
+.cd-row:hover .cd-x,
+.cd-row:focus-within .cd-x {
+  opacity: 1;
+}
+@media (hover: none) {
+  .cd-x {
+    opacity: 1;
+  }
+}
+.cd-x .icon {
+  inline-size: 16px;
+  block-size: 16px;
+}
+.cd-add {
+  align-self: flex-start;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 500;
+  padding: 8px 2px;
+  cursor: pointer;
+}
+.cd-add:disabled {
+  opacity: 0.4;
+}
+.cd-switch {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  inline-size: 100%;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  padding: 10px 2px 2px;
+  cursor: pointer;
+  text-align: start;
+}
+.cd-sw {
+  flex: none;
+  position: relative;
+  inline-size: 40px;
+  block-size: 24px;
+  border-radius: 12px;
+  background: var(--tick);
+  transition: background var(--dur-fast);
+}
+.cd-sw i {
+  position: absolute;
+  inset-block-start: 2px;
+  inset-inline-start: 2px;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: transform var(--dur-fast) var(--ease-out);
+}
+.cd-sw.on {
+  background: var(--accent);
+}
+.cd-sw.on i {
+  transform: translateX(calc(16px * var(--dir)));
+}
+.cd-ask {
+  padding: 18px 16px;
+  text-align: center;
+}
+.cd-ask p {
+  margin: 0 0 12px;
+  font-weight: 600;
+}
+.cd-ask-btns {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+}
+.cd-sheet .btn:focus-visible,
+.cd-switch:focus-visible,
+.cd-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---- checklist card ---- */
+.tc,
+.pc {
+  inline-size: min(300px, 72vw);
+  min-inline-size: 220px;
+  text-align: start;
+}
+.tc.pending,
+.pc.pending {
+  opacity: 0.85;
+}
+.tc-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.tc-title {
+  flex: 1;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tc-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.tc-edit {
+  align-self: center;
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  inline-size: 28px;
+  block-size: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.tc-bar {
+  block-size: 3px;
+  margin: 6px 0 4px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.tc-bar i {
+  display: block;
+  block-size: 100%;
+  background: var(--ok);
+  transform-origin: left;
+  transition: transform var(--dur) var(--ease-out);
+}
+[dir='rtl'] .tc-bar i {
+  transform-origin: right;
+}
+.tc-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  padding: 6px 0;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.tc-row[aria-disabled='true'] {
+  cursor: default;
+}
+.tc-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  border-radius: 6px;
+}
+.tc-box {
+  flex: none;
+  display: grid;
+  place-items: center;
+  inline-size: 20px;
+  block-size: 20px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-2);
+  color: var(--accent-fg);
+  transition: background var(--dur-fast), border-color var(--dur-fast), transform var(--dur-fast) var(--ease-pop);
+}
+.tc-box .tc-path {
+  stroke-dasharray: 14;
+  stroke-dashoffset: 14;
+  transition: stroke-dashoffset var(--dur-fast) var(--ease-out) 40ms;
+}
+.tc-box.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  transform: scale(1.06);
+}
+.tc-box.on .tc-path {
+  stroke-dashoffset: 0;
+}
+.tc-text {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+  transition: color var(--dur-fast);
+}
+.tc-row.done .tc-text {
+  color: var(--text-2);
+  text-decoration: line-through;
+  text-decoration-color: var(--text-2);
+}
+.tc-by {
+  flex: none;
+  display: inline-flex;
+}
+.tc-add,
+.tc-retry,
+.pc-link {
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--accent);
+  padding: 6px 0 2px;
+  cursor: pointer;
+  text-align: start;
+}
+.tc-retry {
+  display: block;
+  color: var(--danger);
+  font-size: 13px;
+}
+.tc-add-row {
+  padding-block-start: 2px;
+}
+
+/* ---- poll card ---- */
+.pc-q {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.pc-hint {
+  color: var(--text-2);
+  font-size: 12px;
+  margin-block: 2px 6px;
+}
+.pc-opts {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.pc-opt {
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  inline-size: 100%;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  padding: 8px 10px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+.pc-opt[aria-disabled='true'] {
+  cursor: default;
+}
+.pc-opt:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.pc-fill {
+  position: absolute;
+  inset: 0;
+  background: var(--accent-soft);
+  transform-origin: left;
+  transition: transform var(--dur-slow) var(--ease-out);
+}
+[dir='rtl'] .pc-fill {
+  transform-origin: right;
+}
+.pc-mark {
+  position: relative;
+  flex: none;
+  inline-size: 18px;
+  block-size: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--text-2);
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+}
+.pc-mark.sq {
+  border-radius: 5px;
+}
+.pc-mark.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 3px var(--bubble-in);
+}
+.pc-mark.sq.on {
+  box-shadow: none;
+}
+.pc-text {
+  position: relative;
+  flex: 1;
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+.pc-pct {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.pc-ppl {
+  display: inline-flex;
+}
+.pc-ppl > span + span {
+  margin-inline-start: -6px;
+}
+.pc-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  margin-block-start: 6px;
+}
+.pc-n {
+  flex: 1;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.pc-link.danger {
+  color: var(--danger);
+}
+.pc-ask {
+  margin-block-start: 8px;
+  padding: 8px;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  font-size: 14px;
+}
+.pc-ask > div {
+  display: flex;
+  gap: 8px;
+  margin-block-start: 8px;
+}
+:root[data-lowfx] .pc-fill,
+:root[data-lowfx] .tc-bar i {
+  transition: none;
+}

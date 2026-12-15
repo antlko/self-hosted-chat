@@ -157,7 +157,7 @@ export type ServerFrame =
   | { t: 'receipt'; chatId: string; userId: string; deliveredSeq: number; readSeq: number }
   | ChatStateFrame
   | { t: 'removed'; chatId: string }
-  | { t: 'member'; chatId: string; op: 'join' | 'leave' | 'removed' | 'promoted'; userId: string; deviceBundle?: WireBundle; joinProof?: string; invitedBy?: string }
+  | { t: 'member'; chatId: string; op: 'join' | 'leave' | 'removed' | 'promoted' | 'demoted'; userId: string; deviceBundle?: WireBundle; joinProof?: string; invitedBy?: string }
   | { t: 'presence'; userId: string; online: boolean; lastSeenAt: string | null }
   | { t: 'typing'; chatId: string; userId: string }
   | { t: 'call'; fromUser: string; fromDevice: string; callId: string; blob: string }

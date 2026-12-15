@@ -11,6 +11,7 @@ import type { ChatSummary, MessageView } from '../../engine';
 import { sanitizeFwdName } from '../../engine';
 import { t } from '../../i18n';
 import { Avatar } from '../../ui/Avatar';
+import { avatarSrc } from '../../app/profile';
 import { IconClose } from '../../ui/Icons';
 import { openOverlay } from '../../ui/overlays';
 import './reply.css';
@@ -47,9 +48,28 @@ export async function forwardName(msg: MessageView): Promise<string> {
 /** Sends copies into every target. Never throws; resolves with the chats that failed (the others are queued: retry only the failed ones). */
 export async function forwardMessage(msg: MessageView, targets: string[]): Promise<string[]> {
   const body = msg.body;
-  if (!body || (body.t !== 'text' && body.t !== 'photo' && body.t !== 'file' && body.t !== 'voice')) return targets;
+  if (!body || (body.t !== 'text' && body.t !== 'photo' && body.t !== 'file' && body.t !== 'voice' && body.t !== 'vnote' && body.t !== 'todo' && body.t !== 'article')) return targets;
   if (!forwardFits(msg)) return targets;
   const fwd = { name: await forwardName(msg) };
+  if (body.t === 'todo' || body.t === 'article') {
+    // a checklist goes as a fresh unchecked copy of its CURRENT rows (never the other people's ticks); an article as it is. Polls are not forwardable.
+    let copy: { title: string; items: { id: string; text: string }[]; shared: boolean } | null = null;
+    if (body.t === 'todo') {
+      const { load } = await import('../cards/sync');
+      copy = (await load(msg.chatId)).todoCopy(msg);
+      if (!copy) return targets;
+    }
+    const failed: string[] = [];
+    for (const id of targets) {
+      try {
+        if (copy) await engine.sendTodo(id, copy, { fwd });
+        else if (body.t === 'article') await engine.sendArticle(id, { title: body.title, md: body.md }, { fwd });
+      } catch {
+        failed.push(id);
+      }
+    }
+    return failed;
+  }
   if (body.t === 'text') {
     const failed: string[] = [];
     for (const id of targets) {
@@ -135,7 +155,7 @@ export function ForwardPicker({ msgs, close, onDone }: { msgs: MessageView[]; cl
           return (
             <li key={c.chatId}>
               <button type="button" class="fw-row" role="checkbox" aria-checked={on} disabled={c.blockedBy.length > 0} data-chat={c.chatId} onClick={() => toggle(c)}>
-                <Avatar id={c.chatId} name={title} size={40} />
+                <Avatar id={c.chatId} name={title} size={40} src={avatarSrc(c.chatId, c.avatar, c.avatarKey)} />
                 <span class="fw-name">
                   <bdi>{title}</bdi>
                   {(c.archived || c.blockedBy.length > 0) && <span class="fw-sub">{c.blockedBy.length ? ms('fwdBlocked') : ms('fwdArchived')}</span>}

@@ -2,7 +2,7 @@
  * Shared pinned messages, feature-state layer (ADR-013; wire: docs/PROTOCOL.md 5g). Lazy: loaded with the pin bar / menu, and by the single
  * `stored` filter in index.ts. Public API for the UI (PinBar, service line, message menu):
  *
- *   load(chatId): Promise<PinList>                     resolved pins {items (newest target seq first), ids, failed}
+ *   load(chatId): Promise<PinList>                     resolved pins {items (most recently pinned first), ids, failed}
  *   subscribe(chatId, cb: (l: PinList) => void): () => void   cb runs at once and whenever the list of that chat changes
  *   pin(chatId, target, on): Promise<PinResult>        pin / unpin; sends ONE sealed `pin` body; ok:true no-op when nothing changes
  *   retry(chatId): Promise<void>                       re-queues my refused pins (PinList.failed)
@@ -19,7 +19,7 @@ import { engine } from '../../app/state';
 import { EngineError, PINNABLE, type MessageBody, type MessageView } from '../../engine';
 import { decodeBody, encodeBody } from '../../engine/body';
 import { pins as store } from './instance';
-import { MAX_PENDING, MAX_PINS, asPin, effectiveOn, effectivePins, foldAll, isId, isUser, toBody, type Pending, type PinRow, type State } from './model';
+import { MAX_PENDING, MAX_PINS, asPin, byPinRecency, effectiveOn, effectivePins, foldAll, isId, isUser, toBody, type Pending, type PinRow, type State } from './model';
 import { pinsVersion } from './store';
 
 export { MAX_PINS };
@@ -49,7 +49,7 @@ export interface PinItem {
   pending: boolean;
 }
 export interface PinList {
-  /** Resolved pins: target stored, not deleted, pinnable, author == the row's `from`. Newest target seq first. */
+  /** Resolved pins: target stored, not deleted, pinnable, author == the row's `from`. Most recently pinned first (`byPinRecency`). */
   items: readonly PinItem[];
   /** Every target that is effectively pinned, resolved or not (Pin / Unpin menu item: `ids.has(clientMsgId)`). */
   ids: ReadonlySet<string>;
@@ -82,11 +82,10 @@ export async function load(chatId: string): Promise<PinList> {
   for (const e of eff) w.add(e.id);
   watch.set(chatId, w);
   const items: PinItem[] = [];
-  for (const e of eff) {
+  for (const e of [...eff].sort(byPinRecency)) {
     const v = await engine.findMessage(chatId, e.id).catch(() => null);
     if (resolves(v, e.from)) items.push({ id: e.id, seq: v.seq as number, by: e.by || engine.me.userId, view: v, pending: e.pending });
   }
-  items.sort((a, b) => b.seq - a.seq);
   if (lock !== lockGeneration()) return NO_PINS;
   return { items, ids: new Set(eff.map((e) => e.id)), failed: s.pending.some((p) => store.isFailed(p.cmid)) };
 }

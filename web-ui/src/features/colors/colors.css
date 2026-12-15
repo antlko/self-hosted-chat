@@ -1,0 +1,219 @@
+/* Colour palette tokens (ADR-016). GENERATED values: palette.ts is the source and palette.test.ts fails when this file drifts.
+   light-dark() picks the value of the current theme (color-scheme is set by base.css for light, dark and "system"); a browser without it keeps
+   the neutral colours. Local only: the attributes are set from this device's sealed preferences, nothing here is ever sent. */
+@supports (color: light-dark(#000, #fff)) {
+  [data-cc='azure'],
+  [data-cc-list='azure'] {
+    --cc-accent: light-dark(#1463b3, #66abf0);
+    --cc-bubble: light-dark(#d5e7f8, #223b53);
+    --cc-row: light-dark(#e8f2fc, #203041);
+    --cc-list: light-dark(#f4f9fd, #1b252f);
+  }
+  [data-cc='sky'],
+  [data-cc-list='sky'] {
+    --cc-accent: light-dark(#106f8e, #3cc0ec);
+    --cc-bubble: light-dark(#d5eff8, #224753);
+    --cc-row: light-dark(#e8f7fc, #203941);
+    --cc-list: light-dark(#f4fbfd, #1b2a2f);
+  }
+  [data-cc='teal'],
+  [data-cc-list='teal'] {
+    --cc-accent: light-dark(#0d7770, #3cece0);
+    --cc-bubble: light-dark(#d5f8f6, #225350);
+    --cc-row: light-dark(#e8fcfb, #20413f);
+    --cc-list: light-dark(#f4fdfc, #1b2f2e);
+  }
+  [data-cc='mint'],
+  [data-cc-list='mint'] {
+    --cc-accent: light-dark(#0e7c45, #3cec94);
+    --cc-bubble: light-dark(#d5f8e7, #22533b);
+    --cc-row: light-dark(#e8fcf2, #204130);
+    --cc-list: light-dark(#f4fdf9, #1b2f25);
+  }
+  [data-cc='lime'],
+  [data-cc-list='lime'] {
+    --cc-accent: light-dark(#46770d, #9aec3c);
+    --cc-bubble: light-dark(#e8f8d5, #3c5322);
+    --cc-row: light-dark(#f3fce8, #324120);
+    --cc-list: light-dark(#f9fdf4, #262f1b);
+  }
+  [data-cc='amber'],
+  [data-cc-list='amber'] {
+    --cc-accent: light-dark(#8e6010, #ecab3c);
+    --cc-bubble: light-dark(#f8ebd5, #534122);
+    --cc-row: light-dark(#fcf5e8, #413520);
+    --cc-list: light-dark(#fdfaf4, #2f281b);
+  }
+  [data-cc='coral'],
+  [data-cc-list='coral'] {
+    --cc-accent: light-dark(#b33914, #f08666);
+    --cc-bubble: light-dark(#f8ddd5, #532e22);
+    --cc-row: light-dark(#fcede8, #412820);
+    --cc-list: light-dark(#fdf6f4, #2f1f1b);
+  }
+  [data-cc='ruby'],
+  [data-cc-list='ruby'] {
+    --cc-accent: light-dark(#bc1526, #f17480);
+    --cc-bubble: light-dark(#f8d5d9, #532227);
+    --cc-row: light-dark(#fce8ea, #412023);
+    --cc-list: light-dark(#fdf4f5, #2f1b1d);
+  }
+  [data-cc='rose'],
+  [data-cc-list='rose'] {
+    --cc-accent: light-dark(#b8145b, #f174aa);
+    --cc-bubble: light-dark(#f8d5e4, #532237);
+    --cc-row: light-dark(#fce8f1, #41202e);
+    --cc-list: light-dark(#fdf4f8, #2f1b24);
+  }
+  [data-cc='orchid'],
+  [data-cc-list='orchid'] {
+    --cc-accent: light-dark(#aa13aa, #f06af0);
+    --cc-bubble: light-dark(#f8d5f8, #532253);
+    --cc-row: light-dark(#fce8fc, #412041);
+    --cc-list: light-dark(#fdf4fd, #2f1b2f);
+  }
+  [data-cc='violet'],
+  [data-cc-list='violet'] {
+    --cc-accent: light-dark(#7e23e7, #b47df2);
+    --cc-bubble: light-dark(#e6d5f8, #392253);
+    --cc-row: light-dark(#f2e8fc, #2f2041);
+    --cc-list: light-dark(#f8f4fd, #241b2f);
+  }
+  [data-cc='indigo'],
+  [data-cc-list='indigo'] {
+    --cc-accent: light-dark(#2330e7, #868ef3);
+    --cc-bubble: light-dark(#d5d8f8, #222553);
+    --cc-row: light-dark(#e8e9fc, #202241);
+    --cc-list: light-dark(#f4f5fd, #1b1c2f);
+  }
+  [data-cc='slate'],
+  [data-cc-list='slate'] {
+    --cc-accent: light-dark(#476690, #8da7c9);
+    --cc-bubble: light-dark(#e0e6ee, #2e3948);
+    --cc-row: light-dark(#eef2f6, #282f39);
+    --cc-list: light-dark(#f7f8fa, #1f242b);
+  }
+  [data-cc='cocoa'],
+  [data-cc-list='cocoa'] {
+    --cc-accent: light-dark(#855d42, #c69f86);
+    --cc-bubble: light-dark(#eee5e0, #48382e);
+    --cc-row: light-dark(#f6f1ee, #392f28);
+    --cc-list: light-dark(#faf8f7, #2b241f);
+  }
+  /* secondary text a little stronger inside tinted areas (AA on every tint) */
+  [data-cc],
+  [data-cc-list] {
+    --cc-text-2: light-dark(#4f5b66, #b4c3d1);
+    --cc-accent-fg: light-dark(#ffffff, #07121d);
+  }
+  /* the chat for me: outgoing bubbles, accents, header */
+  .chatview[data-cc] {
+    --bubble-out: var(--cc-bubble);
+    --accent: var(--cc-accent);
+    --accent-fg: var(--cc-accent-fg);
+    --accent-soft: color-mix(in srgb, var(--cc-accent) 14%, transparent);
+    --accent-flash: color-mix(in srgb, var(--cc-accent) 45%, transparent);
+    --text-2: var(--cc-text-2);
+  }
+  .chatview[data-cc] .chat-bar {
+    background: color-mix(in srgb, var(--cc-accent) 9%, var(--panel));
+  }
+  /* the chat's row in the list */
+  .row[data-cc]:not(.selected) {
+    background: var(--cc-row);
+    --text-2: var(--cc-text-2);
+  }
+  @media (hover: hover) {
+    .row[data-cc]:hover:not(.selected) {
+      background: color-mix(in srgb, var(--cc-accent) 12%, var(--cc-row));
+    }
+  }
+  /* the whole chat-list panel */
+  .chatlist[data-cc-list] {
+    background: var(--cc-list);
+    --text-2: var(--cc-text-2);
+  }
+  .chatlist[data-cc-list] > .bar {
+    background: var(--cc-list);
+  }
+}
+
+/* swatches of the pickers (every preset shows its own accent, never user-defined) */
+.cc-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 4px 16px 12px;
+}
+.cc-sw {
+  inline-size: 40px;
+  block-size: 40px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  padding: 0;
+  display: grid;
+  place-items: center;
+  background: var(--cc-sw, var(--bg));
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.35);
+  transition: transform var(--dur-fast) var(--ease-pop);
+}
+.cc-sw:active {
+  transform: scale(0.94);
+}
+.cc-sw[aria-checked='true'] {
+  border-color: var(--text);
+  box-shadow: inset 0 0 0 3px var(--panel);
+}
+.cc-sw:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.cc-sw-none {
+  color: var(--text-2);
+  font-size: 18px;
+  background: var(--panel);
+  box-shadow: inset 0 0 0 1px var(--text-2);
+}
+.cc-hint {
+  margin: 0;
+  padding: 0 16px 12px;
+  font-size: 13px;
+}
+.cc-sw[data-cc] {
+  --cc-sw: linear-gradient(135deg, var(--cc-accent), var(--cc-row));
+}
+@media (prefers-reduced-motion: reduce) {
+  .cc-sw {
+    transition: none;
+  }
+}
+
+/* Settings: the list-colour block */
+.sg-colors .cc-grid,
+.sg-colors .cc-hint {
+  padding-inline: 0;
+}
+.sg-sub {
+  margin: 0 0 8px;
+  font-weight: 600;
+}
+/* the "photo from a colour" editor */
+.cc-prev {
+  display: grid;
+  place-items: center;
+}
+.cc-prev canvas {
+  inline-size: 128px;
+  block-size: 128px;
+  border-radius: 50%;
+}
+.cc-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 16px 8px;
+}
+.photo-editor .cc-grid {
+  justify-content: center;
+}

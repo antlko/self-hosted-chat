@@ -79,6 +79,9 @@ export class FakeBackend {
   /** What DELETE /api/chats/{id}/members/me (leave) answers, and how often it was called. */
   leaveStatus = 204;
   leaveCalls = 0;
+  /** What PUT /api/chats/{id}/members/{userId} answers, and the calls it received. */
+  roleStatus = 204;
+  roleCalls: { chatId: string; userId: string; role: unknown }[] = [];
 
   fetch: FetchLike = async (url, init) => {
     const path = url.replace(/^https?:\/\/[^/]+/, '');
@@ -135,6 +138,11 @@ export class FakeBackend {
     if (/^\/api\/chats\/[^/]+\/members\/me$/.test(path) && init?.method === 'DELETE') {
       this.leaveCalls++;
       return this.leaveStatus === 204 ? { ok: true, status: 204, text: async () => '' } : ok(this.leaveStatus, { error: 'internal' });
+    }
+    const rm = /^\/api\/chats\/([^/]+)\/members\/([^/]+)$/.exec(path);
+    if (rm && init?.method === 'PUT') {
+      this.roleCalls.push({ chatId: rm[1]!, userId: rm[2]!, role: body.role });
+      return this.roleStatus === 204 ? { ok: true, status: 204, text: async () => '' } : ok(this.roleStatus, { error: 'forbidden' });
     }
     if (path === '/api/chats' && init?.method === 'POST') return ok(201, { chatId: newUuid(), kind: body.kind });
     const m = /^\/api\/devices\/([^/]+)\/bundle$/.exec(path);

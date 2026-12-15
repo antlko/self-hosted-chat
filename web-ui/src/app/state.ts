@@ -12,7 +12,7 @@ export type Boot = 'loading' | 'busy' | 'onboarding' | 'locked' | 'ready' | 'fai
 
 export const boot = signal<Boot>('loading');
 export const chats = signal<ChatSummary[]>([]);
-const NO_FOLDERS: ChatFoldersState = { pins: [], folders: [] };
+const NO_FOLDERS: ChatFoldersState = { pins: [], folders: [], allIndex: 0 };
 /** Pins and folders of this device (Engine.getChatFolders), refreshed on the `chatFolders` event. */
 export const folderState = signal<ChatFoldersState>(NO_FOLDERS);
 /** The tab shown over the chat list: 'all' or a folder id (this session only). */

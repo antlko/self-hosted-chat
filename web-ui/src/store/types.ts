@@ -27,6 +27,10 @@ export interface ChatRecord {
   /** My own read cursor (highest seq reported as read). */
   readSeq: number;
   name?: string;
+  /** Group photo (admin-set, PROTOCOL.md 5h): raw base64 JPEG validated by isValidAvatar, its short hash, and the `at` of the message that set it (ordering). Sealed at rest like `name`. */
+  photo?: string;
+  photoKey?: string;
+  photoAt?: number;
   /** userIds trusted as members OF THIS CHAT (creator/inviter, proof-verified joiners, vouched or explicitly accepted). Undefined = legacy record: everyone trusted. */
   trustedUsers?: string[];
   /** Ordering key for the chat list: newest activity first. */

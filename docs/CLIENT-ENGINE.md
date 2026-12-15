@@ -62,7 +62,9 @@ Session: `sessionState`, `connectionState`, `me {userId, deviceId, role, fingerp
 
 Chats: `listChats(): ChatSummary[]`, `getChat(id)`, `createChat('direct'|'group', name?)`, `createInvite(chatId, ttlSec?)`
 (`{code, inviteId, expiresAt}`; link = `https://host/j#<code>`), `revokeInvite(code)`, `previewInvite(code)`, `joinWithInvite(code)`
-(registered users), `leaveChat`, `removeMember(chatId, userId)` (group admin).
+(registered users), `leaveChat`, `removeMember(chatId, userId)` (group admin), `setMemberRole(chatId, userId, 'admin'|'member')` (group admin: promote / demote another active member;
+`PUT /api/chats/{id}/members/{userId}`; local roles change when the call succeeds and on the `member{promoted|demoted}` frame, idempotently; throws `NOT_ADMIN`, `NOT_GROUP`, `NOT_FOUND` (self or no such active member), `CHAT_CLOSED`, or the server's `ApiError`),
+`setGroupPhoto(chatId, photo: string | null)` (group admin: `photo` is a raw base64 JPEG accepted by `isValidAvatar`, null removes it; queues a `gphoto` message and shows the photo locally at once, in one atomic write with the outbox row; `BAD_ARGUMENT` for an invalid photo). The group photo is read back as `ChatSummary.avatar` / `avatarKey` (groups; direct chats keep the peer's photo). Authorization of received photos: PROTOCOL.md 5h.
 
 Trust: `acceptMember(chatId, userId)` (explicit trust for a new group member, see below), `getSafetyNumber(userId)` -> `{digits, qrPayload, trust, forPendingKey, fingerprint}`, `verifyContact(userId, scannedQr?)`
 (returns false when the scanned payload differs), `acceptKeyChange(userId)`.
@@ -359,6 +361,26 @@ The picture is processed in `features/profile/avatarImage.ts` (lazy chunk with t
 
 Since 2026-12-10 the kind is in `PREVIEWABLE` (weight 1, like a call) but not in `DELETABLE`: an incoming change raises `unread` by one, becomes `lastMessage` (`kind: 'wallpaper'`, empty `preview`; the list shows a localized line), bumps `lastActivityTs` and brings an archived chat back, so it reads like a new message in the chat list; my own change is the preview with `outgoing: true` and never unread; `deleteMessagesForEveryone` -> `not-deletable`, `setReaction` -> `not-reactable`. The feature (`features/wallpaper`) owns the shared value and the ordering rule (PROTOCOL.md 5e); the engine only transports and lists the row.
 
+### Cards: checklist, poll, article, round video (ADR-015, PROTOCOL.md 5i-5l)
+| Method | Semantics |
+|---|---|
+| `sendTodo(chatId, {title, items, shared}, {reply?, fwd?})` -> `clientMsgId` | `items` 1..50 `{id, text}` with unique `[a-z0-9]{1,8}` ids (`newItemId()` makes one). A forward is a fresh unchecked copy: the UI passes `Cards.todoCopy(msg)` and `fwd`. |
+| `sendTodoOp(chatId, {id, from, at, op:'check'\|'add'\|'set', ...})` | Queues one hidden event (`h:1` is added). `id` = the checklist's clientMsgId, `from` = its real author, `at` chosen by the feature (`features/cards/sync.ts` does that and checks the rights: UI code uses `check` / `addItems` / `setTodo` there, not this). |
+| `sendPoll(chatId, {q, opts, multi}, {reply?})` | 2..10 options. `fwd` is `BAD_ARGUMENT` (polls are not forwardable). |
+| `sendVote(chatId, {id, from, at, ch} \| {id, from, at, end:true})` | Hidden event; the UI uses `vote` / `endPoll` of `features/cards/sync.ts`. |
+| `sendArticle(chatId, {title, md}, {reply?, fwd?})` | Whole body <= 60 000 bytes (`MESSAGE_TOO_LARGE`). |
+| `findEvent(chatId, clientMsgId)` -> `MessageView \| null` | One card event row (`todo_op` / `vote`), still queued (`seq` null, `status`) or stored. Events are invisible to `findMessage` / `loadLatest` / `loadBefore` (like reactions); this is how a feature reconciles its own queued events. |
+| `scanEvents(chatId, upTo, maxScan)` -> `{rows, newest, capped}` | Stored event rows with `seq > upTo`, ascending (`rows[i].senderDevice` included), reading at most `maxScan` rows newest -> oldest; `newest` = highest seq read (the caller's next `upTo`), `capped` = older rows were skipped. The catch-up scan of `features/cards`. |
+All `send*` validate the body with the RECEIVER's decoder first (`engine/cards.ts`): invalid input is `BAD_ARGUMENT`, nothing is queued. `sendVnote` arrives with the round-video work (WP4; the body type `VnoteBody` and its decoder are in `engine/body.ts`).
+
+Kind sets (`engine/body.ts`, exported): `CARD_KINDS` (todo, poll, article, vnote), `EVENT_KINDS` (todo_op, vote), `PREVIEWABLE` / `DELETABLE` / `REACTABLE` / `PINNABLE` all include the four visible kinds, `QUOTABLE` (what a reply may quote), `FORWARDABLE` (all but poll), `isHiddenRow(row)` (delete, reaction, events and unknown rows with `h:1`). The engine's delete / reaction receive rules and the list views use these sets, never hard-coded kinds. A card row is a normal listed row of weight 1 (unread, preview, activity, notification); an event row has weight 0, is carried by `stored`, is not deletable (`deleteMessagesForEveryone` answers `not-found`, a received delete aimed at it is ignored) and not reactable. Deleting a `vnote` reports its media id in the `deleted` event (cache + blob purge).
+
+**Feature state `features/cards` (UI-facing API in `sync.ts`, lazy; `index.ts` is the eager part: the `stored` filter for todo / poll / todo_op / vote, `chatDeleted` -> forget, wipe -> drop).** Sealed IndexedDB `cards` (label `h:<chatId>`; in `KNOWN_DBS`); pure models `model.ts` (reducer, caps, storage form), `model-todo.ts`, `model-poll.ts`, `slots.ts`.
+- `load(chatId): Promise<Cards>` and `subscribe(chatId, cb)` (cb at once and on every change anywhere in the cards state: re-derive the visible cards). `Cards.todo(msg): TodoCardView | null` = `{title, items:[{id,text,checked,by?}], done, total, author, shared, canEdit, canTick, pending, failed}`; `Cards.poll(msg): PollCardView | null` = `{q, multi, opts:[{text,count,voters,pct,mine}], voters, closed, author, mine, showResults, canVote, canEnd, pending, failed}`; `Cards.todoCopy(msg)` for the forward. `msg` is the card's `MessageView`; both are pure and synchronous after `load`. A card that is not stored yet shows its sent content.
+- Actions answer `{ok:true}` or `{ok:false, error}` (never throw): `check(chatId, msg, item, on)`, `addItems(chatId, msg, texts)`, `setTodo(chatId, msg, {title, items:[{id?, text}]})`, `vote(chatId, msg, ch)`, `endPoll(chatId, msg)`, `retry(chatId)`. They apply the receivers' rights first (`NOT_ALLOWED`, `CLOSED`, `BAD_CHOICE`, `LIMIT`, `BAD_ARGUMENT`, `NOT_SENT`, `NOT_CARD`, `BUSY` = 40 events of mine unconfirmed, or an EngineError code), send nothing when the state already is as asked, and show the result at once (`pending`) until the stored row folds.
+- `catchUp(chatId)` once when a chat opens (<= 2000 rows read back to the last scan); the live feed is the `stored` event. A new device or group newcomer has no earlier ticks or votes (messages do not move; same as pins).
+- UI rules: a `todo_op` / `vote` row never needs drawing (the engine does not list it); `msg.kind` of cards is `todo | poll | article | vnote` (bubble kinds registry); chat-list labels `msg.todo`, `msg.poll`, `msg.article`, `msg.vnote` (i18n) with the preview text from `lastMessage.preview` (title / question / title / duration).
+
 ### Deleting messages
 | Method | Semantics |
 |---|---|
@@ -391,6 +413,9 @@ Jump-to-message needs no engine support: search results open the chat window aro
 | `pinChat(chatId, folderId?)` / `unpinChat(chatId, folderId?)` | `folderId` null/undefined = the "All" tab. At most `MAX_PINS` (5) per tab (`BAD_ARGUMENT`, data `{max}`); the chat must be in the folder (`BAD_ARGUMENT`); unknown chat/folder -> `NOT_FOUND`. Pinning an already pinned chat is a no-op. |
 | `createChatFolder(name, chatIds?)` -> id, `renameChatFolder(id, name)`, `deleteChatFolder(id)` | Name: trimmed, spaces collapsed, 1-30 characters (`BAD_ARGUMENT`); at most `MAX_FOLDERS` (20). Deleting a folder never touches its chats. |
 | `setChatFolderChats(id, chatIds)` / `reorderChatFolders(ids)` | Replaces the chats of a folder (a chat that drops out loses its pin there); orders the tabs (unnamed folders keep their relative order after the named ones). |
+| `setChatFolderFilters(id, {direct, groups})` | Automatic categories of a folder (every 1:1 chat / every group), union with `chatIds`; pins that no longer belong are dropped. Stored per folder as `direct` / `groups` (absent = false: old records keep their behaviour). `folderIncludes(folder, {chatId, kind})` is the membership rule (exported). |
+| `reorderChatTabs(ids)` | Order of all tabs including the built-in "All" (id `'all'`); stored as `allIndex` (0 = first, default). `tabOrder(state)` gives the ids. |
+| `reorderPinnedChats(chatIds, folderId?)` | New display order of a tab's pins (first = top); unknown ids ignored, unmentioned pins keep their order after; persisted. |
 | event `chatFolders` | Emitted after any change above; changed pinned chats also get a `chats` event. All mutators throw `PASSIVE_TAB` like the other mutators. |
 
 An erased chat (`chatDeleted`) is removed from every pin list and folder; `load()` also drops ids of chats that no longer exist, so a crash between the erase and the prune heals itself. Code: `engine/folders.ts`.

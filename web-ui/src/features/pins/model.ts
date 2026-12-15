@@ -115,18 +115,36 @@ export function effectiveOn(state: State, id: string): boolean {
   return best ? best.on : (state.entries.get(id)?.on ?? false);
 }
 
-/** Targets that are effectively pinned: [id, from, tseq, by, pending]. Unordered. */
-export function effectivePins(state: State): { id: string; from: string; tseq: number; by: string; pending: boolean }[] {
-  const out: { id: string; from: string; tseq: number; by: string; pending: boolean }[] = [];
+export interface EffectivePin {
+  id: string;
+  from: string;
+  tseq: number;
+  by: string;
+  pending: boolean;
+  /** seq of the applied pin row (server order of pinning); my queued pin has none yet: MAX_SAFE_INTEGER */
+  rowSeq: number;
+  /** `at` of the pin request (the applied row's, or my queued one) */
+  at: number;
+}
+
+/**
+ * "Last pinned first" (ADR-013 amendment 2026-12-14): the bar shows the pin made most recently, not the message with the newest date.
+ * Order = my queued (unconfirmed) pins first by `at`, then by the seq of the pin row (the server's order, immune to clock skew), then `at`, then the target seq.
+ */
+export const byPinRecency = (a: EffectivePin, b: EffectivePin): number => b.rowSeq - a.rowSeq || b.at - a.at || b.tseq - a.tseq || (a.id < b.id ? -1 : 1);
+
+/** Targets that are effectively pinned. Unordered (see `byPinRecency`). */
+export function effectivePins(state: State): EffectivePin[] {
+  const out: EffectivePin[] = [];
   const seen = new Set<string>();
   for (const p of state.pending) {
     if (seen.has(p.id)) continue;
     seen.add(p.id);
     if (!effectiveOn(state, p.id)) continue;
     const newest = state.pending.filter((x) => x.id === p.id).reduce((a, x) => (x.at > a.at ? x : a));
-    out.push({ id: p.id, from: newest.from, tseq: newest.seq, by: '', pending: true });
+    out.push({ id: p.id, from: newest.from, tseq: newest.seq, by: '', pending: true, rowSeq: Number.MAX_SAFE_INTEGER, at: newest.at });
   }
-  for (const [id, e] of state.entries) if (e.on && !seen.has(id)) out.push({ id, from: e.from, tseq: e.tseq, by: e.by, pending: false });
+  for (const [id, e] of state.entries) if (e.on && !seen.has(id)) out.push({ id, from: e.from, tseq: e.tseq, by: e.by, pending: false, rowSeq: e.rowSeq, at: e.lastAt.get(e.by) ?? 0 });
   return out;
 }
 

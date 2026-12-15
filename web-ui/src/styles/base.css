@@ -173,6 +173,19 @@ html[dir='rtl'] {
   }
 }
 
+/* low-effects mode (app/lowfx.ts sets data-lowfx for weak devices; the media query is the OS asking for it): solid menus, no backdrop blur.
+   Same specificity as the theme rules above and later in the file, so it wins in both themes. */
+:root[data-lowfx] {
+  --menu-bg: var(--panel);
+  --menu-blur: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  html:root {
+    --menu-bg: var(--panel);
+    --menu-blur: none;
+  }
+}
+
 *,
 *::before,
 *::after {
@@ -252,6 +265,13 @@ p {
   border: 0;
   border-radius: 12px;
   font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  /* never break INSIDE a word ("Sav / e"): the screen shell sets overflow-wrap:anywhere for its children, which a squeezed flex button inherited */
+  overflow-wrap: normal;
+  word-break: normal;
+  hyphens: none;
+  padding-block: 8px;
   background: var(--accent-soft);
   color: var(--accent);
   transition: background-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease), opacity var(--dur-fast);
@@ -295,6 +315,20 @@ p {
 }
 .btn.wide {
   inline-size: 100%;
+}
+/* a button next to a field or other buttons in a row keeps its text on one line and its width; the field takes what is left, and the button matches the field's height */
+.row-form > .btn,
+.folder-actions > .btn,
+.link-actions > .btn {
+  flex: none;
+  white-space: nowrap;
+}
+.row-form > .btn {
+  min-block-size: 48px;
+}
+.row-form > .input {
+  flex: 1 1 0;
+  min-inline-size: 0;
 }
 .icon {
   inline-size: 24px;

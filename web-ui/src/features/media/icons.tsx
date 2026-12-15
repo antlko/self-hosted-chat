@@ -111,3 +111,9 @@ export function Ring({ value, size = 44, stroke = 3, spin }: { value: number; si
     </svg>
   );
 }
+export const IconCam = (p: P) => (
+  <svg {...base} {...p} class="icon">
+    <rect x="3" y="6" width="13" height="12" rx="3" />
+    <path d="M16 10.5l5-3v9l-5-3" />
+  </svg>
+);

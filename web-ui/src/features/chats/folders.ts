@@ -2,7 +2,7 @@
 import { computed } from '@preact/signals';
 import { chatTab, chats, engine, folderState } from '../../app/state';
 import { toast } from '../../app/toast';
-import { MAX_PINS, type ChatSummary } from '../../engine';
+import { MAX_PINS, folderIncludes, tabOrder, type ChatSummary } from '../../engine';
 import { mainChats } from './archive';
 import { fs } from './foldersStrings';
 
@@ -17,9 +17,11 @@ function pool(tab: string): { list: ChatSummary[]; pins: string[] } {
   if (tab === 'all') return { list: main, pins: st.pins };
   const f = st.folders.find((x) => x.id === tab);
   if (!f) return { list: main, pins: st.pins };
-  const set = new Set(f.chatIds);
-  return { list: main.filter((c) => set.has(c.chatId)), pins: f.pins };
+  return { list: main.filter((c) => folderIncludes(f, c)), pins: f.pins };
 }
+
+/** Tab ids in display order ('all' sits at the user's chosen position, first by default). */
+export const tabIds = computed(() => tabOrder({ folders: folderState.value.folders, allIndex: folderState.value.allIndex ?? 0 }));
 
 /** Chats of the current tab: pinned first (newest pin first), then the rest in the list's own order. */
 export const tabChats = computed(() => {
@@ -39,10 +41,7 @@ export const tabUnread = computed(() => {
   const st = folderState.value;
   const main = mainChats.value;
   out.set('all', main.reduce((n, c) => n + c.unread, 0));
-  for (const f of st.folders) {
-    const set = new Set(f.chatIds);
-    out.set(f.id, main.reduce((n, c) => n + (set.has(c.chatId) ? c.unread : 0), 0));
-  }
+  for (const f of st.folders) out.set(f.id, main.reduce((n, c) => n + (folderIncludes(f, c) ? c.unread : 0), 0));
   return out;
 });
 
@@ -67,3 +66,29 @@ export async function unpinChatHere(chatId: string): Promise<void> {
     toast(fs('errFailed'));
   }
 }
+
+/** Chats of the pinned block of the current tab, in display order (pinned chats that are archived or gone are not in it). */
+export const shownPins = computed(() => {
+  const pins = pinnedIds.value;
+  return tabChats.value.filter((c) => pins.has(c.chatId)).map((c) => c.chatId);
+});
+
+/** Moves one pinned chat of the current tab to `to` (index among the pins) and persists the order. */
+export async function movePinned(chatId: string, to: number): Promise<void> {
+  const pins = shownPins.peek();
+  const from = pins.indexOf(chatId);
+  if (from < 0 || to < 0 || to >= pins.length || to === from) return;
+  const next = [...pins];
+  next.splice(to, 0, ...next.splice(from, 1));
+  await reorderPinned(next);
+}
+
+/** Persists a new display order of the pinned chats of the current tab (drag and drop, keyboard, menu). */
+export async function reorderPinned(order: string[]): Promise<void> {
+  try {
+    await engine.reorderPinnedChats(order, folderArg());
+  } catch {
+    toast(fs('errFailed'));
+  }
+}
+

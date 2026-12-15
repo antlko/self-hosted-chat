@@ -10,11 +10,13 @@ import { Lazy } from '../../ui/Lazy';
 import { intentProps, prefetchIdle, reducedMotion, usePresence } from '../../ui/motion';
 import { mainChats } from './archive';
 import { FolderTabs } from './FolderTabs';
-import { currentTab, pinnedIds, showTabs, tabChats } from './folders';
+import { currentTab, movePinned, pinnedIds, reorderPinned, shownPins, showTabs, tabChats } from './folders';
+import { attachPinDrag, type PinDrag } from './pinDrag';
 import { fs } from './foldersStrings';
 import { ChatRow, onRowClick } from './ChatRow';
 import { ConnBar } from './ConnBar';
 import { railMode } from './sidebarWidth';
+import { colorPrefs } from '../colors/state';
 
 /** Only the first rows are animated (about two screens): FLIP reads the layout of every row it is given, and reorders happen at the top. */
 const FLIP_ROWS = 40;
@@ -31,6 +33,7 @@ export function ChatList() {
   const ul = useRef<HTMLUListElement>(null);
   const flip = useRef(createFlip({ reduced: reducedMotion }));
   const burger = useRef<HTMLButtonElement>(null);
+  const drag = useRef<PinDrag | null>(null);
   useEffect(() => initDrawer(), []);
   // the side menu, Settings, Folders and New chat are lazy chunks: fetch them when the browser is idle so opening them never waits
   useEffect(() => prefetchIdle(loadDrawer, loadSettings, loadNewChat, loadFolders), []);
@@ -49,12 +52,36 @@ export function ChatList() {
       flip.current = createFlip({ reduced: reducedMotion });
     }
     if (!el) return;
+    // a drag that was just dropped: the rows already sit in their new slots (inline transforms); drop those and do not FLIP the reorder again
+    if (drag.current?.settle()) flip.current = createFlip({ reduced: reducedMotion });
     const items = [...el.children].slice(0, FLIP_ROWS).map((li) => ({ id: (li as HTMLElement).dataset.id!, el: li as HTMLElement }));
     flip.current.play(items);
   }, [order, tab]);
 
+  const hasRows = !listOverride.value && all.length > 0;
+  useEffect(() => {
+    const el = ul.current;
+    if (!el || !hasRows) return;
+    const a = attachPinDrag(el, { pinned: () => shownPins.peek(), commit: (o) => void reorderPinned(o), reduced: reducedMotion });
+    drag.current = a;
+    return () => {
+      a.destroy();
+      drag.current = null;
+    };
+  }, [hasRows]);
+  /** Alt+Up / Alt+Down on a pinned row moves it (the keyboard way to reorder). */
+  const rowKey = (e: KeyboardEvent) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
+    const a = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[data-chat]');
+    const id = a?.dataset.chat;
+    const at = id ? shownPins.peek().indexOf(id) : -1;
+    if (!id || at < 0 || shownPins.peek().length < 2) return;
+    e.preventDefault();
+    void movePinned(id, at + (e.key === 'ArrowDown' ? 1 : -1)).then(() => requestAnimationFrame(() => ul.current?.querySelector<HTMLElement>(`a[data-chat="${CSS.escape(id)}"]`)?.focus({ preventScroll: true })));
+  };
+
   return (
-    <div class="chatlist">
+    <div class="chatlist" data-cc-list={colorPrefs.value.list || undefined}>
       <header class="bar">
         <button ref={burger} type="button" class="icon-btn" aria-label={t('menu.open')} aria-haspopup="dialog" aria-expanded={drawerOpen.value} onClick={openDrawer} {...intentProps(loadDrawer)}>
           <IconMenu />
@@ -82,7 +109,7 @@ export function ChatList() {
               {fs('emptyTab')}
             </p>
           )}
-          <ul class="rows" ref={ul} onClick={onRowClick}>
+          <ul class="rows" ref={ul} onClick={onRowClick} onKeyDown={rowKey}>
             {list.map((c) => (
               <li key={c.chatId} data-id={c.chatId}>
                 <ChatRow chat={c} selected={c.chatId === selectedId} locale={locale} rail={rail} pinned={pins.has(c.chatId)} />

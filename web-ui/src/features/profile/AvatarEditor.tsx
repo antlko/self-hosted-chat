@@ -10,9 +10,10 @@ const KEY_STEP = 0.03;
 
 /**
  * Crop editor (lazy chunk, shown in an overlay): a circular preview of the square that will be saved, a zoom slider, drag (or arrow keys) to move.
- * Save re-encodes to a 128x128 JPEG (metadata stripped), then `engine.setProfile`. Nothing leaves the device before Save.
+ * Save re-encodes to a 128x128 JPEG (metadata stripped), then `engine.setProfile`, or `engine.setGroupPhoto` when `chatId` is given
+ * (group admin editing the group photo). Nothing leaves the device before Save.
  */
-export function AvatarEditor({ file, close }: { file: Blob; close: () => void }) {
+export function AvatarEditor({ file, chatId, close }: { file: Blob; chatId?: string; close: () => void }) {
   const [bmp, setBmp] = useState<ImageBitmap | null>(null);
   const [crop, setCrop] = useState<Crop>({ zoom: 1, cx: 0.5, cy: 0.5 });
   const [busy, setBusy] = useState(false);
@@ -77,10 +78,13 @@ export function AvatarEditor({ file, close }: { file: Blob; close: () => void })
     setBusy(true);
     try {
       const avatar = await renderAvatar(bmp, crop);
-      const p = await engine.getProfile();
-      if (!p?.name) throw new Error('no profile');
-      await engine.setProfile({ name: p.name, avatar });
-      toast(ph('saved'));
+      if (chatId) await engine.setGroupPhoto(chatId, avatar);
+      else {
+        const p = await engine.getProfile();
+        if (!p?.name) throw new Error('no profile');
+        await engine.setProfile({ name: p.name, avatar });
+      }
+      toast(ph(chatId ? 'groupSaved' : 'saved'));
       close();
     } catch (e) {
       toast(ph(e instanceof AvatarError && e.code === 'too-large' ? 'tooBig' : 'failed'));
@@ -91,7 +95,7 @@ export function AvatarEditor({ file, close }: { file: Blob; close: () => void })
   return (
     <div class="photo-editor">
       <div class="card">
-        <h3>{ph('title')}</h3>
+        <h3>{ph(chatId ? 'groupTitle' : 'title')}</h3>
         <div
           class="photo-crop"
           role="group"

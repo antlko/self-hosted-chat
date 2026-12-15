@@ -15,7 +15,7 @@ export const WIPE_KEY = 'wipe-pending';
 const ENGINE_WIPE_CAP_MS = 12_000;
 export const TOMBSTONE_DB = 'wipe-pending';
 /** Used when indexedDB.databases() is missing (older Firefox): the app's own databases. */
-const KNOWN_DBS = ['chat', 'hw', 'chat-pwa', SEARCH_DB, 'wallpaper', 'pins', 'callinfo'];
+const KNOWN_DBS = ['chat', 'hw', 'chat-pwa', SEARCH_DB, 'wallpaper', 'chatcolor', 'pins', 'cards', 'callinfo'];
 
 type RegLike = { unregister(): Promise<boolean>; pushManager?: { getSubscription(): Promise<{ unsubscribe(): Promise<boolean> } | null> } };
 export interface WipeEnv {

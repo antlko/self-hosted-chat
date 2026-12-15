@@ -1,0 +1,373 @@
+/* Articles (ADR-015): bubble preview, reader overlay, editor overlay, and the Markdown elements (.md-*). Logical properties; RTL-safe. */
+.ab {
+  inline-size: min(340px, 76vw);
+  min-inline-size: 220px;
+}
+.ab-title {
+  font-weight: 700;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+  margin-block-end: 4px;
+}
+.ab-prev {
+  position: relative;
+  max-block-size: 280px;
+  overflow: hidden;
+  font-size: 14.5px;
+  user-select: text;
+}
+.ab-prev.cut {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent);
+}
+.ab-prev .md-h {
+  font-size: 15px;
+  margin-block: 6px 2px;
+}
+.ab-prev .md-p,
+.ab-prev .md-l,
+.ab-prev .md-q {
+  margin-block: 0 6px;
+}
+.ab-read {
+  margin-block-start: 6px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  padding: 6px 16px;
+  cursor: pointer;
+}
+.ab-read:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* markdown elements */
+.md-p,
+.md-l,
+.md-q,
+.md-pre,
+.md-table-wrap {
+  margin-block: 0 0.8em;
+}
+.md-h {
+  margin-block: 1.2em 0.4em;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+}
+h2.md-h {
+  font-size: 1.45em;
+}
+h3.md-h {
+  font-size: 1.2em;
+}
+h4.md-h {
+  font-size: 1.05em;
+}
+.md-p {
+  overflow-wrap: anywhere;
+  line-height: 1.55;
+}
+.md-l {
+  padding-inline-start: 1.4em;
+}
+.md-l .md-l {
+  margin-block-end: 0;
+}
+.md-task {
+  list-style: none;
+  margin-inline-start: -1.2em;
+}
+.md-task > input {
+  margin-inline-end: 0.5em;
+  vertical-align: middle;
+}
+.md-q {
+  margin-inline: 0;
+  padding-inline-start: 12px;
+  border-inline-start: 3px solid var(--accent);
+  color: var(--text-2);
+}
+.md-hr {
+  border: 0;
+  border-block-start: 1px solid var(--line);
+  margin-block: 1.2em;
+}
+.md-a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+.md-code,
+.md-pre pre,
+.md-raw {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.9em;
+}
+.md-code {
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--hover);
+}
+.md-pre {
+  position: relative;
+}
+.md-pre pre {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--r-sm);
+  background: var(--hover);
+  overflow-x: auto;
+  white-space: pre;
+  tab-size: 4;
+}
+.md-copy {
+  position: absolute;
+  inset-block-start: 6px;
+  inset-inline-end: 6px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--text-2);
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-xs);
+}
+.md-pre:hover .md-copy,
+.md-copy:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .md-copy {
+    opacity: 1;
+  }
+}
+.md-raw {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.md-img-chip {
+  display: inline-block;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  background: var(--hover);
+  color: var(--text-2);
+  font-size: 0.9em;
+  text-decoration: none;
+}
+a.md-img-chip {
+  color: var(--accent);
+}
+.md-table-wrap {
+  overflow-x: auto;
+  max-inline-size: 100%;
+}
+.md-table {
+  border-collapse: collapse;
+  font-size: 0.95em;
+}
+.md-table th,
+.md-table td {
+  border: 1px solid var(--line);
+  padding: 5px 10px;
+  text-align: start;
+}
+.md-table th {
+  background: var(--hover);
+}
+.md-cv {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 80px;
+}
+.md-note {
+  color: var(--text-2);
+  font-size: 13px;
+}
+
+/* reader */
+.rd {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--text);
+}
+.rd-bar,
+.ae-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: calc(8px + var(--safe-t)) 10px 8px;
+  border-block-end: 1px solid var(--line);
+}
+.rd-bar-title,
+.ae-h {
+  flex: 1;
+  min-inline-size: 0;
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rd-scroll {
+  flex: 1;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 16px 16px calc(32px + var(--safe-b));
+}
+.md-doc {
+  max-inline-size: 72ch;
+  margin-inline: auto;
+  font-size: 16.5px;
+  user-select: text;
+}
+.md-title {
+  font-size: 1.8em;
+  line-height: 1.2;
+  margin: 0.2em 0 0.6em;
+  overflow-wrap: anywhere;
+}
+
+/* editor */
+.ae {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  color: var(--text);
+}
+.ae-main {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px calc(12px + var(--safe-b));
+}
+.ae-main[hidden] {
+  display: none;
+}
+.ae-title {
+  border: 0;
+  border-block-end: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 20px;
+  font-weight: 700;
+  padding: 8px 2px;
+  outline: none;
+}
+.ae-title:focus {
+  border-block-end-color: var(--accent);
+}
+.ae-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.ae-tabs {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--r-pill);
+  background: var(--hover);
+}
+.ae-tabs button {
+  border: 0;
+  background: none;
+  color: var(--text-2);
+  font: inherit;
+  padding: 4px 14px;
+  border-radius: var(--r-pill);
+  cursor: pointer;
+}
+.ae-tabs button.on {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--elev-1);
+}
+.ae-meter {
+  margin-inline-start: auto;
+  font-size: 13px;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+.ae-meter.over {
+  color: var(--danger);
+}
+.ae-long {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--warn-bg);
+  font-size: 14px;
+}
+.ae-panes {
+  flex: 1;
+  min-block-size: 0;
+  display: flex;
+  gap: 16px;
+}
+.ae-text {
+  flex: 1;
+  min-inline-size: 0;
+  resize: none;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--input-bg);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+  line-height: 1.5;
+  padding: 10px 12px;
+  outline: none;
+}
+.ae-text:focus {
+  border-color: var(--accent);
+}
+.ae-prev {
+  flex: 1;
+  min-inline-size: 0;
+  overflow-y: auto;
+  margin: 0;
+  max-inline-size: none;
+  font-size: 15px;
+}
+.ae-panes.tab-write .ae-prev,
+.ae-panes.tab-preview .ae-text {
+  display: none;
+}
+@media (min-width: 900px) {
+  .ae-tabs {
+    display: none;
+  }
+  .ae-panes.tab-write .ae-prev,
+  .ae-panes.tab-preview .ae-text {
+    display: block;
+  }
+}
+
+/* link text and code are isolated from the surrounding text's direction (a right-to-left override inside them cannot reorder what is around) */
+.md-a,
+.md-code,
+.md-host {
+  unicode-bidi: isolate;
+}
+.md-host {
+  color: var(--text-2);
+  font-size: 0.85em;
+}

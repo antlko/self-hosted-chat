@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { EMPTY, MAX_ENTRIES, effectiveOn, effectivePins, fold, foldAll, parse, serialize, toBody, type PinRow, type State } from './model';
+import { EMPTY, MAX_ENTRIES, byPinRecency, effectiveOn, effectivePins, fold, foldAll, parse, serialize, toBody, type PinRow, type State } from './model';
 
 const id = (n: number): string => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const row = (seq: number, sender: string, target: number, on: boolean, at: number, tseq = target): PinRow => ({ seq, sender, body: { v: 1, t: 'pin', id: id(target), from: 'bob', seq: tseq, on, at } });
@@ -92,5 +92,24 @@ describe('toBody / storage form', () => {
     const hostile = JSON.stringify({ entries: [['__proto__', true, 'a', 1, 'a', 1, []], [id(1), 'x', 'a', 1, 'a', 1, []]], pending: [{ cmid: 1 }], upTo: -4 });
     expect(parse(hostile)).toMatchObject({ upTo: 0, pending: [] });
     expect(parse(hostile).entries.size).toBe(0);
+  });
+});
+
+describe('byPinRecency (the bar shows the last pinned first)', () => {
+  const e = (n: number, rowSeq: number, at: number, tseq = n, pending = false) => ({ id: id(n), from: 'bob', tseq, by: 'bob', pending, rowSeq: pending ? Number.MAX_SAFE_INTEGER : rowSeq, at });
+  it('orders by the seq of the pin row, not by the message seq; ties by `at`, then message seq', () => {
+    const list = [e(1, 10, 100, 50), e(2, 12, 90, 3), e(3, 11, 300, 99)];
+    expect(list.sort(byPinRecency).map((x) => x.id)).toEqual([id(2), id(3), id(1)]);
+    expect([e(4, 5, 10), e(5, 5, 20)].sort(byPinRecency).map((x) => x.id)).toEqual([id(5), id(4)]);
+    expect([e(6, 5, 10, 1), e(7, 5, 10, 9)].sort(byPinRecency).map((x) => x.id)).toEqual([id(7), id(6)]);
+  });
+  it('my own queued pin is the newest; two queued ones by `at`', () => {
+    const list = [e(1, 99, 1), e(2, 0, 5, 2, true), e(3, 0, 9, 3, true)];
+    expect(list.sort(byPinRecency).map((x) => x.id)).toEqual([id(3), id(2), id(1)]);
+  });
+  it('effectivePins carries the applied row seq and `at` of the pinner', () => {
+    const s = foldAll(EMPTY, [row(7, 'amy', 2, true, 40), row(9, 'bob', 1, true, 30)]).state;
+    const got = effectivePins(s).sort(byPinRecency);
+    expect(got.map((x) => [x.id, x.rowSeq, x.at])).toEqual([[id(1), 9, 30], [id(2), 7, 40]]);
   });
 });

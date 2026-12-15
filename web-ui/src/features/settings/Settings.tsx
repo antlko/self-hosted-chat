@@ -24,6 +24,7 @@ import { PresenceToggle } from './PresenceToggle';
 import { settingsItems } from './slots';
 import { Group, Pad, Row, Segmented, Tile } from './ui';
 import { ss } from './strings';
+import { cc } from '../colors/strings';
 
 const LANG_NAMES: Record<Lang, string> = { en: 'English', ru: 'Русский', uk: 'Українська' };
 const THEMES: Theme[] = ['system', 'light', 'dark'];
@@ -32,6 +33,7 @@ const THEMES: Theme[] = ['system', 'light', 'dark'];
 const loadOldDevice = () => import('../move/OldDevice');
 const loadCreateCode = () => import('../recovery/CreateCode');
 const loadRecoverySettings = () => import('../recovery/RecoverySettings');
+const loadListColor = () => import('../colors/ListColorSection');
 const loadAdmin = () => import('../admin/Admin');
 
 export function NameField() {
@@ -262,6 +264,10 @@ export function Settings() {
           <SegRow icon={IconGlobe} tone="blue" label={t('settings.language')}>
             <Segmented value={l} label={t('settings.language')} options={(Object.keys(LANG_NAMES) as Lang[]).map((id) => ({ id, text: LANG_NAMES[id] }))} onPick={(v) => void chooseLang(v)} />
           </SegRow>
+          <Pad class="sg-colors">
+            <p class="sg-sub">{cc('listTitle')}</p>
+            <Lazy load={loadListColor} pick={(m) => m.ListColorSection} />
+          </Pad>
         </Group>
         <Group head={ss('chats')} i={2}>
           <Row icon={IconFolder} tone="orange" chevron label={fs('open')} onClick={() => navigate('/folders')} />

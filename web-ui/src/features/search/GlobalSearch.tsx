@@ -1,3 +1,4 @@
+import { wakeSearch } from './wake';
 import { chats } from '../../app/state';
 import { lang } from '../../i18n';
 import { clearSearch, scheduleSearch } from './global';
@@ -23,6 +24,7 @@ export function GlobalSearchField() {
         spellcheck={false}
         enterkeyhint="search"
         value={q}
+        onFocus={wakeSearch}
         onInput={(e) => {
           query.value = e.currentTarget.value;
           scheduleSearch(e.currentTarget.value);

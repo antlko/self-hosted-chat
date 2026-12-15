@@ -8,6 +8,7 @@ import { toast } from '../../app/toast';
 import { type MessageView, PINNABLE, REACTIONS, mediaIdsOf } from '../../engine';
 import { t } from '../../i18n';
 import { IconCopy, IconForward, IconPin, IconReply, IconSelect, IconTrash, IconUnpin } from '../../ui/Icons';
+import { MenuScrim } from '../../ui/MenuScrim';
 import { usePresence } from '../../ui/motion';
 import { openOverlay } from '../../ui/overlays';
 import '../pins/pins.css';
@@ -135,8 +136,8 @@ export function deleteSelection(opener: HTMLElement | null): void {
 }
 
 const vv = (): VisualViewport | null => (typeof visualViewport === 'undefined' ? null : visualViewport);
-const MENU_W = 264;
-const ITEM_H = 44;
+const MENU_W = 248;
+const ITEM_H = 40; // a 38 px row + the 2 px gap
 /** Height of the reaction row above the action list (44 px + the 8 px gap): added to the clamp height. */
 const TOP_ROW_H = 52;
 
@@ -222,10 +223,10 @@ export function MessageMenuHost() {
   const items = () => [...(ref.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemcheckbox"]') ?? [])];
   return (
     <>
-      <div class="msg-menu-scrim rm-fade" data-phase={pres.phase} aria-hidden="true" />
+      <MenuScrim rect={shown.target} phase={pres.phase} />
       <div
         ref={ref}
-        class="msg-menu rm-fade"
+        class={`msg-menu rm-fade${shown.msg.outgoing ? ' out' : ''}`}
         data-phase={pres.phase}
         onAnimationEnd={pres.onAnimationEnd}
         // while it animates out the menu is no longer a menu: no role (not announced, not found), not focusable

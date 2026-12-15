@@ -5,7 +5,7 @@ import { EngineError } from './errors';
 import { type ChatRecord, type MessageRecord, type OutboxRecord, type PendingRef, type StoreOp, del, put } from '../store/types';
 import type { DecryptGroup } from '../sync/decrypt';
 import { outgoingStatus } from '../sync/status';
-import { DELETABLE, MAX_BODY_BYTES, MAX_DELETE_IDS, type MessageBody, PREVIEWABLE, REACTABLE, REACTIONS_KNOWN, decodeBody, encodeBody, isUuid, mediaIdsOf, previewOf } from './body';
+import { DELETABLE, EVENT_KINDS, MAX_BODY_BYTES, MAX_DELETE_IDS, type MessageBody, PREVIEWABLE, REACTABLE, REACTIONS_KNOWN, decodeBody, encodeBody, isHiddenRow, isUuid, mediaIdsOf, previewOf } from './body';
 import type { Ctx } from './ctx';
 import { defaultHighWater } from './highwater';
 import type { DeleteOutcome, DeleteResult, HighWaterStore, MessagePage, MessageView, ReactionOutcome, RotationReason } from './types';
@@ -837,7 +837,8 @@ export class MessageService {
       const b = r.body;
       if (!b || r.outgoing) continue;
       if (b.t === 'member_add') effects.push(() => this.c.chatsvc.handleVouch(r.chatId, r.senderUserId, b));
-      else if (b.t === 'meta') effects.push(() => this.c.chatsvc.applyMeta(r.chatId, r.senderUserId, b.name));
+      else if (b.t === 'meta' && b.op === 'name') effects.push(() => this.c.chatsvc.applyMeta(r.chatId, r.senderUserId, b.name));
+      else if (b.t === 'meta' || b.t === 'gphoto') effects.push(() => this.c.chatsvc.applyGroupPhoto(r.chatId, r.senderUserId, b.avatar, b.at));
       else if (b.t === 'profile') effects.push(() => this.c.chatsvc.applyProfile(r.senderUserId, b.name, b.avatar, r.ts, b.app, b.b));
     }
   }
@@ -1234,7 +1235,7 @@ export class MessageService {
         continue;
       }
       const r = await c.store.findMessageByClientId(chatId, id);
-      if (!r || r.deleted || r.kind === 'delete' || r.kind === 'reaction') results.set(id, 'not-found');
+      if (!r || r.deleted || isHiddenRow(r)) results.set(id, 'not-found');
       else if (r.state !== 'ok' || !DELETABLE.has(r.kind)) results.set(id, 'not-deletable');
       else if (mode === 'all' && !(r.outgoing && r.senderDevice === c.session.deviceId)) results.set(id, 'not-own');
       else good.push(r);
@@ -1321,7 +1322,7 @@ export class MessageService {
     if (chat.state !== 'active') throw new EngineError('CHAT_CLOSED');
     if (c.outbox.get(clientMsgId)?.chatId === chatId) return 'not-sent';
     const t = await c.store.findMessageByClientId(chatId, clientMsgId);
-    if (!t || t.kind === 'delete' || t.kind === 'reaction') return 'not-found';
+    if (!t || isHiddenRow(t)) return 'not-found';
     if (t.state !== 'ok' || t.deleted || !REACTABLE.has(t.kind)) return 'not-reactable';
     const me = c.session.userId;
     const queued = this.pendingReactions(chatId).get(clientMsgId);
@@ -1341,7 +1342,7 @@ export class MessageService {
     for (;;) {
       const rows = await this.c.store.queryMessages(chatId, { beforeSeq: before, limit: n + 1, order: 'desc' });
       for (const r of rows) {
-        if (r.deleted === 'me' || r.kind === 'delete' || r.kind === 'reaction') continue;
+        if (r.deleted === 'me' || isHiddenRow(r)) continue;
         out.push(r);
         if (out.length > n) return { rows: out, hasMore: true };
       }
@@ -1540,7 +1541,7 @@ export class MessageService {
   }
 
   private outboxViews(chatId: string): MessageView[] {
-    return this.c.outbox.chatItems(chatId).filter((o) => o.body.t !== 'delete' && o.body.t !== 'reaction').map((o) => this.outboxView(o));
+    return this.c.outbox.chatItems(chatId).filter((o) => !isHiddenRow({ kind: o.body.t, body: o.body })).map((o) => this.outboxView(o));
   }
 
   async loadLatest(chatId: string, n: number): Promise<MessagePage> {
@@ -1560,10 +1561,56 @@ export class MessageService {
     if (!this.c.chats.has(chatId)) throw new EngineError('NOT_FOUND');
     if (typeof clientMsgId !== 'string' || clientMsgId.length > 64) return null;
     const ob = this.c.outbox.get(clientMsgId);
-    if (ob && ob.chatId === chatId && ob.body.t !== 'delete' && ob.body.t !== 'reaction') return this.outboxView(ob);
+    if (ob && ob.chatId === chatId && !isHiddenRow({ kind: ob.body.t, body: ob.body })) return this.outboxView(ob);
     const r = await this.c.store.findMessageByClientId(chatId, clientMsgId);
-    if (!r || r.deleted === 'me' || r.kind === 'delete' || r.kind === 'reaction') return null;
+    if (!r || r.deleted === 'me' || isHiddenRow(r)) return null;
     return this.view(r, this.pendingReactions(chatId));
+  }
+
+  /** One card event row (`todo_op` / `vote`) of the chat: still queued (seq null, status pending / failed) or stored. null for anything else. */
+  async findEvent(chatId: string, clientMsgId: string): Promise<MessageView | null> {
+    if (!this.c.chats.has(chatId)) throw new EngineError('NOT_FOUND');
+    if (typeof clientMsgId !== 'string' || clientMsgId.length > 64) return null;
+    const ob = this.c.outbox.get(clientMsgId);
+    if (ob && ob.chatId === chatId) return EVENT_KINDS.has(ob.body.t) ? this.outboxView(ob) : null;
+    const r = await this.c.store.findMessageByClientId(chatId, clientMsgId);
+    return r && r.state === 'ok' && !r.deleted && EVENT_KINDS.has(r.kind) ? this.view(r, new Map()) : null;
+  }
+
+  /**
+   * Stored card event rows newer than `upTo`, ascending, found by walking the history newest -> oldest and reading at most `maxScan` rows
+   * (a safety net for features that fold events: the live feed is the `stored` event). `newest` = highest stored seq read (any kind), the
+   * caller's next `upTo`; `capped` = the scan stopped at `maxScan` before reaching `upTo`.
+   */
+  async scanEvents(chatId: string, upTo: number, maxScan: number): Promise<{ rows: (MessageView & { senderDevice: string })[]; newest: number; capped: boolean }> {
+    if (!this.c.chats.has(chatId)) throw new EngineError('NOT_FOUND');
+    const found: MessageRecord[] = [];
+    let before: number | undefined;
+    let newest = 0;
+    let scanned = 0;
+    let capped = false;
+    for (;;) {
+      const rows = await this.c.store.queryMessages(chatId, { beforeSeq: before, limit: 250, order: 'desc' });
+      if (!rows.length) break;
+      let reached = false;
+      for (const r of rows) {
+        if (r.seq <= upTo) {
+          reached = true;
+          break;
+        }
+        newest = Math.max(newest, r.seq);
+        scanned++;
+        if (r.state === 'ok' && !r.deleted && EVENT_KINDS.has(r.kind)) found.push(r);
+      }
+      if (reached || rows.length < 250) break;
+      if (scanned >= maxScan) {
+        capped = true;
+        break;
+      }
+      before = rows[rows.length - 1]!.seq;
+    }
+    const ov = new Map<string, { e: string; at: number; ordinal: number }>();
+    return { rows: found.sort((a, b) => a.seq - b.seq).map((r) => ({ ...this.view(r, ov), senderDevice: r.senderDevice })), newest, capped };
   }
 
   async loadBefore(chatId: string, beforeSeq: number, n: number): Promise<MessagePage> {

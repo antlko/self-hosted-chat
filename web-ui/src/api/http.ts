@@ -155,6 +155,10 @@ export class ApiClient {
   removeMember(chatId: string, userId: string): Promise<void> {
     return this.authed('DELETE', `/api/chats/${chatId}/members/${userId}`);
   }
+  /** Group admin only: promote (`admin`) or demote (`member`) another active member. */
+  setMemberRole(chatId: string, userId: string, role: 'admin' | 'member'): Promise<void> {
+    return this.authed('PUT', `/api/chats/${chatId}/members/${userId}`, { role });
+  }
   turn(): Promise<{ username: string; password: string; ttl: number; urls: string[]; direct?: boolean; stun?: string[] }> {
     return this.authed('GET', '/api/turn');
   }

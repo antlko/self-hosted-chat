@@ -5,6 +5,7 @@ import { toast } from '../../app/toast';
 import { Avatar } from '../../ui/Avatar';
 import { Lazy } from '../../ui/Lazy';
 import { openOverlay } from '../../ui/overlays';
+import { cc } from '../colors/strings';
 import { ph } from './strings';
 
 const IconCamera = () => (
@@ -15,14 +16,25 @@ const IconCamera = () => (
 );
 
 /** Opens the (lazy) crop editor for a picked file in an overlay. The editor decodes, validates and reports problems itself. */
-export function openPhotoEditor(file: Blob): void {
+export function openPhotoEditor(file: Blob, chatId?: string): void {
   openOverlay({
     id: 'avatar-editor',
     kind: 'dialog',
-    label: ph('title'),
-    render: (close) => <Lazy load={() => import('./AvatarEditor')} pick={(m) => m.AvatarEditor} file={file} close={close} />,
+    label: ph(chatId ? 'groupTitle' : 'title'),
+    render: (close) => <Lazy load={() => import('./AvatarEditor')} pick={(m) => m.AvatarEditor} file={file} chatId={chatId} close={close} />,
   });
 }
+
+/** Opens the (lazy) "photo from a colour" editor: a palette colour with the initials, saved through the same photo path. */
+export function openPresetPhotoEditor(name: string, chatId?: string): void {
+  openOverlay({
+    id: 'avatar-editor',
+    kind: 'dialog',
+    label: cc('photoColorsTitle'),
+    render: (close) => <Lazy load={loadPresetEditor} pick={(m) => m.PresetAvatarEditor} name={name} chatId={chatId} close={close} />,
+  });
+}
+const loadPresetEditor = () => import('../colors/PresetAvatarEditor');
 
 export async function removePhoto(): Promise<void> {
   try {
@@ -84,6 +96,9 @@ export function PhotoControl({ size, actions }: { size: number; actions?: boolea
       <div class="stack">
         <button type="button" class="btn secondary small" onClick={pick}>
           {ph(has ? 'change' : 'add')}
+        </button>
+        <button type="button" class="btn secondary small" data-testid="photo-colors" onClick={() => openPresetPhotoEditor(p?.name ?? '')}>
+          {cc('photoColors')}
         </button>
         {has && (
           <button type="button" class="btn secondary small" onClick={() => void removePhoto()}>

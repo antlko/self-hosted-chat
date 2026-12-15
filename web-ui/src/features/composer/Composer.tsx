@@ -2,12 +2,17 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import { attempt, engine } from '../../app/state';
 import { toast } from '../../app/toast';
 import { t } from '../../i18n';
-import { composerLeft, composerRight } from '../../ui/extensions';
+import { composerLeft, composerPlugins, composerRight, composerTakeover, type ComposerCtx } from '../../ui/extensions';
 import { IconSend } from '../../ui/Icons';
 import { ReplyBar } from '../messages/ReplyBar';
 import { clearReply, replyOf, replies } from '../messages/reply';
 import { autogrow, hasFinePointer, isEnterSend, maxHeightPx, supportsFieldSizing } from './autogrow';
 import { EmojiButton } from './EmojiButton';
+import './composer.css';
+import { availableCommands, type Command } from '../actions/registry';
+import { CommandPopup } from '../commands/CommandPopup';
+import type { CmdMatch } from '../commands/parse';
+import { LIST_ID, optionId, useCommands } from '../commands/useCommands';
 
 /** Message input pill. Per-chat drafts live in the engine. Slots: `composerLeft` (attach) and `composerRight` (mic, shown only while empty); an empty slot renders nothing. */
 export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: { chatId: string; initialDraft: string; onSent: () => void; focusOnOpen?: boolean }) {
@@ -17,11 +22,15 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
   const [hasText, setHasText] = useState(initialDraft.trim().length > 0);
   const [btn, setBtn] = useState<'hidden' | 'in' | 'out'>(hasText ? 'in' : 'hidden');
   const fieldSizing = useRef(supportsFieldSizing());
+  const cmds = availableCommands(chatId); // reactive: /todo, /vote, /article appear when their feature registers
+  const cmd = useCommands(cmds);
+  const takeover = composerTakeover.value?.chatId === chatId ? composerTakeover.value : null;
 
   useLayoutEffect(() => {
     const el = ta.current!;
     el.value = initialDraft;
     if (!fieldSizing.current) autogrow(el, maxHeightPx());
+    cmd.sync(el);
     return () => {
       // flush the draft when leaving the chat
       clearTimeout(draftTimer.current);
@@ -88,8 +97,17 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
     return () => vv?.removeEventListener('resize', on);
   }, []);
 
+  // the sheet that replaced the pill is gone: the field is ready again (desktop only: no keyboard pop-up on touch)
+  const hadTakeover = useRef(false);
+  useEffect(() => {
+    if (hadTakeover.current && !takeover && hasFinePointer()) ta.current?.focus({ preventScroll: true });
+    hadTakeover.current = !!takeover;
+  }, [takeover]);
+
   const onInput = () => {
     const el = ta.current!;
+    cmd.sync(el);
+    for (const p of composerPlugins.list()) p.onInput?.(ctx);
     const has = el.value.trim().length > 0;
     if (has !== hasText) setHasText(has);
     if (has && typeof engine.notifyTyping === 'function') engine.notifyTyping(chatId);
@@ -107,12 +125,39 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
     onInput();
   };
 
+  /** Replace the whole text, with the bookkeeping of typing (send button, autogrow, draft). */
+  const setText = (s: string) => {
+    const el = ta.current!;
+    el.value = s;
+    el.setSelectionRange(s.length, s.length);
+    onInput();
+  };
+  const ctx: ComposerCtx = {
+    chatId,
+    get el() {
+      return ta.current!;
+    },
+    clear: () => {
+      setText('');
+      clearTimeout(draftTimer.current);
+      void attempt(() => engine.setDraft(chatId, '')).catch(() => undefined);
+    },
+    setText,
+  };
+
+  /** Running a command NEVER sends the `/cmd` text: the field and its draft are emptied first, then the action opens (inside this key press / tap). The reply bar stays: whatever the action sends carries it. */
+  const runCommand = (m: CmdMatch<Command>, args: string) => {
+    ctx.clear();
+    m.action.run?.({ chatId, args, gesture: true });
+  };
+
   const send = () => {
     const el = ta.current!;
     const text = el.value.trim();
     if (!text) return;
     const reply = replyOf(chatId);
     el.value = '';
+    cmd.sync(el);
     setHasText(false);
     if (!fieldSizing.current) autogrow(el, maxHeightPx());
     el.focus(); // inside the user gesture: the on-screen keyboard stays open
@@ -132,6 +177,19 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (!(composing.current || e.isComposing || e.keyCode === 229)) {
+      const el = ta.current!;
+      for (const p of composerPlugins.list()) {
+        if (p.onKeyDown?.(e, ctx)) {
+          e.preventDefault();
+          return;
+        }
+      }
+      if (cmd.onKeyDown(e, el, runCommand)) {
+        e.preventDefault();
+        return;
+      }
+    }
     if (e.key === 'Escape' && !e.defaultPrevented && replyOf(chatId)) {
       e.preventDefault();
       clearReply(chatId);
@@ -143,48 +201,75 @@ export function Composer({ chatId, initialDraft, onSent, focusOnOpen = false }: 
     }
   };
 
+  const open = !!cmd.parsed;
   return (
-    <form
-      class="composer"
-      onSubmit={(e) => {
-        e.preventDefault();
-        send();
-      }}
-    >
+    <div class="composer">
       <ReplyBar chatId={chatId} />
-      <div class="field">
-        {composerLeft.list().map((e) => (
-          <e.component key={e.id} chatId={chatId} hasText={hasText} />
-        ))}
-        <textarea
-          ref={ta}
-          rows={1}
-          enterkeyhint="enter"
-          placeholder={t('chat.message')}
-          aria-label={t('chat.message')}
-          autocomplete="off"
-          autocapitalize="sentences"
-          onInput={onInput}
-          onKeyDown={onKeyDown}
-          onCompositionStart={() => (composing.current = true)}
-          onCompositionEnd={() => setTimeout(() => (composing.current = false), 0)}
-        />
-        <EmojiButton field={ta} onInsert={insertAtCaret} />
-        {btn === 'hidden' && !hasText && composerRight.list().map((e) => <e.component key={e.id} chatId={chatId} />)}
-        {btn !== 'hidden' && (
-          <button
-            type="submit"
-            class={`send ${btn}`}
-            aria-label={t('chat.send')}
-            aria-hidden={btn === 'out'}
-            tabIndex={btn === 'out' ? -1 : 0}
-            onMouseDown={(e) => e.preventDefault()}
-            onPointerDown={(e) => e.preventDefault()}
-          >
-            <IconSend />
-          </button>
-        )}
-      </div>
-    </form>
+      {takeover && (
+        // outside the <form>: a button or Enter inside the sheet must never submit (= send) the message text that waits underneath
+        <div class="takeover" role="group" data-testid="composer-takeover">
+          {takeover.render(() => {
+            if (composerTakeover.peek() === takeover) composerTakeover.value = null;
+          })}
+        </div>
+      )}
+      <form
+        class="composer-form"
+        hidden={!!takeover}
+        onSubmit={(e) => {
+          e.preventDefault();
+          send();
+        }}
+      >
+        <div class="field">
+          {composerLeft.list().map((e) => (
+            <e.component key={e.id} chatId={chatId} hasText={hasText} />
+          ))}
+          <textarea
+            ref={ta}
+            rows={1}
+            enterkeyhint="enter"
+            role={(open ? 'combobox' : undefined) as 'textbox' | undefined} // a combobox only while the popup is open (the field is a plain textbox otherwise)
+            aria-autocomplete={open ? 'list' : undefined}
+            aria-expanded={open ? 'true' : undefined}
+            aria-controls={open ? LIST_ID : undefined}
+            aria-activedescendant={open ? optionId(cmd.index) : undefined}
+            placeholder={t('chat.message')}
+            aria-label={t('chat.message')}
+            autocomplete="off"
+            autocapitalize="sentences"
+            onInput={onInput}
+            onKeyDown={onKeyDown}
+            onCompositionStart={() => (composing.current = true)}
+            onCompositionEnd={() => setTimeout(() => (composing.current = false), 0)}
+          />
+          {open && (
+            <CommandPopup
+              matches={cmd.parsed!.matches}
+              index={cmd.index}
+              footer={hasFinePointer()}
+              onHover={cmd.setIndex}
+              onRun={(i) => runCommand(cmd.parsed!.matches[i]!, cmd.parsed!.args)}
+            />
+          )}
+          {composerPlugins.list().map((p) => (p.Above ? <p.Above key={p.id} ctx={ctx} /> : null))}
+          <EmojiButton field={ta} onInsert={insertAtCaret} />
+          {btn === 'hidden' && !hasText && composerRight.list().map((e) => <e.component key={e.id} chatId={chatId} />)}
+          {btn !== 'hidden' && (
+            <button
+              type="submit"
+              class={`send ${btn}`}
+              aria-label={t('chat.send')}
+              aria-hidden={btn === 'out'}
+              tabIndex={btn === 'out' ? -1 : 0}
+              onMouseDown={(e) => e.preventDefault()}
+              onPointerDown={(e) => e.preventDefault()}
+            >
+              <IconSend />
+            </button>
+          )}
+        </div>
+      </form>
+    </div>
   );
 }

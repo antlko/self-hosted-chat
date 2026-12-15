@@ -10,55 +10,44 @@
 .attach-btn {
   color: var(--text-2);
 }
-.sheet {
+/* paperclip menu (ADR-015): a 232 px popover anchored to the clip; rows are features/actions/ActionRow (actions.css). transform + opacity only. */
+.amenu {
   position: absolute;
   inset-inline-start: 0;
   inset-block-end: calc(100% + 8px);
   z-index: 8;
   display: flex;
   flex-direction: column;
-  min-inline-size: 190px;
+  inline-size: 232px;
+  max-inline-size: calc(100vw - 20px);
   padding: 6px;
-  border-radius: 18px;
-  background: var(--panel);
-  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.2);
+  border-radius: var(--r-lg);
+  background: var(--menu-bg);
+  -webkit-backdrop-filter: var(--menu-blur, none);
+  backdrop-filter: var(--menu-blur, none);
+  box-shadow: var(--elev-2);
   transform-origin: bottom left;
-  animation: media-menu var(--dur-fast) var(--ease) both;
 }
-[dir='rtl'] .sheet {
+[dir='rtl'] .amenu {
   transform-origin: bottom right;
 }
-@keyframes media-menu {
+.amenu[data-phase='enter'] {
+  animation: amenu-in 140ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+}
+.amenu[data-phase='exit'] {
+  animation: amenu-out 100ms var(--ease-in) forwards;
+  pointer-events: none;
+}
+@keyframes amenu-in {
   from {
     opacity: 0;
-    transform: scale(0.92) translateY(6px);
+    transform: scale(0.92) translateY(4px);
   }
 }
-.sheet-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-block-size: 52px;
-  padding: 0 16px;
-  border: 0;
-  border-radius: 12px;
-  background: none;
-  color: var(--text);
-  font-size: 16px;
-  text-align: start;
-}
-.sheet-item.primary {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
-}
-.sheet-item:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-@media (hover: hover) {
-  .sheet-item:not(.primary):hover {
-    background: var(--hover);
+@keyframes amenu-out {
+  to {
+    opacity: 0;
+    transform: scale(0.92) translateY(4px);
   }
 }
 
@@ -879,4 +868,245 @@
 }
 .fb.st-expired {
   opacity: 0.7;
+}
+
+/* ---- mic <-> camera button (ADR-015): the two icons cross over with a 160 ms morph ---- */
+.mic-ico {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  transition: transform 160ms var(--ease), opacity 160ms var(--ease);
+}
+.mic-ico:not(.on) {
+  opacity: 0;
+  transform: scale(0.6) rotate(-45deg);
+}
+@media (prefers-reduced-motion: reduce) {
+  .mic-ico {
+    transition: opacity 120ms linear;
+  }
+  .mic-ico:not(.on) {
+    transform: none;
+  }
+}
+:root[data-lowfx] .mic-ico {
+  transition: opacity 120ms linear;
+}
+:root[data-lowfx] .mic-ico:not(.on) {
+  transform: none;
+}
+
+/* ---- round video recording: the 200 px circle above the composer ---- */
+.rec-vn .rec-wave {
+  visibility: hidden;
+}
+.vn-live {
+  position: absolute;
+  inset-inline-start: 50%;
+  inset-block-end: calc(100% + 16px);
+  translate: -50% 0;
+  inline-size: 200px;
+  block-size: 200px;
+  pointer-events: none;
+}
+[dir='rtl'] .vn-live {
+  translate: 50% 0;
+}
+.rec.locked .vn-live {
+  pointer-events: auto;
+}
+.vn-live .vn-disc {
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #000;
+  box-shadow: var(--shadow);
+}
+.vn-video {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+}
+.vn-video.mirror {
+  transform: scaleX(-1); /* a mirror for the sender; the recorded file is not mirrored */
+}
+.vn-spin {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  inline-size: 36px;
+  block-size: 36px;
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.35);
+  border-top-color: #fff;
+  animation: media-spin 0.9s linear infinite;
+}
+.vn-play {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  inline-size: 56px;
+  block-size: 56px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--pill);
+  color: #fff;
+}
+.vn-ring {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  rotate: -90deg;
+  pointer-events: none;
+}
+.vn-ring circle {
+  fill: none;
+  stroke-width: 4;
+}
+.vn-ring-bg {
+  stroke: rgba(255, 255, 255, 0.25);
+}
+.vn-ring-fg {
+  stroke: var(--accent);
+  stroke-linecap: round;
+  transition: stroke-dashoffset 120ms linear;
+}
+@media (prefers-reduced-motion: reduce) {
+  .vn-spin {
+    animation-duration: 2.4s;
+  }
+  .vn-ring-fg {
+    transition: none;
+  }
+}
+:root[data-lowfx] .vn-live .vn-disc {
+  box-shadow: none;
+}
+:root[data-lowfx] .vn-ring-fg {
+  transition: none;
+}
+
+/* ---- round video bubble ---- */
+.bubble:has(.vn) {
+  padding: 4px;
+}
+.bubble:has(.vn) .sender {
+  padding: 3px 8px 2px;
+}
+.bubble:has(.vn) .meta {
+  position: absolute;
+  inset-block-end: 12px;
+  inset-inline-end: 12px;
+  margin: 0;
+  float: none;
+  padding: 3px 7px;
+  border-radius: 10px;
+  background: var(--pill);
+  color: #fff;
+}
+.bubble:has(.vn) .meta .tick {
+  color: #fff;
+}
+.vn {
+  position: relative;
+  display: block;
+  inline-size: min(240px, 62vw);
+  aspect-ratio: 1;
+}
+.vn .vn-disc {
+  position: absolute;
+  inset: 6px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: var(--panel-2, #0003);
+}
+.vn-thumb {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  object-fit: cover;
+  filter: blur(6px);
+  transform: scale(1.1);
+}
+.vn .vn-video {
+  opacity: 0;
+}
+.vn .vn-video.on {
+  opacity: 1;
+}
+.vn-btn {
+  position: absolute;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #fff;
+  cursor: pointer;
+}
+.vn-btn .icon {
+  inline-size: 44px;
+  block-size: 44px;
+  padding: 10px;
+  border-radius: 50%;
+  background: var(--pill);
+}
+.vn.playing .vn-btn .icon {
+  opacity: 0;
+  transition: opacity 120ms linear;
+}
+.vn.playing .vn-btn:hover .icon,
+.vn.playing .vn-btn:focus-visible .icon {
+  opacity: 1;
+}
+.vn-btn .vn-spin {
+  position: static;
+}
+.vn-dur {
+  position: absolute;
+  inset-block-start: 12px;
+  inset-inline-start: 12px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background: var(--pill);
+  color: #fff;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.chip[data-kind='vnote'] .chip-ico img {
+  border-radius: 50%;
+}
+
+/* "Open as article" under a received .md file (ADR-015) */
+.fb-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.fb-art {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  padding: 2px 0 0 58px;
+  cursor: pointer;
+}
+[dir='rtl'] .fb-art {
+  padding: 2px 58px 0 0;
 }

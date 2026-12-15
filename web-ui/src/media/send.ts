@@ -3,7 +3,7 @@
  * sees a message that points at nothing); until then the composer tray shows progress/cancel/retry. The message is enqueued exactly
  * once, however often an upload had to be retried. Own photos/voice go straight into the decrypted cache (no re-download).
  */
-import type { Extras, FileBody, PhotoBody, PhotoItem, VoiceBody } from '../engine/body';
+import type { Extras, FileBody, PhotoBody, PhotoItem, VnoteBody, VoiceBody } from '../engine/body';
 import { lockGeneration } from '../app/lockCleanup';
 import { randomBytes } from '../crypto';
 import { toB64u } from './b64';
@@ -22,7 +22,7 @@ export interface PhotoAtt {
 }
 export interface Deps {
   makeJob(p: UploadParams): UploadJob;
-  enqueue(chatId: string, body: PhotoBody | FileBody | VoiceBody): Promise<unknown>;
+  enqueue(chatId: string, body: PhotoBody | FileBody | VoiceBody | VnoteBody): Promise<unknown>;
   cache: Pick<MediaCache, 'put'>;
   uuid(): string;
   /** how many records upload at once */
@@ -38,7 +38,7 @@ interface Item {
   mime: string;
 }
 
-type Build = (done: { item: Item; ctSha256: string }[]) => PhotoBody | FileBody | VoiceBody;
+type Build = (done: { item: Item; ctSha256: string }[]) => PhotoBody | FileBody | VoiceBody | VnoteBody;
 
 export class Sender {
   private running = 0;
@@ -93,6 +93,16 @@ export class Sender {
   voice(chatId: string, rec: { blob: Blob; mime: string; duration: number; waveform: number[] }, extras: Extras = {}): Record {
     const it = this.item(chatId, rec.blob, rec.mime);
     return this.add(chatId, 'voice', [it], { count: 1, build: ([d]) => ({ v: 1, t: 'voice', ...this.common(d!.item, d!.ctSha256), duration: Math.round(rec.duration * 10) / 10, waveform: rec.waveform, ...extras }) });
+  }
+
+  /** One round video (ADR-015): the recorded blob as is, with its 64 px first-frame thumb. */
+  vnote(chatId: string, rec: { blob: Blob; mime: string; duration: number; side: number; thumb?: string }, extras: Extras = {}): Record {
+    const it = this.item(chatId, rec.blob, rec.mime);
+    return this.add(chatId, 'vnote', [it], {
+      count: 1,
+      thumb: rec.thumb,
+      build: ([d]) => ({ v: 1, t: 'vnote', ...this.common(d!.item, d!.ctSha256), ...(rec.thumb ? { thumb: rec.thumb } : {}), duration: Math.round(rec.duration * 10) / 10, side: rec.side, ...extras }),
+    });
   }
 
   private add(chatId: string, kind: SendView['kind'], items: Item[], o: { thumb?: string; bg?: string; count: number; name?: string; build: Build }): Record {

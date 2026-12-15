@@ -3,7 +3,7 @@ import { engine } from '../../app/state';
 import { theme } from '../../app/prefs';
 import type { StoredBatch } from '../../engine';
 import { MESH, MeshPlayer, animateOn, cachedMesh, meshPixels, putPixels, tokenMs } from './mesh';
-import { PRESET_ID, bleedPx, blurPx, dimOpacity, presetById, presetLook, type Wallpaper } from './model';
+import { PRESET_ID, bleedPx, blurPx, dimOpacity, isFxPreset, presetById, presetLook, type Wallpaper } from './model';
 import { wallpapers } from './instance';
 import { catchUp } from './sync';
 import { wallpaperVersion, type Loaded } from './store';
@@ -38,9 +38,12 @@ function frame(wp: Wallpaper): Record<string, string> {
  * dark; wallpaper.css). Painted once per colour set from a cache; `pulse` (a counter) moves the colour points one slot over `--dur-xl` when it
  * changes and the local "Animate background" switch is on. Nothing runs while idle.
  */
-function PresetArt({ wp, pulse }: { wp: Wallpaper; pulse?: number }) {
+function PresetArt({ wp, pulse, still }: { wp: Wallpaper; pulse?: number; still?: boolean }) {
   const dark = useDark();
   const look = presetLook(wp.id, dark, wp.pattern);
+  const fx = isFxPreset(wp.id);
+  const host = useRef<HTMLDivElement>(null);
+  const overlay = useRef<HTMLCanvasElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const base = useRef<HTMLCanvasElement>(null); // dark + pattern: the same mesh, dimmed, under the masked one
   const paint = (bytes: Uint8ClampedArray<ArrayBuffer>): void => {
@@ -65,24 +68,40 @@ function PresetArt({ wp, pulse }: { wp: Wallpaper; pulse?: number }) {
   useEffect(() => {
     if (pulse === lastPulse.current) return;
     lastPulse.current = pulse;
-    if (animateOn()) player.current?.shift(tokenMs('--dur-xl', 450));
+    if (animateOn() && !fx) player.current?.shift(tokenMs('--dur-xl', 450)); // an animated background has its own motion
   }, [pulse]);
+  // animated built-in (ADR-016): a lazy chunk draws the effect while the page allows it (fx/loop.ts); thumbnails (`still`) draw one frame only
+  useEffect(() => {
+    if (!fx || !look) return;
+    let live = true;
+    let stop: (() => void) | undefined;
+    void import('./fx/run').then((m) => {
+      const meshes = [canvas.current, base.current].filter((c): c is HTMLCanvasElement => !!c);
+      if (!live || !host.current || !overlay.current) return;
+      stop = m.mountFx({ host: host.current, meshes, overlay: overlay.current, id: wp.id, colors: colors.current, dark, still })?.stop;
+    });
+    return () => {
+      live = false;
+      stop?.();
+    };
+  }, [fx, wp.id, dark, still, key]);
   if (!look) return null;
   return (
-    <div class="wp-art" data-k="preset" data-id={wp.id} data-dark={dark ? '1' : '0'} data-pat={look.pattern ? '1' : '0'} style={{ ...frame(wp), ...(look.pattern ? { '--wp-pat': look.pattern } : {}) }}>
+    <div ref={host} class="wp-art" data-k="preset" data-id={wp.id} data-dark={dark ? '1' : '0'} data-pat={look.pattern ? '1' : '0'} style={{ ...frame(wp), ...(look.pattern ? { '--wp-pat': look.pattern } : {}) }}>
       <canvas ref={base} class="wp-mesh wp-base" width={MESH} height={MESH} />
       <canvas ref={canvas} class="wp-mesh" width={MESH} height={MESH} />
       {look.pattern && <div class="wp-pat" />}
+      {fx && <canvas ref={overlay} class="wp-fx" width={2} height={2} />}
     </div>
   );
 }
 
 /** The picture + dim layer (also used by the picker's preview and tiles). */
-export function WallpaperArt({ wp, photoUrl, pulse }: { wp: Wallpaper; photoUrl?: string; pulse?: number }) {
+export function WallpaperArt({ wp, photoUrl, pulse, still }: { wp: Wallpaper; photoUrl?: string; pulse?: number; still?: boolean }) {
   if (wp.kind === 'none' || (wp.kind === 'photo' && !photoUrl)) return null;
   return (
     <>
-      {wp.kind === 'photo' ? <div class="wp-art" data-k="photo" style={{ ...frame(wp), '--wp-i': cssUrl(photoUrl!) }} /> : <PresetArt wp={wp} pulse={pulse} />}
+      {wp.kind === 'photo' ? <div class="wp-art" data-k="photo" style={{ ...frame(wp), '--wp-i': cssUrl(photoUrl!) }} /> : <PresetArt wp={wp} pulse={pulse} still={still} />}
       {wp.dim > 0 && <div class="wp-dim" style={{ opacity: String(dimOpacity(wp.dim)) }} />}
     </>
   );

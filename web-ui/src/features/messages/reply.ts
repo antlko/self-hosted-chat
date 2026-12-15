@@ -5,7 +5,7 @@
 import { signal } from '@preact/signals';
 import { onLock } from '../../app/lockCleanup';
 import { engine } from '../../app/state';
-import type { MessageView, ReplyRef } from '../../engine';
+import { FORWARDABLE, QUOTABLE as ENGINE_QUOTABLE, type MessageView, type ReplyRef } from '../../engine';
 import { MAX_BODY_BYTES, MAX_FWD_NAME, encodeBody } from '../../engine/body';
 import { t } from '../../i18n';
 import { ms } from './strings';
@@ -17,6 +17,12 @@ export function oneLine(s: string, max = 100): string {
   const cps = Array.from(c); // by code point: never a lone surrogate before the ellipsis
   return cps.length > max ? `${cps.slice(0, max - 1).join('')}…` : c;
 }
+
+/** " 0:42" (with a leading space) for a round video, '' when the duration is unknown. */
+const vnoteDuration = (m: MessageView): string => {
+  const d = Math.round((m.body as { duration?: number } | null)?.duration ?? 0);
+  return d > 0 ? ` ${Math.floor(d / 60)}:${String(d % 60).padStart(2, '0')}` : '';
+};
 
 /** Localized one-line description of a message for quotes and the reply bar. */
 export function snippetOf(m: MessageView): string {
@@ -30,6 +36,14 @@ export function snippetOf(m: MessageView): string {
       return `\u{1F4C4} ${oneLine(b?.name ?? ms('file'))}`;
     case 'voice':
       return `\u{1F3A4} ${t('msg.voice')}`;
+    case 'todo':
+      return `\u2611 ${oneLine((m.body as { title?: string } | null)?.title || t('msg.todo'))}`;
+    case 'poll':
+      return `\u{1F4CA} ${oneLine((m.body as { q?: string } | null)?.q ?? t('msg.poll'))}`;
+    case 'article':
+      return `\u{1F4C4} ${oneLine((m.body as { title?: string } | null)?.title ?? t('msg.article'))}`;
+    case 'vnote':
+      return `\u{1F3A5} ${t('msg.vnote')}${vnoteDuration(m)}`;
     default:
       return '';
   }
@@ -43,7 +57,8 @@ export function nameInChat(chatId: string, userId: string): string {
   return m?.name || t('common.unknown');
 }
 
-export const QUOTABLE = new Set(['text', 'photo', 'file', 'voice']);
+/** What a reply may quote: the engine's set (text, photo, file, voice, checklist, poll, article, round video). */
+export const QUOTABLE: ReadonlySet<string> = ENGINE_QUOTABLE;
 
 /** Largest attachment that is forwarded by downloading, decrypting and re-encrypting it in this tab (the same download path as viewing it). */
 export const FORWARD_MAX_BYTES = 64 * 1024 * 1024;
@@ -58,7 +73,11 @@ export function forwardable(m: MessageView): boolean {
     case 'photo':
     case 'file':
     case 'voice':
+    case 'vnote':
       return (b.size ?? 0) + (b.more ?? []).reduce((n, x) => n + x.size, 0) <= FORWARD_MAX_BYTES;
+    case 'todo':
+    case 'article':
+      return FORWARDABLE.has(m.kind); // a poll is not forwardable
     default:
       return false;
   }

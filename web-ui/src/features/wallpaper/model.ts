@@ -28,12 +28,14 @@ export const NONE: Wallpaper = { kind: 'none', id: '', blur: 0, dim: 0, pattern:
 export type { PatternId } from './patterns';
 
 type Mesh4 = readonly [string, string, string, string];
-interface Preset {
+export interface Preset {
   id: string;
   /** The four mesh colours per theme (dark: mid-dark and clearly coloured, they show through the pattern over a base just below them). */
   light: Mesh4;
   dark: Mesh4;
   pattern: PatternId;
+  /** Animated built-in (ADR-016): the effect drawn over / into the mesh (fx/effects.ts). The wire carries only the id, like any preset. */
+  fx?: boolean;
 }
 
 /**
@@ -62,9 +64,23 @@ export const PRESETS: readonly Preset[] = [
   { id: 'rose', light: ['#f09ab4', '#fbd0dc', '#e07a9c', '#fff0f4'], dark: ['#7c2741', '#902543', '#6c2b41', '#a11c40'], pattern: 'love' },
   { id: 'emerald', light: ['#58c88e', '#aee8c4', '#2fa57a', '#dcf7e8'], dark: ['#2c5c43', '#33744c', '#235140', '#338357'], pattern: 'nature' },
   { id: 'cosmos', light: ['#8a6fe0', '#d08fe8', '#5a78e8', '#f0c8f4'], dark: ['#39296c', '#602b74', '#22326f', '#7a2f82'], pattern: 'space' },
+  // animated built-ins, added 2026-12-14 (ADR-016). Ids are at most 16 characters (the wire decoder's cap). An older client shows the default
+  // background for them. Colours: the still frame (reduced motion, low-effects mode, hidden page) and the base the effect moves over.
+  { id: 'fx-aurora', light: ['#7fd9c4', '#b4a2f2', '#72b4f2', '#f2cdf2'], dark: ['#1f6b5a', '#3b277f', '#204e7a', '#7d347d'], pattern: 'space', fx: true },
+  { id: 'fx-shimmer', light: ['#f3b6d6', '#b9c4f6', '#f9dba8', '#bfeaf3'], dark: ['#6a2a55', '#2c3a7a', '#6b4d1f', '#1f5a66'], pattern: 'love', fx: true },
+  { id: 'fx-bokeh', light: ['#f7a98f', '#f2c3e0', '#9fb6f4', '#fbe0b0'], dark: ['#7a3320', '#6b2a58', '#2b3b80', '#74541a'], pattern: 'chat', fx: true },
+  { id: 'fx-waves', light: ['#4fb4d8', '#8fe0e0', '#3d86c8', '#c4f1f0'], dark: ['#124b63', '#176b73', '#173f6e', '#1b7a80'], pattern: 'weather', fx: true },
+  { id: 'fx-stars', light: ['#2f3f8a', '#5a4aa2', '#223572', '#6e5cb0'], dark: ['#0f1538', '#241a4f', '#0b1230', '#2f1f5e'], pattern: 'space', fx: true },
+  { id: 'fx-snow', light: ['#5f95d4', '#93bfec', '#4a7fc2', '#b6d6f4'], dark: ['#1c3350', '#25476b', '#1a2b45', '#2a5078'], pattern: 'weather', fx: true },
+  { id: 'fx-rain', light: ['#7f98ae', '#a9bccb', '#6c869e', '#c6d3de'], dark: ['#222e3a', '#2b3c4b', '#1d2833', '#32475a'], pattern: 'weather', fx: true },
+  { id: 'fx-embers', light: ['#f09a52', '#e9726a', '#f4bd6c', '#d9566c'], dark: ['#4a1d12', '#5c1a2a', '#4f2a10', '#6a2418'], pattern: 'geometry', fx: true },
 ];
 
 export const presetById = (id: string): Preset | undefined => PRESETS.find((p) => p.id === id);
+/** The built-in still presets and the animated ones, in picker order. */
+export const STILL_PRESETS: readonly Preset[] = PRESETS.filter((p) => !p.fx);
+export const FX_PRESETS: readonly Preset[] = PRESETS.filter((p) => p.fx);
+export const isFxPreset = (id: string): boolean => !!presetById(id)?.fx;
 /** The shape of a preset id this app accepts from storage or the wire, known or not (an unknown one shows the default background). */
 export const PRESET_ID = /^[a-z][a-z0-9-]{0,23}$/;
 
