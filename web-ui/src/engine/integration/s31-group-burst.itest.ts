@@ -47,7 +47,7 @@ describe.skipIf(!!skipReason())('S31: burst of sends from a freshly joined group
   }
   /**
    * No failed / undecryptable rows. `onlyOwn`: look at the viewer's own sends only. A joiner can be handed one message another member sealed BEFORE it
-   * joined (sequenced between the join and the inviter's member_add); it cannot be read by design and shows up as REPLAY. That race is not what this file tests.
+   * joined (sequenced between the join and the inviter's member_add); it cannot be read by design; it is stored as a hidden PREDATES_JOIN row (see s32). That race is not what this file tests.
    */
   const noBad = async (cl: Client, chatId: string, onlyOwn = false) => {
     const bad = (await cl.messages(chatId)).filter((m) => (!onlyOwn || m.outgoing) && (m.state === 'failed' || m.state === 'pending-decrypt' || m.status === 'failed'));

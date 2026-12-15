@@ -266,7 +266,7 @@ engines with in-memory stores against the binary. It never touches `chat_*` volu
 
 * Message bodies, previews, drafts, profile and contact names are LDK-encrypted per record (ADR-001); ids/seq/timestamps/membership are not. Without app-lock the LDK itself is only device-key wrapped.
 * Existing group members become trusted for a joiner only through the verified inviter's `others` vouch (or `acceptMember`); if the inviter is offline right after the join they stay `awaiting`.
-* Messages sealed before a member joined but sent after the join cannot be read by that member (`REPLAY`, shown as `failed`).
+* Messages sealed before a member joined but sent after the join cannot be read by that member (the crypto layer says `REPLAY`: the counter is below the chain start it was given). They were never meant for it, so the engine stores them as a hidden `failed` row with reason `PREDATES_JOIN` (kind `unknown`, `h:1`; the cursor still advances) and the timeline shows nothing. The same hiding applies to any `REPLAY` (a duplicate or re-sent envelope, or a counter whose skipped key was already pruned after 30 days / 2000 skips): the engine cannot tell these apart from "below the chain start", and none of them carries authenticated new content. Every other failure (bad signature, missing key, malformed) stays a visible `failed` row.
 * After a restore from backup, own messages that the backup lacks appear as `failed` placeholders (`OWN_UNKNOWN`): their content is not recoverable.
 * The Worker decrypt backend, media kinds, search, calls and push are later stages; only the hooks/types exist.
 

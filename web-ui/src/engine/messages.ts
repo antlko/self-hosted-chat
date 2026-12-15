@@ -22,6 +22,15 @@ const FLUSH_RETRY_MS = 3000; // default for opts.sendRetryMs
 
 type Effect = () => Promise<void> | void;
 
+/**
+ * Failure reason of a message whose counter lies below the first counter of the sender chain this device was given (the crypto layer reports it as
+ * REPLAY). Our chain starts at the counter current when the sender learned about this device, so everything below was sealed before that: it was never
+ * meant for us (the message was sequenced after our join but sealed before the sender saw it). Such a row is stored (the cursor must advance) but hidden.
+ * Members that were in the group from the chain start get the chain from counter 0 (KeyService.newSender), so a genuinely lost message is not affected.
+ */
+const PREDATES = 'PREDATES_JOIN';
+const failedBody = (reason: string): MessageBody | null => (reason === PREDATES ? { v: 1, t: 'unknown', h: 1 } : null);
+
 interface Cand {
   seq: number;
   from: string;
@@ -829,7 +838,7 @@ export class MessageService {
   }
 
   private failedRec(chatId: string, it: { seq: number; from: string; clientMsgId: string; ts: number }, reason: string, senderUserId: string): MessageRecord {
-    return { chatId, seq: it.seq, clientMsgId: it.clientMsgId, senderDevice: it.from, senderUserId, ts: it.ts, outgoing: false, state: 'failed', kind: 'unknown', body: null, reason };
+    return { chatId, seq: it.seq, clientMsgId: it.clientMsgId, senderDevice: it.from, senderUserId, ts: it.ts, outgoing: false, state: 'failed', kind: 'unknown', body: failedBody(reason), reason };
   }
 
   private bodyEffects(recs: MessageRecord[], effects: Effect[]): void {
@@ -911,7 +920,7 @@ export class MessageService {
             anyOk = true;
             const body = decodeBody(o.plaintext);
             results.set(o.seq, body ? { c: cand, state: 'ok', body, senderUserId: grp.userId } : { c: cand, state: 'failed', reason: 'BAD_BODY', senderUserId: grp.userId });
-          } else results.set(o.seq, { c: cand, state: 'failed', reason: o.code, senderUserId: grp.userId });
+          } else results.set(o.seq, { c: cand, state: 'failed', reason: o.code === 'REPLAY' ? PREDATES : o.code, senderUserId: grp.userId });
         }
         if (anyOk) chainOps.push(await c.keys.recvOp(chat.chatId, grp.dev, grp.skId, gr.chainState, grp.installedAt));
       }
@@ -970,7 +979,7 @@ export class MessageService {
         resolved.push(
           r.state === 'ok'
             ? { ...o, senderUserId: r.senderUserId, state: 'ok', kind: r.body.t, body: r.body, reason: undefined, envelope: undefined }
-            : { ...o, senderUserId: r.senderUserId, state: 'failed', kind: 'unknown', body: null, reason: r.reason, envelope: undefined },
+            : { ...o, senderUserId: r.senderUserId, state: 'failed', kind: 'unknown', body: failedBody(r.reason), reason: r.reason, envelope: undefined },
         );
       }
       const dx = await this.applyDeletes(chat, resolved);

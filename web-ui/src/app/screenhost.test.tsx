@@ -6,7 +6,10 @@ import en from '../i18n/en.json';
 
 // ScreenHost (inside Shell): a screen stays mounted while it slides out and goes away on its animationend (fallback timer otherwise).
 vi.mock('../features/chats/ChatList', () => ({ ChatList: () => null }));
-vi.mock('../features/chats/NewChat', () => ({ NewChat: () => <p>new chat screen</p> }));
+vi.mock('../features/chats/NewChat', async () => {
+  const { Screen } = await import('../ui/Screen');
+  return { NewChat: () => <Screen title="New" back="/"><p>new chat screen</p></Screen> };
+});
 vi.mock('../features/chats/Resizer', () => ({ Resizer: () => null, applyWidth: () => undefined }));
 vi.mock('../features/messages/ChatView', () => ({ ChatView: () => null }));
 vi.mock('../features/chats/rowMenu', () => ({ RowMenuHost: () => null }));
@@ -73,5 +76,32 @@ describe('ScreenHost', () => {
     act(() => void (path.value = '/new'));
     expect(screenEl(container)!.classList.contains('leaving')).toBe(false);
     expect(screenEl(container)!.getAttribute('aria-hidden')).toBe('false');
+  });
+});
+
+describe('ScreenHost sequences', () => {
+  it.each([
+    ['new -> chat', ['/new', '/c/a']],
+    ['new -> invite -> chat', ['/new', '/c/a/invite', '/c/a']],
+  ])('%s leaves no .screen', async (_n, seq) => {
+    const { container, findByText } = render(<Shell />);
+    vi.useFakeTimers();
+    for (const p of seq) act(() => void (path.value = p));
+    await act(async () => void vi.advanceTimersByTime(1000));
+    expect(screenEl(container)).toBeNull();
+    void findByText;
+  });
+
+  it('a screen that is sliding out no longer reacts to Esc (a second Esc must not pop the history again)', async () => {
+    const { container, findByText } = render(<Shell />);
+    history.replaceState({ depth: 1 }, '', '/c/a');
+    act(() => void (path.value = '/new'));
+    await findByText('new chat screen');
+    const back = vi.spyOn(history, 'back');
+    act(() => void (path.value = '/c/a')); // the screen now slides out
+    expect(screenEl(container)!.classList.contains('leaving')).toBe(true);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(back).not.toHaveBeenCalled();
+    expect(path.value).toBe('/c/a');
   });
 });
