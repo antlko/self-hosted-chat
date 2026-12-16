@@ -15,7 +15,12 @@ const rule = (sel: string): string => {
 const px = (block: string, name: string): number => Number(new RegExp(`${name}:\\s*(\\d+)px`).exec(block)?.[1]);
 
 describe('profilebg.css: a sky above, a ground strip below', () => {
-  it.each(['list', 'drawer', 'info'] as const)('the %s header reserves a ground strip that fits the scenery and a fade that is part of it', (v) => {
+  it.each(['list', 'drawer'] as const)('the %s header is SKY ONLY: no ground strip (--ph-ground 0), a fade that melts it into the list', (v) => {
+    const b = rule(`.ph-${v}[data-season='1']`);
+    expect(px(b, '--ph-ground')).toBe(0);
+    expect(px(b, '--ph-soft')).toBeGreaterThan(0);
+  });
+  it.each(['info'] as const)('the %s header reserves a ground strip that fits the scenery and a fade that is part of it', (v) => {
     const b = rule(`.ph-${v}[data-season='1']`);
     const g = px(b, '--ph-ground');
     const soft = px(b, '--ph-soft');
@@ -33,7 +38,7 @@ describe('profilebg.css: a sky above, a ground strip below', () => {
     }
   });
   it('the content rows end above the strip (the padding below them is the strip), for seasons only', () => {
-    expect(rule(`.ph-list[data-season='1'] > .ph-content,\n.ph-drawer[data-season='1'] > .ph-content`)).toContain('padding-block-end: var(--ph-ground)');
+    expect(rule(`.ph-list[data-season='1'] > .ph-content,\n.ph-drawer[data-season='1'] > .ph-content`)).toContain('padding-block-end: calc(var(--ph-ground) + 18px)');
     expect(rule(`.ph-info[data-season='1'] > .ph-content`)).toContain('var(--ph-ground)');
     // a legacy (non-season) art keeps the old, smaller padding
     expect(rule(`.ph-list[data-has-bg='1'] > .ph-content,\n.ph-drawer[data-has-bg='1'] > .ph-content`)).toContain('padding-block-end: 22px');

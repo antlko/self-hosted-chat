@@ -55,6 +55,14 @@ describe('mountSeason hands the ground strip of the header to the scene', () => 
     expect(canvas.height).toBe(574); // 287 * 2
     expect(calls[0]!.lay).toEqual({ g: 120, soft: 28 });
   });
+  it('a sky-only header (--ph-ground: 0px, the chat list) builds the scene taller by a nominal strip below the canvas', () => {
+    vars = { '--ph-ground': '0px', '--ph-soft': '14px', '--ph-over': '12px' };
+    const { el, canvas } = host(375, 215);
+    mountSeason({ host: el, canvas, id: 'pf-winter-2', still: true, over: true })();
+    expect(canvas.height).toBe(430);
+    expect(calls[0]!.lay).toEqual({ g: 88, soft: 0 }); // 44 css px * 2
+    expect(calls[0]!.h).toBe(430 + 88 + 48); // the strip starts 24 css px below the canvas, so nothing of it (a low cloud) peeks out
+  });
   it('a card has no fade: --ph-soft 0 gives soft 0', () => {
     vars = { '--ph-ground': '52px', '--ph-soft': '0px' };
     const { el, canvas } = host(343, 300);

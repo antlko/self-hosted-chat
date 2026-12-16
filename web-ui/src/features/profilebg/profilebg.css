@@ -26,11 +26,11 @@
    part of the bottom edge that melts into the list below (a card keeps a hard edge). The scene reads both (scene/mount.ts) and stands houses, trees, hay, palms,
    flowers and snow banks only in the strip; the sky keeps soft, dim, slow things. */
 .ph-list[data-season='1'] {
-  --ph-ground: 72px;
+  --ph-ground: 0px; /* the chat list and the drawer show the SKY only (the scene, scene/mount.ts, keeps its ground below the visible box); the scenery stands in the profile cards */
   --ph-soft: 14px;
 }
 .ph-drawer[data-season='1'] {
-  --ph-ground: 64px;
+  --ph-ground: 0px;
   --ph-soft: 16px;
 }
 .ph-info[data-season='1'] {
@@ -64,7 +64,7 @@
 }
 .ph-list[data-season='1'] > .ph-content,
 .ph-drawer[data-season='1'] > .ph-content {
-  padding-block-end: var(--ph-ground);
+  padding-block-end: calc(var(--ph-ground) + 18px);
 }
 .ph-list[data-has-bg='1'] .ph-art,
 .ph-drawer[data-has-bg='1'] .ph-art {

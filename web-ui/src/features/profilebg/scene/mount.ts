@@ -7,7 +7,7 @@
 import { FxLoop } from '../../wallpaper/fx/loop';
 import { watchFx } from '../../wallpaper/fx/watch';
 import { canonSeasonBg } from '../../../engine/profilebg';
-import { fallOver } from './kit';
+import { fallOver, GROUND_NOM } from './kit';
 import { createScene, seedOf, STILL_T, type Lay, type MkSprite, type Scene } from './seasons';
 
 export const SEASON_FPS = 30;
@@ -56,6 +56,7 @@ export function mountSeason(o: SeasonMountOpts): () => void {
     ctx = null;
   }
   let scene: Scene | null = null;
+  let skyOnly = false;
   let overPx = 0; // canvas pixels of the overhang under the scene box
   let layKey = ''; // the ground strip the scene was built for
   let fade: CanvasGradient | null = null; // erases the overhang towards its bottom edge (one fillRect a frame, no CSS mask on a moving canvas)
@@ -72,14 +73,20 @@ export function mountSeason(o: SeasonMountOpts): () => void {
     const gCss = parseFloat(getComputedStyle(o.host).getPropertyValue('--ph-ground')) || 0;
     const sCss = parseFloat(getComputedStyle(o.host).getPropertyValue('--ph-soft')) || 0;
     const k = s.h / hh;
-    const lay: Lay | undefined = gCss > 0 && hh > gCss * 1.5 ? { g: Math.round(gCss * k), soft: Math.round(sCss * k) } : undefined;
-    const lk = lay ? `${lay.g}/${lay.soft}` : '';
+    // `--ph-ground: 0px` set on purpose = a SKY-ONLY header (chat list, drawer): the scene is built taller by a nominal strip that lies below the canvas and is never seen
+    skyOnly = gCss === 0 && getComputedStyle(o.host).getPropertyValue('--ph-ground').trim() !== '';
+    const lay: Lay | undefined = skyOnly
+      ? { g: Math.round(GROUND_NOM * k), soft: 0 }
+      : gCss > 0 && hh > gCss * 1.5
+        ? { g: Math.round(gCss * k), soft: Math.round(sCss * k) }
+        : undefined;
+    const lk = lay ? `${lay.g}/${lay.soft}/${skyOnly ? 's' : ''}` : '';
     if (scene && o.canvas.width === s.w && o.canvas.height === s.h && ov === overPx && lk === layKey) return;
     o.canvas.width = s.w;
     o.canvas.height = s.h;
     overPx = ov;
     layKey = lk;
-    scene = createScene(o.id, s.w, s.h - ov, isDark(), seedOf(canonSeasonBg(o.id)), mkSprite, lay);
+    scene = createScene(o.id, s.w, skyOnly && lay ? s.h + lay.g + Math.round(24 * k) : s.h - ov, isDark(), seedOf(canonSeasonBg(o.id)), mkSprite, lay);
     fade = null;
     if (ov > 0 && ctx) {
       const g = ctx.createLinearGradient(0, s.h - ov, 0, s.h);
@@ -94,7 +101,7 @@ export function mountSeason(o: SeasonMountOpts): () => void {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.globalAlpha = 1;
     ctx.clearRect(0, 0, o.canvas.width, o.canvas.height);
-    fallOver.px = overPx;
+    fallOver.px = skyOnly ? 0 : overPx;
     try {
       scene.draw(ctx, t, dt);
     } finally {
