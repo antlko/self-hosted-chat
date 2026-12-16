@@ -6,8 +6,12 @@ import { MAX_PINS, folderIncludes, tabOrder, type ChatSummary } from '../../engi
 import { mainChats } from './archive';
 import { fs } from './foldersStrings';
 
-/** The tab on screen: a folder that no longer exists falls back to "All". */
-export const currentTab = computed(() => (folderState.value.folders.some((f) => f.id === chatTab.value) ? chatTab.value : 'all'));
+/** The tab on screen: nothing chosen yet (or a folder that no longer exists) falls back to the first tab. */
+export const currentTab = computed(() => {
+  const t = chatTab.value;
+  if (t === 'all' || folderState.value.folders.some((f) => f.id === t)) return t;
+  return tabIds.value[0] ?? 'all';
+});
 /** Tabs are shown only when the user created at least one folder. */
 export const showTabs = computed(() => folderState.value.folders.length > 0);
 

@@ -16,8 +16,8 @@ export const chats = signal<ChatSummary[]>([]);
 const NO_FOLDERS: ChatFoldersState = { pins: [], folders: [], allIndex: 0 };
 /** Pins and folders of this device (Engine.getChatFolders), refreshed on the `chatFolders` event. */
 export const folderState = signal<ChatFoldersState>(NO_FOLDERS);
-/** The tab shown over the chat list: 'all' or a folder id (this session only). */
-export const chatTab = signal<string>('all');
+/** The tab shown over the chat list: 'all' or a folder id (this session only); '' = not chosen yet, the first tab is shown. */
+export const chatTab = signal<string>('');
 function refreshFolders(): void {
   folderState.value = engine.getChatFolders();
 }
@@ -195,7 +195,7 @@ export function lockCleanup(): void {
   dirtyMsgs.clear();
   chats.value = [];
   folderState.value = NO_FOLDERS;
-  chatTab.value = 'all';
+  chatTab.value = '';
   toasts.value = [];
   runLockCleanup();
 }
