@@ -7,6 +7,7 @@
   display: grid;
   grid-template-columns: min(var(--sidebar-w, 340px), max(260px, calc(100vw - 320px))) 0 minmax(0, 1fr);
   overflow: hidden;
+  overflow: clip; /* unlike hidden, clip can never be scrolled by focus / scrollIntoView (a mobile bug shifted the whole app sideways) */
   background: var(--bg);
 }
 .sidebar {
@@ -86,6 +87,7 @@
   min-block-size: 0;
   overflow-y: auto;
   overflow-x: hidden; /* a wide child must never make the whole screen scroll sideways */
+  overflow-x: clip;
   overscroll-behavior: contain;
   padding: 16px;
   padding-block-end: calc(16px + var(--safe-b));

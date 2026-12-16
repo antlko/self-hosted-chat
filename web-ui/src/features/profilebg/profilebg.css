@@ -30,8 +30,13 @@
   --ph-soft: 14px;
 }
 .ph-drawer[data-season='1'] {
-  --ph-ground: 0px;
-  --ph-soft: 16px;
+  --ph-ground: 64px; /* the drawer shows the full scene (houses, firs, ...) like a profile card; only the chat list is sky-only */
+  --ph-soft: 0px;
+  --ph-fade: none;
+}
+.ph-drawer[data-season='1'] .ph-art {
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 .ph-info[data-season='1'] {
   --ph-ground: 64px;

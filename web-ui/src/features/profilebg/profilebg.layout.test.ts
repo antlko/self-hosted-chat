@@ -15,20 +15,19 @@ const rule = (sel: string): string => {
 const px = (block: string, name: string): number => Number(new RegExp(`${name}:\\s*(\\d+)px`).exec(block)?.[1]);
 
 describe('profilebg.css: a sky above, a ground strip below', () => {
-  it.each(['list', 'drawer'] as const)('the %s header is SKY ONLY: no ground strip (--ph-ground 0), a fade that melts it into the list', (v) => {
+  it.each(['list'] as const)('the %s header is SKY ONLY: no ground strip (--ph-ground 0), a fade that melts it into the list', (v) => {
     const b = rule(`.ph-${v}[data-season='1']`);
     expect(px(b, '--ph-ground')).toBe(0);
     expect(px(b, '--ph-soft')).toBeGreaterThan(0);
   });
-  it.each(['info'] as const)('the %s header reserves a ground strip that fits the scenery and a fade that is part of it', (v) => {
+  it.each(['info', 'drawer'] as const)('the %s header reserves a ground strip that fits the scenery and a fade that is part of it', (v) => {
     const b = rule(`.ph-${v}[data-season='1']`);
     const g = px(b, '--ph-ground');
     const soft = px(b, '--ph-soft');
     expect(g).toBeGreaterThanOrEqual(44); // room for houses, trees and palms
     expect(g).toBeLessThanOrEqual(80); // but not a tall dead block under the tabs
     expect(soft).toBeLessThanOrEqual(g / 2); // the fade never eats more than half of the strip
-    if (v === 'info') expect(soft).toBe(0); // a card keeps its hard edge
-    else expect(soft).toBeGreaterThan(0); // a header melts into the list
+    expect(soft, v).toBe(0); // a card and the drawer keep a hard edge
   });
   it('the falling things spill only a few px below the header: --ph-over is small (they must fade out before the first row\'s title)', () => {
     for (const sel of ['.ph[data-over=\'1\']', '.ph-drawer[data-over=\'1\']', '.ph-info[data-over=\'1\']']) {
