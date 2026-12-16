@@ -444,11 +444,10 @@ html:root .ph-sky.ph-sky-over {
 .ph-list[data-season='1'] .folder-tab:not([aria-selected='true']) {
   color: var(--ph-fg2);
 }
-/* the active-tab indicator: thicker, and a soft halo of the opposite colour so it holds >= 3:1 on any sky */
+/* the active-tab indicator: a clean solid bar (no box-shadow: the indicator is stretched by transform, which smeared any shadow into a grey strip) */
 .ph-list[data-season='1'] .folder-underline {
   background: var(--ph-fg);
-  block-size: 4px;
-  box-shadow: 0 0 0 1px var(--ph-pill-ring);
+  block-size: 3px;
 }
 .ph-list[data-season='1'] .folder-unread {
   background: var(--ph-fg);

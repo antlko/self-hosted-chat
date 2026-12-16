@@ -66,7 +66,8 @@ describe('profilebg.css: a sky above, a ground strip below', () => {
     expect(rule(`.ph[data-season='1']`)).toMatch(/--ph-fg: #1[0-9a-f]{5}/); // dark ink
     expect(rule(`:root[data-theme='dark'] .ph[data-season='1']`)).toContain('--ph-fg: #fff');
     for (const sel of [`.ph-list[data-season='1'] .sr-input`, `.ph-list[data-season='1'] .folder-underline`, `.ph-drawer[data-season='1'] .drawer-name`]) expect(css).toContain(sel);
-    expect(rule(`.ph-list[data-season='1'] .folder-underline`)).toMatch(/block-size: 4px/); // a bold active-tab indicator with a halo
+    expect(rule(`.ph-list[data-season='1'] .folder-underline`)).toMatch(/block-size: 3px/); // a clean solid active-tab indicator
+    expect(rule(`.ph-list[data-season='1'] .folder-underline`)).not.toMatch(/box-shadow/); // transform-scaled shadows smear
   });
   it('a legacy art behind the list and the drawer gets a frosted, darkened backing under the rows', () => {
     expect(css).toContain(`.ph-list[data-has-bg='1']:not([data-season]) > .ph-content::before`);
