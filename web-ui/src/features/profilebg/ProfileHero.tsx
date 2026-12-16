@@ -10,7 +10,7 @@ type Art = typeof import('../wallpaper/ProfileArt').ProfileArt;
  * A header block with a profile background behind ALL of it (ADR-016). `bg` is a PROFILE_BG_IDS id; none or unknown => no wrapper effect at all
  * (`display: contents`, the layout is exactly what the children alone give). With a background: the art, a bottom scrim, white text with a soft shadow
  * and a white ring on the avatar so everything stays legible on any art. `variant` only sets padding / height / radius. A seasonal art (`data-season`) follows the
- * layout contract of profilebg.css: the content rows end above a ground strip (`--ph-ground`) where all the scenery stands, so no row ever lies on a silhouette. A seasonal art with `overhang` (the list and the drawer always; a card on request) lets its falling things go on a little BELOW the header, over what follows, fading out; they are drawn beneath the text of the next rows.
+ * layout contract of profilebg.css: the content rows end above a ground strip (`--ph-ground`) where all the scenery stands, so no row ever lies on a silhouette. A seasonal art with `overhang` (the list and the drawer always; a card on request) lets its falling things go on a few px (<= 24, `--ph-over`) BELOW the header, fading out before the first row's title; they are drawn beneath the text of the next rows.
  */
 export function ProfileHero({ bg, variant, overhang, children }: { bg?: string; variant: 'info' | 'list' | 'drawer'; overhang?: boolean; children: ComponentChildren }) {
   const has = !!bg && isKnownProfileBg(bg);

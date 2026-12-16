@@ -84,7 +84,7 @@ export function mountSeason(o: SeasonMountOpts): () => void {
     if (ov > 0 && ctx) {
       const g = ctx.createLinearGradient(0, s.h - ov, 0, s.h);
       g.addColorStop(0, 'rgba(0,0,0,0)');
-      g.addColorStop(0.45, 'rgba(0,0,0,0.4)');
+      g.addColorStop(0.35, 'rgba(0,0,0,0.6)');
       g.addColorStop(1, 'rgba(0,0,0,1)');
       fade = g;
     }

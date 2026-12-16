@@ -74,7 +74,7 @@ function house(c: CanvasRenderingContext2D, s: number, x: number, base: number, 
 export const winter1: Build = (w, h, dark, rnd, mk, _seed, lay) => {
   const { s, y0, yb, H } = ground(h, lay);
   const u = s;
-  const garland = (x: number): number => 4 * s + 6 * s * Math.abs(sin((x / w) * 3 * Math.PI));
+  const garland = (x: number): number => 3 * s + 4 * s * Math.abs(sin((x / w) * 3 * Math.PI));
   const n = Math.max(4, Math.round(w / (64 * s)));
   const xs = across(rnd, n, w, 10 * s);
   const tall = xs.reduce((m, x, i) => (Math.abs(x - w * 0.82) < Math.abs((xs[m] ?? 0) - w * 0.82) ? i : m), 0);
@@ -89,7 +89,7 @@ export const winter1: Build = (w, h, dark, rnd, mk, _seed, lay) => {
     band(c, w, h, yb - 2.5 * s, 1.8 * s, dark ? '#e6f0ff' : '#ffffff', 2.4, 1.5);
     fir(c, rnd, s, fx, yb - 1 * s, hts[tall] ?? H, (hts[tall] ?? H) * 0.38, dark ? '#0f3a44' : '#1f7a4a', true);
     band(c, w, h, yb + 1.5 * s, 1.2 * s, dark ? '#e6f0ff' : '#ffffff', 0, 2);
-    c.strokeStyle = dark ? 'rgba(10,20,50,.55)' : 'rgba(70,45,35,.5)';
+    c.strokeStyle = dark ? 'rgba(10,20,50,.55)' : 'rgba(70,45,35,.3)';
     c.lineWidth = Math.max(1, 0.9 * s);
     c.beginPath();
     for (let x = 0; x <= w; x += w / 24) {

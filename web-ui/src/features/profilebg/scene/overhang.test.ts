@@ -30,6 +30,10 @@ describe('falling things continue below the scene box (the overhang)', () => {
     const b1 = ys(80, 2)[0]!;
     expect(b1 - b0).toBeCloseTo(a1 - a0, 3);
   });
+  it('a small spill (the real header: 12 px) keeps every flake within that distance below the box', () => {
+    for (const t of [0.5, 3, 11, 29]) expect(Math.max(...ys(12, t))).toBeLessThan((150 + 12) * 1.1);
+    expect(Math.max(...ys(12, 3))).toBeGreaterThan(150 - 1);
+  });
   it('the shared offset is reset after use', () => {
     ys(50, 1);
     expect(fallOver.px).toBe(0);

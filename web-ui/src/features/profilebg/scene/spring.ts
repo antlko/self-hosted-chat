@@ -224,13 +224,13 @@ export const spring3: Build = (w, h, dark, rnd, mk, _seed, lay) => {
     });
   });
   const back = mk(w, h, (c) => {
-    band(c, w, h, y0 + H * 0.5, H * 0.06, dark ? '#1c4a52' : '#9ad8a4', 0.6);
-    band(c, w, h, yb - 2 * s, 1.8 * s, dark ? '#10343e' : '#6ec486', 2.2, 1.4);
+    band(c, w, h, y0 + H * 0.5, H * 0.06, dark ? '#2a6a70' : '#9ad8a4', 0.6);
+    band(c, w, h, yb - 2 * s, 1.8 * s, dark ? '#1c5058' : '#6ec486', 2.2, 1.4);
     // a few leafy sprouts
     const ns = Math.max(5, Math.round(w / (50 * s)));
     for (const x of across(rnd, ns, w, 10 * s)) {
       const y = yb - 1 * s - rnd() * H * 0.2;
-      c.fillStyle = dark ? '#2f8a70' : '#3fa65e';
+      c.fillStyle = dark ? '#58d0a0' : '#3fa65e';
       for (const sx of [-1, 1]) {
         c.beginPath();
         c.ellipse(x + sx * 3 * s, y - 1.6 * s, 3.2 * s, 1.6 * s, sx * -0.6, 0, TAU);
@@ -270,7 +270,7 @@ export const spring3: Build = (w, h, dark, rnd, mk, _seed, lay) => {
       blitCloud(ctx, cl, w * (0.74 + 0.08 * sin(t * 0.05)), 25 * s, 66 * s, 1);
       blitCloud(ctx, cl2, w * (0.58 + 0.06 * sin(t * 0.04 + 2)), 30 * s, 50 * s, 1);
       n += 2;
-      ctx.globalAlpha = (dark ? 0.3 : 0.5) + 0.08 * sin(t * 0.3);
+      ctx.globalAlpha = (dark ? 0.5 : 0.56) + 0.08 * sin(t * 0.3);
       ctx.drawImage(bow, 0, 0);
       n++;
       ctx.globalAlpha = 1;

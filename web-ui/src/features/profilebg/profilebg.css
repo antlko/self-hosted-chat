@@ -26,15 +26,15 @@
    part of the bottom edge that melts into the list below (a card keeps a hard edge). The scene reads both (scene/mount.ts) and stands houses, trees, hay, palms,
    flowers and snow banks only in the strip; the sky keeps soft, dim, slow things. */
 .ph-list[data-season='1'] {
-  --ph-ground: 60px;
+  --ph-ground: 72px;
   --ph-soft: 14px;
 }
 .ph-drawer[data-season='1'] {
-  --ph-ground: 52px;
+  --ph-ground: 64px;
   --ph-soft: 16px;
 }
 .ph-info[data-season='1'] {
-  --ph-ground: 52px;
+  --ph-ground: 64px;
   --ph-soft: 0px;
 }
 .ph-info[data-has-bg='1'] {
@@ -122,85 +122,68 @@
   }
 }
 .ph-sky[data-s='autumn-1'] {
-  --l: linear-gradient(180deg, #b8532a 0%, #d4742f var(--y1), #ffd486 var(--y2), #f7a14c 100%);
+  --l: linear-gradient(180deg, #ffcf7a 0%, #ffb35c var(--y1), #ffd9a0 var(--y2), #f7c27a 100%);
   --d: linear-gradient(180deg, #2a1636 0%, #6a2c42 var(--y1), #d98a4a var(--y2), #e8a050 100%);
 }
 .ph-sky[data-s='autumn-2'] {
-  --l: linear-gradient(180deg, #9a7430 0%, #b68a3e var(--y1), #f6dfa0 var(--y2), #e6c077 100%);
+  --l: linear-gradient(180deg, #f4dc9a 0%, #ecca7e var(--y1), #f8e8bc var(--y2), #e6c077 100%);
   --d: linear-gradient(180deg, #0c1c24 0%, #1a3840 var(--y1), #2c5452 var(--y2), #3c6a66 100%);
 }
 .ph-sky[data-s='autumn-3'] {
-  --l: linear-gradient(180deg, #b86024 0%, #d0802f var(--y1), #ffd78f var(--y2), #ffb55c 100%);
+  --l: linear-gradient(180deg, #ffd486 0%, #ffbc6a var(--y1), #ffe0a8 var(--y2), #ffb55c 100%);
   --d: linear-gradient(180deg, #1a1840 0%, #5a2f58 var(--y1), #c0643c var(--y2), #e89a50 100%);
 }
 .ph-sky[data-s='winter-1'] {
-  --l: linear-gradient(180deg, #2f86dc 0%, #5aa8e8 var(--y1), #bfe0f8 var(--y2), #e6f3fd 100%);
+  --l: linear-gradient(180deg, #6db3ee 0%, #9fd0f4 var(--y1), #cfe8fa var(--y2), #e6f3fd 100%);
   --d: linear-gradient(180deg, #0a1a45 0%, #1b3a82 var(--y1), #4a78c0 var(--y2), #9ab8e4 100%);
 }
 .ph-sky[data-s='winter-2'] {
-  --l: linear-gradient(180deg, #5a6ec0 0%, #7872bc var(--y1), #f6cfd6 var(--y2), #ffe6d4 100%);
+  --l: linear-gradient(180deg, #a9bff0 0%, #cdbfec var(--y1), #f6cfd6 var(--y2), #ffe6d4 100%);
   --d: linear-gradient(180deg, #080f2e 0%, #17235a var(--y1), #2f4182 var(--y2), #5a6fb4 100%);
 }
 .ph-sky[data-s='winter-3'] {
-  --l: linear-gradient(180deg, #3589cc 0%, #5aa2dc var(--y1), #d8ecf8 var(--y2), #e6dcf6 100%);
+  --l: linear-gradient(180deg, #8ccaf0 0%, #b4e0f6 var(--y1), #d8ecf8 var(--y2), #e6dcf6 100%);
   --d: linear-gradient(180deg, #040a20 0%, #0a2244 var(--y1), #10405a var(--y2), #1a5a74 100%);
 }
 .ph-sky[data-s='spring-1'] {
-  --l: linear-gradient(180deg, #c04477 0%, #d4608c var(--y1), #fddbe8 var(--y2), #d6f2e2 100%);
+  --l: linear-gradient(180deg, #ffbcd6 0%, #fccde0 var(--y1), #fddbe8 var(--y2), #d6f2e2 100%);
   --d: linear-gradient(180deg, #1c1745 0%, #43266a var(--y1), #8a4a82 var(--y2), #a05a8c 100%);
 }
 .ph-sky[data-s='spring-2'] {
-  --l: linear-gradient(180deg, #3f98e0 0%, #78bdee var(--y1), #e2f5d4 var(--y2), #e2f5d4 100%);
+  --l: linear-gradient(180deg, #78c2f2 0%, #aedcf6 var(--y1), #e2f5d4 var(--y2), #e2f5d4 100%);
   --d: linear-gradient(180deg, #141f4e 0%, #2f4a8a var(--y1), #6a7cb8 var(--y2), #8090c8 100%);
 }
 .ph-sky[data-s='spring-3'] {
-  --l: linear-gradient(180deg, #4f7898 0%, #6f94b0 var(--y1), #cfe4dc var(--y2), #cfe4dc 100%);
+  --l: linear-gradient(180deg, #9ab8d0 0%, #b2cddd var(--y1), #cfe4dc var(--y2), #cfe4dc 100%);
   --d: linear-gradient(180deg, #0d1730 0%, #1b3052 var(--y1), #2c4a68 var(--y2), #38607a 100%);
 }
 .ph-sky[data-s='summer-1'] {
-  --l: linear-gradient(180deg, #1d86e0 0%, #52b4f0 var(--y1), #bfe8fa var(--y2), #fff0c0 100%);
+  --l: linear-gradient(180deg, #46aef4 0%, #7fd0fa var(--y1), #bfe8fa var(--y2), #fff0c0 100%);
   --d: linear-gradient(180deg, #1c1650 0%, #5a2f7a var(--y1), #e8607a var(--y2), #2a1f5a 100%);
 }
 .ph-sky[data-s='summer-2'] {
-  --l: linear-gradient(180deg, #4a64c8 0%, #b070c0 var(--y1), #ffb38a var(--y2), #ffcf88 100%);
+  --l: linear-gradient(180deg, #8ea4ec 0%, #c9a0dc var(--y1), #ffb38a var(--y2), #ffcf88 100%);
   --d: linear-gradient(180deg, #181a56 0%, #6a2f80 var(--y1), #f0705a var(--y2), #ffb868 100%);
 }
 .ph-sky[data-s='summer-3'] {
-  --l: linear-gradient(180deg, #1a7fe0 0%, #48a8f0 var(--y1), #b4e2fc var(--y2), #cfeefc 100%);
+  --l: linear-gradient(180deg, #3ea4f0 0%, #6cbcf6 var(--y1), #b4e2fc var(--y2), #cfeefc 100%);
   --d: linear-gradient(180deg, #070b30 0%, #16246a var(--y1), #3a4fa6 var(--y2), #5a70c0 100%);
 }
-/* a pale sky in the light kind gets a little more scrim so the white text stays legible */
-.ph-sky::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  background: transparent;
-}
-:root:not([data-theme='dark']) .ph-sky[data-s='spring-1']::after,
-:root:not([data-theme='dark']) .ph-sky[data-s='spring-2']::after,
-:root:not([data-theme='dark']) .ph-sky[data-s='winter-1']::after,
-:root:not([data-theme='dark']) .ph-sky[data-s='winter-3']::after,
-:root:not([data-theme='dark']) .ph-sky[data-s='summer-1']::after,
-:root:not([data-theme='dark']) .ph-sky[data-s='autumn-2']::after {
-  background: rgba(20, 30, 60, 0.12);
-}
-
 /* ---- overhang: the falling things go on a little below the header (list, drawer, the settings card), over the next row, and fade out ----
    The art box is taller than the header by --ph-over. Only the sky (and its scrims) are clipped to the header; the canvas covers the whole box and
    erases its own overhang towards the bottom (scene/mount.ts). The art sits under the following content (its rows are positioned and come later), so text stays on top. */
 .ph[data-over='1'] {
-  --ph-over: 72px;
+  --ph-over: 12px;
   --ph-fade: linear-gradient(to bottom, #000 calc(100% - 38px), rgba(0, 0, 0, 0.55) calc(100% - 22px), transparent);
 }
 .ph[data-season='1'][data-over='1'] {
   --ph-fade: linear-gradient(to bottom, #000 calc(100% - var(--ph-soft, 0px)), transparent);
 }
 .ph-drawer[data-over='1'] {
-  --ph-over: 56px;
+  --ph-over: 12px;
 }
 .ph-info[data-over='1'] {
-  --ph-over: 64px;
+  --ph-over: 12px;
   --ph-fade: none;
 }
 .ph-info[data-season='1'][data-over='1'] {
@@ -332,7 +315,7 @@ html:root .ph-sky.ph-sky-over {
 /* a seasonal art: a scrim over the SAFE ZONE only (the rows of content, down to the strip): the title, the search field and the tabs all need contrast, also on the pale
    spring sky; it ends at the strip so the ground keeps its own colours. Stronger in the light kind (a bright sky), where white text is hardest. */
 .ph[data-season='1'] .ph-art::after {
-  background: linear-gradient(to bottom, rgba(8, 12, 24, 0.2), rgba(8, 12, 24, 0.3) calc(100% - var(--ph-ground, 30%)), rgba(8, 12, 24, 0) calc(100% - var(--ph-ground, 30%) + 12px));
+  background: transparent; /* the light kind keeps a bright sky and dark ink instead of a scrim */
 }
 :root[data-theme='dark'] .ph[data-season='1'] .ph-art::after {
   background: linear-gradient(to bottom, rgba(8, 12, 24, 0.1), rgba(8, 12, 24, 0.16) calc(100% - var(--ph-ground, 30%)), rgba(8, 12, 24, 0) calc(100% - var(--ph-ground, 30%) + 12px));
@@ -398,4 +381,111 @@ html:root .ph-sky.ph-sky-over {
 }
 .pb-page .wp-tile {
   aspect-ratio: 4 / 3;
+}
+
+/* ---- text colour of a seasonal header: dark ink on the bright light-kind skies, white on the dark kind (one set of variables, every placement uses it) ---- */
+.ph[data-season='1'] {
+  --ph-fg: #131a30;
+  --ph-fg2: rgba(19, 26, 48, 0.8);
+  --ph-line: rgba(19, 26, 48, 0.22);
+  --ph-pill: rgba(255, 255, 255, 0.5);
+  --ph-pill-ring: rgba(255, 255, 255, 0.7);
+  --ph-badge-fg: #fff;
+  --ph-glow: 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+:root[data-theme='dark'] .ph[data-season='1'] {
+  --ph-fg: #fff;
+  --ph-fg2: rgba(255, 255, 255, 0.82);
+  --ph-line: rgba(255, 255, 255, 0.25);
+  --ph-pill: rgba(255, 255, 255, 0.24);
+  --ph-pill-ring: rgba(255, 255, 255, 0.28);
+  --ph-badge-fg: #1c2540;
+  --ph-glow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 0 12px rgba(0, 0, 0, 0.25);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .ph[data-season='1'] {
+    --ph-fg: #fff;
+    --ph-fg2: rgba(255, 255, 255, 0.82);
+    --ph-line: rgba(255, 255, 255, 0.25);
+    --ph-pill: rgba(255, 255, 255, 0.24);
+    --ph-pill-ring: rgba(255, 255, 255, 0.28);
+    --ph-badge-fg: #1c2540;
+    --ph-glow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 0 12px rgba(0, 0, 0, 0.25);
+  }
+}
+.ph[data-has-bg='1'][data-season='1'] {
+  color: var(--ph-fg);
+  --text: var(--ph-fg);
+  --text-2: var(--ph-fg2);
+  --line: var(--ph-line);
+  text-shadow: var(--ph-glow);
+}
+.ph-list[data-season='1'] .icon-btn,
+.ph-list[data-season='1'] .sr-ico,
+.ph-list[data-season='1'] .sr-clear {
+  color: var(--ph-fg);
+  filter: none;
+}
+.ph-list[data-season='1'] .sr-input {
+  background: var(--ph-pill);
+  color: var(--ph-fg);
+  box-shadow: inset 0 0 0 1px var(--ph-pill-ring);
+}
+.ph-list[data-season='1'] .sr-input::placeholder {
+  color: var(--ph-fg2);
+}
+.ph-list[data-season='1'] .folder-tabs {
+  border-block-end-color: var(--ph-line);
+}
+.ph-list[data-season='1'] .folder-tab,
+.ph-list[data-season='1'] .folder-tab[aria-selected='true'] {
+  color: var(--ph-fg);
+}
+.ph-list[data-season='1'] .folder-tab:not([aria-selected='true']) {
+  color: var(--ph-fg2);
+}
+/* the active-tab indicator: thicker, and a soft halo of the opposite colour so it holds >= 3:1 on any sky */
+.ph-list[data-season='1'] .folder-underline {
+  background: var(--ph-fg);
+  block-size: 4px;
+  box-shadow: 0 0 0 1px var(--ph-pill-ring);
+}
+.ph-list[data-season='1'] .folder-unread {
+  background: var(--ph-fg);
+  color: var(--ph-badge-fg);
+}
+.ph-drawer[data-season='1'] .drawer-name {
+  color: var(--ph-fg);
+}
+.ph-drawer[data-season='1'] .drawer-editbg {
+  background: var(--ph-pill);
+  color: var(--ph-fg);
+  box-shadow: inset 0 0 0 1px var(--ph-pill-ring);
+}
+.profile .ph.ph-info[data-season='1'] .name-pen,
+.profile .ph.ph-info[data-season='1'] .name-pen:hover,
+.profile .ph.ph-info[data-season='1'] .name-field .input:hover,
+.profile .ph.ph-info[data-season='1'] .name-field .input:focus {
+  color: var(--ph-fg);
+}
+
+/* ---- a legacy (non-season) art behind the chat list and the drawer: a frosted, darkened backing under the content rows, faded out at the bottom, so busy
+   art never fights the title, the search field or the tabs (the art is still all around and below it) ---- */
+.ph-list[data-has-bg='1']:not([data-season]) > .ph-content::before,
+.ph-drawer[data-has-bg='1']:not([data-season]) > .ph-content::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(to bottom, rgba(8, 12, 24, 0.34), rgba(8, 12, 24, 0.4));
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent);
+}
+:root[data-lowfx] .ph-list[data-has-bg='1']:not([data-season]) > .ph-content::before,
+:root[data-lowfx] .ph-drawer[data-has-bg='1']:not([data-season]) > .ph-content::before {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
 }

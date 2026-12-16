@@ -95,7 +95,7 @@ describe('seasons', () => {
     for (const dark of [false, true]) expect(new Set(SEASON_BG_IDS.map((id) => drawAt(id, 4, 720, 480, 5, dark).log)).size).toBe(12);
   });
   it('the light and the dark kind are different pictures of the same id', () => {
-    for (const id of SEASON_BG_IDS) expect(drawAt(id, 4, 720, 480, 5, false).log).not.toBe(drawAt(id, 4, 720, 480, 5, true).log);
+    for (const id of SEASON_BG_IDS) expect(drawAt(id, 4, 720, 480, 5, false).log, id).not.toBe(drawAt(id, 4, 720, 480, 5, true).log);
   });
 });
 

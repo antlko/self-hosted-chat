@@ -148,11 +148,11 @@ export const summer2: Build = (w, h, dark, rnd, mk, seed, lay) => {
       puff(c, w * 0.7, 22 * s, s * 0.5, 'rgba(255,214,200,.3)');
     }
     disc(c, sx, sy, (dark ? 9 : 10) * s, dark ? '#fff1b8' : '#ffe9b0');
-    band(c, w, h, y0 + H * 0.3, H * 0.06, dark ? '#4a2a66' : '#f08a64', 0.3);
-    band(c, w, h, y0 + H * 0.55, H * 0.05, dark ? '#2b1745' : '#c65a5a', 2.2);
+    band(c, w, h, y0 + H * 0.3, H * 0.06, dark ? '#5a3380' : '#f8b47a', 0.3);
+    band(c, w, h, y0 + H * 0.55, H * 0.05, dark ? '#3a2060' : '#ec8a80', 2.2);
     // a few round bushes on the far hill
-    for (const bx of across(rnd, Math.max(2, Math.round(w / (120 * s))), w, 12 * s)) disc(c, bx, y0 + H * 0.55 + 1.5 * s, (4 + 2.5 * rnd()) * s, dark ? '#24153c' : '#a54a5a');
-    band(c, w, h, yb - 3 * s, 1.8 * s, dark ? '#1c0f30' : '#8f3d58', 1.1, 1.4);
+    for (const bx of across(rnd, Math.max(2, Math.round(w / (120 * s))), w, 12 * s)) disc(c, bx, y0 + H * 0.55 + 1.5 * s, (4 + 2.5 * rnd()) * s, dark ? '#3a2266' : '#d27a8a');
+    band(c, w, h, yb - 3 * s, 1.8 * s, dark ? '#1c0f30' : '#c8688a', 1.1, 1.4);
     fadeFoot(c, w, h, lay.soft);
   });
   const lit = cloudSprite(mk, s, 'rgba(255,215,235,1)', 0.64);
@@ -160,7 +160,7 @@ export const summer2: Build = (w, h, dark, rnd, mk, seed, lay) => {
   const flashGlow = glow(mk, 50 * s, '255,225,240', 1);
   const sunGlow = glow(mk, 60 * s, dark ? '255,190,110' : '255,200,130', 0.6);
   const fly = glow(mk, 7 * s, '255,252,150', 1);
-  const nf = dark ? 14 : 8;
+  const nf = dark ? 20 : 8;
   // fireflies drift over the meadow (the strip and a little above it)
   const flies = Array.from({ length: nf }, () => ({
     x0: 0.06 + 0.88 * rnd(),
@@ -173,22 +173,22 @@ export const summer2: Build = (w, h, dark, rnd, mk, seed, lay) => {
     p2: rnd() * TAU,
     fl: 0.5 + 0.7 * rnd(),
     p3: rnd() * TAU,
-    d: (8 + 6 * rnd()) * s,
+    d: (dark ? 12 + 8 * rnd() : 8 + 6 * rnd()) * s,
   }));
-  const bwd = Math.ceil(5 * s);
-  const bht = Math.ceil(13 * s);
+  const bwd = Math.ceil(4 * s);
+  const bht = Math.ceil(dark ? 13 * s : 8 * s); // soft, short blades by day (no spiky fence)
   const blade = (col: string): Sprite =>
     mk(bwd, bht, (c) => {
       c.fillStyle = col;
       c.beginPath();
       c.moveTo(0, bht);
-      c.quadraticCurveTo(bwd * 0.4, bht * 0.4, bwd * 0.5, 0);
-      c.quadraticCurveTo(bwd * 0.9, bht * 0.5, bwd, bht);
+      c.quadraticCurveTo(bwd * 0.2, bht * 0.4, bwd * 0.5, bht * 0.12);
+      c.quadraticCurveTo(bwd * 0.8, bht * 0.4, bwd, bht);
       c.closePath();
       c.fill();
     });
-  const bl = dark ? [blade('#1a0d2e'), blade('#241440')] : [blade('#7a3550'), blade('#a04858')];
-  const ng = Math.min(36, Math.round(w / (11 * s)));
+  const bl = dark ? [blade('#33205c'), blade('#442a78')] : [blade('#d8708a'), blade('#e88a92')];
+  const ng = Math.min(36, Math.round(w / (dark ? 11 : 16) / s));
   const grass = Array.from({ length: ng }, (_, i) => ({ sp: bl[i % 2], x: ((i + 0.5 + 0.5 * (rnd() - 0.5)) / ng) * w, s: between(rnd, 0.8, 1.5), f: between(rnd, 0.7, 1.3), ph: rnd() * TAU }));
   const seed2 = glow(mk, 4 * s, '255,250,235', 1);
   const seeds = Array.from({ length: dark ? 0 : 8 }, () => ({ x: rnd(), y: y0 + H * (0.05 + 0.7 * rnd()), a: between(rnd, 4, 10) * s, f: between(rnd, 0.2, 0.5), ph: rnd() * TAU }));
@@ -212,7 +212,7 @@ export const summer2: Build = (w, h, dark, rnd, mk, seed, lay) => {
       }
       for (const f of flies) {
         const sn = sin(t * f.fl + f.p3);
-        blit(ctx, fly, f.x0 * w + sin(t * f.f1 + f.p1) * f.ax, f.y0 + sin(t * f.f2 + f.p2) * f.ay, f.d * 2, (dark ? 0.2 : 0.1) + (dark ? 0.7 : 0.45) * Math.max(0, sn) ** 2);
+        blit(ctx, fly, f.x0 * w + sin(t * f.f1 + f.p1) * f.ax, f.y0 + sin(t * f.f2 + f.p2) * f.ay, f.d * 2, (dark ? 0.3 : 0.1) + (dark ? 0.7 : 0.45) * Math.max(0, sn) ** 2);
         n++;
       }
       for (const sd of seeds) {
@@ -235,18 +235,39 @@ export const summer3: Build = (w, h, dark, rnd, mk, seed, lay) => {
   const { s, y0, yb, H } = ground(h, lay);
   const sx = w * 0.82;
   const sy = 22 * s;
+  const hx = w * (0.3 + 0.1 * rnd());
+  const hy = y0 + H * 0.55;
   const back = mk(w, h, (c) => {
     band(c, w, h, y0 + H * 0.45, H * 0.06, dark ? '#1d3a6a' : '#7fd47a', 0.4);
     // a few round trees on the far hill
     for (const [tx, k] of across(rnd, Math.max(3, Math.round(w / (90 * s))), w, 12 * s).map((x) => [x, 0.7 + 0.5 * rnd()] as const)) {
-      const th = H * 0.34 * k;
+      const th = H * 0.4 * k;
       c.fillStyle = dark ? '#0f2244' : '#5a8a4a';
       c.fillRect(tx - 0.9 * s, y0 + H * 0.5 - th * 0.5, 1.8 * s, th * 0.6);
-      disc(c, tx, y0 + H * 0.5 - th * 0.75, th * 0.52, dark ? '#16315e' : '#3fa05a');
+      disc(c, tx, y0 + H * 0.5 - th * 0.75, th * 0.6, dark ? '#24488a' : '#3fa05a');
+    }
+    if (dark) {
+      // a distant ridge and a cottage with a lit window on the hill
+      band(c, w, h, y0 + H * 0.26, H * 0.07, '#2c5496', 1.7, 0.9);
+      for (const [x, k] of [[hx, 1.5], [w * 0.74, 1.1]] as const) {
+        c.fillStyle = '#0a1634';
+        c.fillRect(x - 5 * k * s, hy - 7 * k * s, 10 * k * s, 7 * k * s);
+        c.beginPath();
+        c.moveTo(x - 6.5 * k * s, hy - 7 * k * s);
+        c.lineTo(x, hy - 12.5 * k * s);
+        c.lineTo(x + 6.5 * k * s, hy - 7 * k * s);
+        c.closePath();
+        c.fill();
+        c.fillStyle = '#ffe49a';
+        c.fillRect(x - 3.2 * k * s, hy - 5.5 * k * s, 2.6 * k * s, 3 * k * s);
+        c.fillRect(x + 0.6 * k * s, hy - 5.5 * k * s, 2.6 * k * s, 3 * k * s);
+      }
     }
     band(c, w, h, yb - 3 * s, 1.8 * s, dark ? '#13294f' : '#4fb866', 2.4, 1.4);
     fadeFoot(c, w, h, lay.soft);
   });
+  const lamp = glow(mk, 12 * s, '255,210,120', 0.9);
+  const flies = Array.from({ length: dark ? 12 : 0 }, () => ({ x: 0.06 + 0.88 * rnd(), y: y0 + H * (0.15 + 0.6 * rnd()), a: (5 + 8 * rnd()) * s, f: 0.3 + 0.4 * rnd(), ph: rnd() * TAU }));
   const rs = Math.ceil(80 * s);
   const rays = mk(rs, rs, (c) => {
     const m = rs / 2;
@@ -358,6 +379,16 @@ export const summer3: Build = (w, h, dark, rnd, mk, seed, lay) => {
       ctx.globalAlpha = 1;
       ctx.drawImage(back, 0, 0);
       n++;
+      if (dark) {
+        blit(ctx, lamp, hx, hy - 4 * s, 34 * s, 0.85 + 0.1 * sin(t * 1.9));
+        blit(ctx, lamp, w * 0.74, hy - 3 * s, 26 * s, 0.8 + 0.1 * sin(t * 1.4 + 1));
+        n++;
+        n++;
+        for (const f of flies) {
+          blit(ctx, lamp, f.x * w + sin(t * f.f + f.ph) * f.a, f.y + sin(t * f.f * 1.3 + f.ph) * 3 * s, 11 * s, 0.25 + 0.7 * Math.max(0, sin(t * 0.9 + f.ph)) ** 2);
+          n++;
+        }
+      }
       // the kite in the free corner of the title row, its string fading out below it
       const kx = w * 0.62 + sin(t * 0.5) * 6 * s;
       const ky = 22 * s + sin(t * 0.8) * 4 * s;
