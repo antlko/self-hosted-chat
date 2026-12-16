@@ -47,6 +47,8 @@ export interface EngineOptions {
   lockIterations?: number;
   /** Minimum iterations accepted when unlocking (default 600000). */
   minIterations?: number;
+  /** Test seam for the passkey unlock (default `navigator.credentials`). */
+  webauthn?: import('../session/passkey').WebAuthnApi;
   spkPolicy?: Partial<SpkPolicy>;
   /** Sender-key rotation thresholds (defaults: 1000 messages, 7 days). */
   rotation?: { maxMessages?: number; maxAgeMs?: number };

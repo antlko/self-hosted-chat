@@ -71,6 +71,7 @@ func DefaultLimits() Limits {
 
 // Config wires the API.
 type Config struct {
+	Version             string // release version shown on the admin dashboard
 	Store               *store.Store
 	Hub                 *hub.Hub
 	Auth                *auth.Service
@@ -182,7 +183,21 @@ func (s *Server) Mount(mux *http.ServeMux) {
 	if s.c.Media != nil {
 		s.c.Media.Mount(mux, s.guard)
 	}
+	dir := ""
+	if s.c.Media != nil {
+		dir = s.c.Media.DataDir()
+	}
+	call := "none"
+	switch {
+	case s.c.Cloudflare != nil:
+		call = "cloudflare"
+	case s.c.TurnSecret != "":
+		call = "turn"
+	case len(s.c.StunURLs) > 0:
+		call = "stun"
+	}
 	admin.Mount(mux, admin.Deps{Store: s.c.Store, Hub: s.c.Hub, RegistrationDefault: s.c.RegistrationDefault,
+		DataDir: dir, CallMode: call, WebBuild: s.c.WS.Build, Version: s.c.Version,
 		Guard: s.guard, JSON: writeJSON, Err: writeErr, Body: readJSON})
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) { writeErr(w, http.StatusNotFound, "not_found") })
 }

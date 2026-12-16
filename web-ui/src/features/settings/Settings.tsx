@@ -8,7 +8,8 @@ import { type Lang, lang, t } from '../../i18n';
 import { Lazy } from '../../ui/Lazy';
 import { prefetchIdle } from '../../ui/motion';
 import { versionLabel } from '../../pwa/version';
-import { IconCopy, IconDevice, IconInfo, IconFolder, IconGlobe, IconKey, IconLogout, IconPalette, IconShield, IconTrash } from '../../ui/Icons';
+import { IconCopy, IconCrown, IconDevice, IconInfo, IconFolder, IconGlobe, IconKey, IconLogout, IconPalette, IconShield, IconTrash } from '../../ui/Icons';
+import { loadAdminScreen } from '../../app/loaders';
 import { Dialog, DialogAction } from '../../ui/Dialog';
 import { Screen } from '../../ui/Screen';
 import './settings.css';
@@ -26,7 +27,7 @@ import { navigate } from '../../app/router';
 import { fs } from '../chats/foldersStrings';
 import { PresenceToggle } from './PresenceToggle';
 import { settingsItems } from './slots';
-import { Group, Pad, Row, Segmented, Tile } from './ui';
+import { Group, Row, Segmented, Tile } from './ui';
 import { ss } from './strings';
 import { th } from '../themes/strings';
 import { pb } from '../profilebg/strings';
@@ -38,7 +39,6 @@ const LANG_NAMES: Record<Lang, string> = { en: 'English', ru: 'Русский', 
 const loadOldDevice = () => import('../move/OldDevice');
 const loadCreateCode = () => import('../recovery/CreateCode');
 const loadRecoverySettings = () => import('../recovery/RecoverySettings');
-const loadAdmin = () => import('../admin/Admin');
 
 export function NameField() {
   const [name, setName] = useState('');
@@ -239,7 +239,7 @@ export function Settings() {
   const extra = settingsItems.list();
   const own = useOwnProfile();
   // warm the chunks of the dialogs and sections this page opens, one per idle slot
-  useEffect(() => prefetchIdle(loadRecoverySettings, loadOldDevice, loadCreateCode, ...(admin ? [loadAdmin] : [])), [admin]);
+  useEffect(() => prefetchIdle(loadRecoverySettings, loadOldDevice, loadCreateCode, ...(admin ? [loadAdminScreen] : [])), [admin]);
   return (
     <Screen title={t('settings.title')} back="/">
       <div class="settings">
@@ -293,19 +293,20 @@ export function Settings() {
             onClick={() => void copyText(engine.me.fingerprint).then((ok) => ok && toast(t('common.copied')))}
           />
         </Group>
-        <ActiveInvites i={4} />
-        {extra.map((e, n) => (
-          <div key={e.id} class="sg" style={`--i:${Math.min(5 + n, 8)}`}>
-            <div class="sg-card sg-pad sg-extra">
-              <e.component />
-            </div>
+        <section class="sg sg-extras" style="--i:4">
+          <h4 class="sg-head">{ss('notifCalls')}</h4>
+          <div class="sg-card">
+            {extra.map((e) => (
+              <div key={e.id} class="sg-extra">
+                <e.component />
+              </div>
+            ))}
           </div>
-        ))}
+        </section>
+        <ActiveInvites i={5} />
         {admin && (
           <Group head={ss('admin')} i={6}>
-            <Pad class="sg-admin">
-              <Lazy load={loadAdmin} pick={(m) => m.Admin} />
-            </Pad>
+            <Row icon={IconCrown} tone="purple" chevron label={ss('adminRow')} sub={ss('adminSub')} onClick={() => navigate('/settings/admin')} />
           </Group>
         )}
         <AccountSection i={7} />

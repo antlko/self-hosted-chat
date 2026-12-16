@@ -9,4 +9,5 @@ export * from './media';
 export * from './invite';
 export * from './safety';
 export * from './ldk';
+export * from './ldkPrf';
 export * from './continuity';

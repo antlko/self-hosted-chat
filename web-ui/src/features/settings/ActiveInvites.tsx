@@ -41,7 +41,7 @@ export function ActiveInvites({ i }: { i?: number }) {
   };
   return (
     <Group head={t('settings.invites')} i={i}>
-      <ul class="link-list">
+      <ul class="link-list" role="list">
         {items.map((inv) => (
           <li key={inv.id} class="link-row">
             <div class="link-main">
@@ -63,9 +63,11 @@ export function ActiveInvites({ i }: { i?: number }) {
             >
               <IconTrash width={18} height={18} />
             </button>
-            <div class="link-actions">
-              {inv.code && <InviteActions link={linkOf(inv.code)} shareIfSupported />}
-            </div>
+            {inv.code && (
+              <div class="link-actions">
+                <InviteActions link={linkOf(inv.code)} shareIfSupported />
+              </div>
+            )}
           </li>
         ))}
       </ul>

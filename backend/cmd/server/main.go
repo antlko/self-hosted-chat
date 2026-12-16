@@ -131,6 +131,7 @@ func run() error {
 		Hub:                 liveHub,
 		Auth:                &auth.Service{Store: st, InsecureCookie: env("INSECURE_COOKIES") == "true", ExtraOrigins: origins},
 		RegistrationDefault: cfg.RegistrationMode,
+		Version:             version,
 		MaxUsers:            cfg.MaxUsers,
 		WS:                  ws.Options{Build: webui.BuildID(webui.FS()), SendBytesPerHour: cfg.SendMBPerHour << 20, SendBytesBurst: cfg.SendBurstMB << 20},
 		SetupTokenEnv:       env("ADMIN_SETUP_TOKEN"),

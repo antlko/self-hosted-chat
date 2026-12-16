@@ -18,7 +18,9 @@ import {
   randomBytes,
   sign,
   unwrapLdk,
+  unwrapLdkPrf,
   wrapLdk,
+  wrapLdkPrf,
 } from '../crypto';
 import type { ApiClient } from '../api/http';
 import type { WireSpk } from '../api/types';
@@ -27,6 +29,7 @@ import { ascii, b64, bytesToUuid, concat, hex, isUuid, newUuid, unb64, uuidToByt
 import { type LocalStore, del, put } from '../store/types';
 import { ERASE_AFTER, type LockMirror, type LockState, ZERO_LOCK_STATE, browserMirror, delayAfter, mergeLockStates, parseLockState } from './lockstate';
 import { type LockKind, PIN_LEN, pinProblem } from './pin';
+import { type WebAuthnApi, browserWebAuthn, createPrf, currentRpId, forget, getPrf, probeSupport } from './passkey';
 
 export type { LockKind } from './pin';
 /** What the lock screen needs to know, readable while locked. */
@@ -37,6 +40,8 @@ export interface LockStatus {
   /** absolute ms epoch; 0 or in the past = attempts are allowed */
   nextAllowedAt: number;
   eraseAfter10: boolean;
+  /** A passkey is enrolled AND usable on this origin (rpId matches). Readable while locked. */
+  passkey: boolean;
 }
 
 export type SessionState = 'unregistered' | 'locked' | 'ready';
@@ -51,6 +56,18 @@ export interface SpkRecord {
   retiredAt?: number;
   /** True once the server accepted it (persist-then-publish: a published key's private half is never lost). */
   published: boolean;
+}
+
+export interface PasskeyRecord {
+  v: 1;
+  credId: Bytes;
+  rpId: string;
+  /** PRF eval.first input */
+  salt: Bytes;
+  blob: Bytes;
+  /** authenticatorData BS flag at creation: a synced (cloud-backed) passkey */
+  backedUp: boolean;
+  createdAt: number;
 }
 
 interface DeviceRecord {
@@ -69,6 +86,8 @@ interface DeviceRecord {
   ldkLock?: Bytes;
   /** What the lock secret is. Absent on devices locked before PINs existed = 'passphrase'. Written together with `ldkLock`. */
   lockKind?: LockKind;
+  /** Optional second wrap of the SAME LDK under a WebAuthn PRF key (crypto/ldkPrf). Local only; the passphrase/PIN wrap stays mandatory. */
+  ldkPasskey?: PasskeyRecord;
   /** A restore request (recovery code / admin link) was sent and its answer never arrived: the next attempt first checks whether it landed. */
   restoreSent?: boolean;
   /** Set by a restore, cleared when the first hello burst has been processed: chats first seen in it start at the server's last seq (no history). */
@@ -99,10 +118,14 @@ export interface SessionOptions {
   /** Test seam: the key derivation + unwrap (default `unwrapLdk`). */
   kdf?: (secret: string, blob: Uint8Array, opts: { minIterations: number }) => Promise<Bytes>;
   spkPolicy?: Partial<SpkPolicy>;
+  /** Test seam for the passkey unlock (default `navigator.credentials`). */
+  webauthn?: WebAuthnApi;
   /** The exact `Origin` the server sees; signed into the login challenge. */
   origin: string;
 }
 
+/** How long the raw LDK may be held between beginPasskeyEnroll and finishPasskeyEnroll. */
+export const PASSKEY_HOLD_MS = 120_000;
 const AAD_DEV = ascii('ldk-dev-v1');
 const aadRec = (label: string): Bytes => ascii('rec-v1:' + label);
 
@@ -116,6 +139,8 @@ export class Session {
   readonly spkPolicy: SpkPolicy;
   private lockChain: Promise<unknown> = Promise.resolve();
   private readonly mirror: LockMirror | undefined;
+  private held: { ldk: Bytes; timer: ReturnType<typeof setTimeout> } | undefined;
+  private enrolling = false;
 
   private constructor(
     private readonly store: LocalStore,
@@ -169,6 +194,14 @@ export class Session {
   /** 'passphrase' | 'pin' while the app lock is on; undefined otherwise. A lock without the field is a passphrase. */
   get lockKind(): LockKind | undefined {
     return this.rec?.ldkLock ? (this.rec.lockKind ?? 'passphrase') : undefined;
+  }
+  /** True when a passkey is enrolled (regardless of origin). */
+  get appLockPasskey(): boolean {
+    return !!this.rec?.ldkLock && !!this.rec.ldkPasskey;
+  }
+  private passkeyUsable(): boolean {
+    const p = this.rec?.ldkPasskey;
+    return !!this.rec?.ldkLock && !!p && p.rpId === currentRpId();
   }
   get userId(): string {
     return this.need().userId ?? '';
@@ -479,6 +512,7 @@ export class Session {
     this.ldkKey = undefined;
     this.ldkHkdf = undefined;
     this.recKeys.clear();
+    this.wipeHeld();
   }
 
   /** Silent challenge-response login: signs "auth-v1"||origin||nonce with IK. Sets the session cookie. */
@@ -636,6 +670,7 @@ export class Session {
     }
     r.lockKind = kind;
     delete r.ldkWrapped;
+    delete r.ldkPasskey; // a stale one from an earlier lock wraps an LDK that may no longer be the lock's
     await this.persist();
     await this.writeLock({ ...ZERO_LOCK_STATE });
   }
@@ -669,6 +704,8 @@ export class Session {
     raw.fill(0);
     delete r.ldkLock;
     delete r.lockKind;
+    delete r.ldkPasskey;
+    this.wipeHeld();
     await this.persist();
     await this.writeLock({ ...ZERO_LOCK_STATE });
   }
@@ -676,6 +713,7 @@ export class Session {
   /** Forget the in-memory LDK. Requires app-lock to be enabled (otherwise it would be unrecoverable by the user). */
   lock(): void {
     if (!this.appLockEnabled) throw new EngineError('BAD_ARGUMENT', 'app-lock is not enabled');
+    this.wipeHeld(); // a begun passkey enrolment must not keep the raw LDK while locked
     this.ldkKey = undefined;
     this.ldkHkdf = undefined;
     this.recKeys.clear();
@@ -687,6 +725,116 @@ export class Session {
     const raw = await this.verify(secret);
     await this.setLdk(raw);
     raw.fill(0);
+  }
+
+  // ---- passkey (WebAuthn PRF) ------------------------------------------------------------------
+
+  private webauthn(): WebAuthnApi {
+    const api = this.o.webauthn ?? browserWebAuthn();
+    if (!api || !currentRpId()) throw new EngineError('PASSKEY_UNSUPPORTED');
+    return api;
+  }
+
+  private wipeHeld(): void {
+    if (!this.held) return;
+    clearTimeout(this.held.timer);
+    this.held.ldk.fill(0);
+    this.held = undefined;
+  }
+
+  async passkeySupport(): Promise<'yes' | 'no' | 'unknown'> {
+    if (this.rec?.ldkPasskey && this.rec.ldkPasskey.rpId !== currentRpId()) return 'no'; // an enrolled passkey of another origin: remove it first
+    return probeSupport(this.o.webauthn ?? browserWebAuthn());
+  }
+
+  /** Step 1: checks the lock secret through the wrong-attempt throttle, then holds the raw LDK for at most PASSKEY_HOLD_MS. */
+  async beginPasskeyEnroll(secret: string): Promise<void> {
+    this.wipeHeld();
+    const r = this.need();
+    if (!r.ldkLock) throw new EngineError('BAD_ARGUMENT', 'app-lock is not enabled');
+    this.webauthn();
+    if (r.ldkPasskey && r.ldkPasskey.rpId !== currentRpId()) throw new EngineError('PASSKEY_UNSUPPORTED', 'passkey belongs to another origin; remove it first');
+    const ldk = await this.verify(secret);
+    this.wipeHeld(); // a concurrent begin must not leak the earlier copy
+    this.held = { ldk, timer: setTimeout(() => this.wipeHeld(), PASSKEY_HOLD_MS) };
+  }
+
+  /** Step 2: MUST run straight from a user tap (WebAuthn needs the activation). Creates the passkey, wraps the held LDK, persists. Replaces an existing passkey. */
+  async finishPasskeyEnroll(): Promise<void> {
+    const h = this.held;
+    if (!h) throw new EngineError('BAD_ARGUMENT', 'passkey enrolment not started or expired');
+    if (this.enrolling) throw new EngineError('BAD_ARGUMENT', 'passkey enrolment already running');
+    if (!this.ldkKey) throw new EngineError('LOCKED', 'app is locked');
+    this.enrolling = true;
+    let keep = false;
+    try {
+      const api = this.webauthn();
+      const r = this.need();
+      if (!r.ldkLock) throw new EngineError('BAD_ARGUMENT', 'app-lock is not enabled');
+      const rpId = currentRpId();
+      const salt = randomBytes(32);
+      const c = await createPrf(api, 'Chat', rpId, salt);
+      if (this.held !== h || !r.ldkLock) {
+        await forget(rpId, c.credId); // the hold expired during the prompt: the zeroed key must never be wrapped
+        throw new EngineError('BAD_ARGUMENT', 'passkey enrolment expired');
+      }
+      const old = r.ldkPasskey;
+      try {
+        const blob = await wrapLdkPrf(c.prf, h.ldk, { credId: c.credId, rpId, salt });
+        r.ldkPasskey = { v: 1, credId: c.credId, rpId, salt, blob, backedUp: c.backedUp, createdAt: this.now() };
+        await this.persist();
+      } catch (e) {
+        if (old) r.ldkPasskey = old;
+        else delete r.ldkPasskey;
+        throw e;
+      } finally {
+        c.prf.fill(0);
+      }
+      if (old) await forget(old.rpId, old.credId);
+    } catch (e) {
+      keep = e instanceof EngineError && e.code === 'PASSKEY_CANCELLED' && this.held === h; // a dismissed prompt may be retried within the window
+      throw e instanceof EngineError ? e : new EngineError('PASSKEY_FAILED');
+    } finally {
+      this.enrolling = false;
+      if (!keep && this.held === h) this.wipeHeld();
+    }
+  }
+
+  /** Unlocks with the passkey. No secret; not counted in (and not blocked by) the wrong-attempt throttle; success resets the counter. */
+  async unlockWithPasskey(): Promise<void> {
+    const r = this.need();
+    const p = r.ldkPasskey;
+    if (!r.ldkLock || !p) throw new EngineError('BAD_ARGUMENT', 'no passkey');
+    if (p.rpId !== currentRpId()) throw new EngineError('PASSKEY_UNSUPPORTED', 'passkey belongs to another origin');
+    const prf = await getPrf(this.webauthn(), p.credId, p.salt);
+    let ldk: Bytes;
+    try {
+      ldk = await unwrapLdkPrf(prf, p);
+    } catch {
+      throw new EngineError('PASSKEY_FAILED', 'passkey did not decrypt');
+    } finally {
+      prf.fill(0);
+    }
+    try {
+      await this.setLdk(ldk);
+    } finally {
+      ldk.fill(0);
+    }
+    await this.serial(async () => {
+      const st = await this.readLock();
+      await this.writeLock({ ...st, failures: 0, nextAllowedAt: 0 });
+    });
+  }
+
+  /** Removes the passkey wrap. Needs the unlocked state (no secret). */
+  async removePasskey(): Promise<void> {
+    const r = this.need();
+    if (!this.ldkKey) throw new EngineError('LOCKED');
+    const p = r.ldkPasskey;
+    if (!p) return;
+    delete r.ldkPasskey;
+    await this.persist();
+    await forget(p.rpId, p.credId);
   }
 
   // ---- wrong-attempt throttle ------------------------------------------------------------------
@@ -714,7 +862,7 @@ export class Session {
 
   async lockStatus(): Promise<LockStatus> {
     const st = await this.readLock();
-    return { enabled: this.appLockEnabled, kind: this.lockKind ?? 'passphrase', failures: st.failures, nextAllowedAt: st.nextAllowedAt, eraseAfter10: st.eraseAfter10 };
+    return { enabled: this.appLockEnabled, kind: this.lockKind ?? 'passphrase', failures: st.failures, nextAllowedAt: st.nextAllowedAt, eraseAfter10: st.eraseAfter10, passkey: this.passkeyUsable() };
   }
 
   /** "Erase this device after 10 wrong attempts" (off by default). */

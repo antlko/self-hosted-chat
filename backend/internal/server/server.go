@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"self-hosted-chat/internal/metrics"
 	"self-hosted-chat/internal/webui"
 )
 
@@ -47,7 +48,7 @@ func NewWith(db Pinger, ui fs.FS, o webui.Options, mounts ...func(*http.ServeMux
 		m(mux)
 	}
 	mux.Handle("/", webui.NewHandler(ui, o))
-	return SecurityHeaders(mux)
+	return SecurityHeaders(metrics.HTTP(mux))
 }
 
 // SecurityHeaders sets the baseline response headers on every response.

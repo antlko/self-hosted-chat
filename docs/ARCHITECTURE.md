@@ -43,7 +43,7 @@ Primitives: ECDSA P-256/SHA-256 (IEEE P1363 r||s, 64 B); ECDH P-256 deriveBits 2
 
 **Safety number:** `SHA-512("sn-v1"||min(fpA,fpB)||max(fpA,fpB))`, first 30 B, each 5 B -> decimal mod 1e10 -> 12 groups of 5 digits; QR compare. Invite-paired chats auto "Verified". IK change of contact -> blocking banner, nothing sent until accepted.
 
-**At rest:** random 32 B LDK encrypts local SQLite + raw-byte secrets (CK, skipped MKs); LDK wrapped by non-extractable AES-GCM device key in IndexedDB (defence in depth only). Optional app-lock passphrase: PBKDF2-SHA256 600k iter, salt 16, wraps LDK. IK/SPK privates non-extractable. `navigator.storage.persist()` after onboarding.
+**At rest:** random 32 B LDK encrypts local SQLite + raw-byte secrets (CK, skipped MKs); LDK wrapped by non-extractable AES-GCM device key in IndexedDB (defence in depth only). Optional app-lock passphrase: PBKDF2-SHA256 600k iter, salt 16, wraps LDK; an optional local-only passkey (WebAuthn PRF) wraps the same LDK a second time (PROTOCOL.md 10.1, SECURITY.md). IK/SPK privates non-extractable. `navigator.storage.persist()` after onboarding.
 
 **Server sees:** account ids, device pubkeys, membership graph, timestamps, padded sizes, media sizes, delivered/read cursors, connection times, IPs (not logged by default), push endpoints (opt-in), TURN usage. Never: plaintext, names, titles, keys.
 

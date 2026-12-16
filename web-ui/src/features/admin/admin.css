@@ -1,0 +1,243 @@
+/* Server-admin screen: tabs, live tiles with SVG sparklines, key/value lists. Cards and the segmented control come from features/settings. */
+.admin-screen {
+  padding-block-end: 24px;
+}
+.ad-tabs {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 2;
+  margin-block: -4px;
+  padding-block: 4px;
+  background: var(--surface-2);
+}
+.ad-tabs .sseg,
+.ad-range .sseg,
+.ad-seg .sseg,
+.ad-invite-form .sseg {
+  margin-inline: 0;
+}
+.ad-seg {
+  padding: 12px 16px;
+}
+.ad-over {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+.ad-range {
+  max-inline-size: 240px;
+  margin-inline-start: auto;
+  inline-size: 100%;
+}
+.ad-note,
+.ad-stale {
+  margin: 0;
+  padding-inline: 16px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.ad-stale {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  color: var(--danger);
+}
+.ad-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 32px 16px;
+  text-align: center;
+}
+
+/* ---- tiles ---- */
+.ad-tiles {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+@media (min-width: 520px) {
+  .ad-tiles {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.ad-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-inline-size: 0;
+  padding: 12px 12px 8px;
+  border-radius: var(--r-lg);
+  background: var(--panel);
+  box-shadow: var(--elev-1);
+}
+.ad-tile-l {
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+.ad-tile-v {
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ad-tile-sub {
+  color: var(--text-2);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ad-spark {
+  display: block;
+  inline-size: 100%;
+  block-size: 32px;
+  margin-block-start: 6px;
+  overflow: visible;
+  --c: var(--accent);
+}
+.ad-spark.ok {
+  --c: var(--ok);
+}
+.ad-spark.warn {
+  --c: var(--danger);
+}
+.ad-spark-line {
+  fill: none;
+  stroke: var(--c);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.ad-spark-fill {
+  fill: var(--c);
+  opacity: 0.14;
+}
+.ad-spark-empty {
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  vector-effect: non-scaling-stroke;
+}
+
+/* ---- lists ---- */
+.ad-kv {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  min-block-size: 44px;
+  padding: 10px 16px;
+}
+.ad-kv + .ad-kv::before,
+.ad-grid + .ad-grid::before,
+.ad-kv + .ad-disk::before,
+.ad-disk + .ad-kv::before,
+.ad-grid-h + .ad-grid::before {
+  content: '';
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: 16px 0;
+  block-size: 1px;
+  background: var(--line);
+}
+.ad-grid,
+.ad-disk {
+  position: relative;
+}
+.ad-kv-l {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+}
+.ad-kv-sub {
+  color: var(--text-2);
+  font-size: 12px;
+}
+.ad-kv-v {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  max-inline-size: 62%;
+}
+.ad-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(0, 1fr));
+  gap: 8px;
+  align-items: baseline;
+  padding: 10px 16px;
+  font-variant-numeric: tabular-nums;
+}
+.ad-grid > b {
+  text-align: end;
+}
+.ad-grid-h {
+  color: var(--text-2);
+  font-size: 11px;
+  font-weight: 600;
+  text-align: end;
+  text-transform: uppercase;
+}
+@media (max-width: 380px) {
+  .ad-grid {
+    gap: 4px;
+    padding-inline: 12px;
+    font-size: 13px;
+  }
+}
+.ad-disk .ad-kv {
+  padding-block-end: 6px;
+}
+.ad-bar {
+  block-size: 6px;
+  margin: 0 16px 12px;
+  border-radius: 3px;
+  background: var(--input-bg);
+  overflow: hidden;
+}
+.ad-bar > i {
+  display: block;
+  block-size: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+}
+.ad-bar > i.warn {
+  background: var(--danger);
+}
+
+/* ---- users, registration ---- */
+.ad-search {
+  padding: 12px 16px 4px;
+}
+.ad-users {
+  padding: 4px 12px 8px;
+}
+.ad-users .member + .member {
+  border-block-start: 1px solid var(--line);
+}
+.ad-invite-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.ad-label {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+.ad-invite-form .invite {
+  margin-block-start: 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ad-bar > i {
+    transition: none;
+  }
+}

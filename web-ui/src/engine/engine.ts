@@ -201,6 +201,7 @@ export class Engine {
       now: opts.now,
       lockIterations: opts.lockIterations,
       minIterations: opts.minIterations,
+      webauthn: opts.webauthn,
       spkPolicy: opts.spkPolicy,
     });
     const e = new Engine(opts, session, origin);
@@ -452,6 +453,37 @@ export class Engine {
     this.setSessionState();
     await this.load();
     await this.acquireRole();
+  }
+
+  /** Unlocks with the enrolled passkey (WebAuthn PRF); no secret. Errors: PASSKEY_UNSUPPORTED / PASSKEY_CANCELLED / PASSKEY_FAILED; never counted as a wrong attempt. */
+  async unlockWithPasskey(): Promise<void> {
+    await this.session.unlockWithPasskey();
+    this.setSessionState();
+    await this.load();
+    await this.acquireRole();
+  }
+  /** 'yes' | 'no' | 'unknown' (try it): can a passkey with PRF be made here? */
+  passkeySupport(): Promise<'yes' | 'no' | 'unknown'> {
+    return this.session.passkeySupport();
+  }
+  /** Step 1 of adding a passkey: verifies the PIN/passphrase (through the throttle), holds the key for at most 120 s. */
+  beginPasskeyEnroll(secret: string): Promise<void> {
+    this.guard();
+    return this.session.beginPasskeyEnroll(secret);
+  }
+  /** Step 2: call directly from a user tap. Replaces any existing passkey. */
+  finishPasskeyEnroll(): Promise<void> {
+    this.guard();
+    return this.session.finishPasskeyEnroll();
+  }
+  /** Removes the passkey (unlocked state; no secret). */
+  removePasskey(): Promise<void> {
+    this.guard();
+    return this.session.removePasskey();
+  }
+  /** A passkey is enrolled on this device. */
+  get appLockPasskey(): boolean {
+    return this.session.appLockPasskey;
   }
 
   /** Server logout + wipe of all local data (identity included: the account is unrecoverable afterwards in v1). */

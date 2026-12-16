@@ -16,6 +16,11 @@ type Deps struct {
 	Store               *store.Store
 	Hub                 *hub.Hub
 	RegistrationDefault string
+	// Dashboard info (all optional): data directory for disk usage, calls mode ("cloudflare"|"turn"|"stun"|"none"), build ids.
+	DataDir  string
+	CallMode string
+	Version  string
+	WebBuild string
 	// Guard authenticates (cookie), applies the Origin check for state-changing methods and rate limits.
 	Guard func(func(http.ResponseWriter, *http.Request, store.Principal)) http.Handler
 	JSON  func(w http.ResponseWriter, status int, v any)
@@ -34,6 +39,7 @@ func Mount(mux *http.ServeMux, d Deps) {
 			fn(w, r, p)
 		})
 	}
+	mountStats(mux, d, adm)
 	mux.Handle("GET /api/admin/users", adm(func(w http.ResponseWriter, r *http.Request, _ store.Principal) {
 		us, err := d.Store.ListUsers(r.Context())
 		if err != nil {

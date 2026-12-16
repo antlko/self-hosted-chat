@@ -5,6 +5,9 @@ export type EngineErrorCode =
   | 'LOCKED' // app-lock enabled and not unlocked
   | 'WRONG_PASSPHRASE' // wrong passphrase or PIN; data {failures, nextAllowedAt, erase}
   | 'LOCK_THROTTLED' // too many wrong attempts: refused without running the KDF; data {until, failures}
+  | 'PASSKEY_UNSUPPORTED' // no WebAuthn PRF here (or the rpId differs from this origin)
+  | 'PASSKEY_CANCELLED' // the user dismissed the prompt; never counted as a wrong attempt
+  | 'PASSKEY_FAILED' // the passkey is gone, the PRF output did not decrypt, or the authenticator errored
   | 'BAD_INVITE' // malformed invite code
   | 'INVITE_INVALID' // expired / revoked / used / unknown
   | 'INVITE_FP_MISMATCH' // inviter key does not match the fingerprint prefix in the code: HARD STOP

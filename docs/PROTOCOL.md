@@ -190,6 +190,12 @@ QR payload (resolved ambiguity): the ASCII string `"sn1:" + 60 digits` (no space
 (tests use 50-1000). Unwrap accepts `minIterations`..10,000,000 iterations from the blob; `minIterations` defaults to 600000 (tests pass an explicit small value).
 The Go reference does not NFKC-normalise (vectors use ASCII passphrases).
 
+### 10.1 Passkey wrap (optional second wrap of the SAME LDK; client-only, never sent to the server, no Go reference)
+`blob = 0x02 || nonce(12) || AES-256-GCM(k, nonce, aad, LDK(32))` (61 B). `k = HKDF-SHA256(ikm = PRF.first (32 B), salt = 32 zero bytes, info = "ldk-prf-v1")`.
+`aad = ascii("ldk-prf-v1") || u16be(len(credId)) || credId || utf8(rpId) || salt`. `PRF.first` is the WebAuthn `prf` extension output for `eval.first = salt`
+(32 random bytes, stored next to the blob). Stored in `meta.device.ldkPasskey = {v:1, credId, rpId, salt, blob, backedUp, createdAt}` (`backedUp` = authenticatorData BS flag at
+creation). Implementation: `web-ui/src/crypto/ldkPrf.ts`. The passphrase/PIN wrap of section 10 stays mandatory.
+
 ## 11. Ambiguities resolved (conservative readings)
 1. "max skip 2000": gap `n - next <= 2000` accepted (inclusive); 2001 rejected.
 2. Skipped-store bound: at most 2000 entries, oldest counter evicted (the architecture text bounds only the gap).

@@ -2,7 +2,9 @@ import { useEffect, useRef, useState } from 'preact/hooks';
 import { deleteAccountAndErase, eraseThisDevice, signOutKeepingAccount } from '../../app/erase';
 import { tryUnlock, type LockFailure } from '../../app/applock';
 import { boot, engine } from '../../app/state';
+import { EngineError } from '../../engine';
 import { t } from '../../i18n';
+import { pk } from '../settings/strings';
 import { PinPad } from '../../ui/PinPad';
 import { LockWait, useCountdown } from './LockWait';
 
@@ -72,6 +74,9 @@ export function Unlock() {
   const [until, setUntil] = useState(0);
   const [failures, setFailures] = useState(0);
   const [erase, setErase] = useState(false);
+  const [passkey, setPasskey] = useState(false);
+  const [pkBusy, setPkBusy] = useState(false);
+  const [pkBad, setPkBad] = useState(false);
   const left = useCountdown(until);
   const throttled = left > 0;
   // the wait survives a reload: it comes from the store, not from this component
@@ -83,6 +88,10 @@ export function Unlock() {
         setUntil(s.nextAllowedAt);
         setFailures(s.failures);
         setErase(s.eraseAfter10);
+        if (s.passkey === true) {
+          setPasskey(true);
+          void tryPasskey(true); // once per mount; a refusal (Safari wants a tap) leaves the button
+        }
       },
       () => undefined,
     );
@@ -103,6 +112,20 @@ export function Unlock() {
     setBad(f.kind === 'wrong');
     return false;
   };
+  /** Unlock with the passkey: never a guess, so it ignores the countdown. `auto` = the prompt on mount: every failure stays silent. */
+  const tryPasskey = async (auto: boolean): Promise<void> => {
+    if (pkBusy) return;
+    setPkBusy(true);
+    setPkBad(false);
+    try {
+      await engine.unlockWithPasskey();
+      boot.value = 'ready';
+    } catch (e) {
+      if (!auto && !(e instanceof EngineError && e.code === 'PASSKEY_CANCELLED')) setPkBad(true);
+    } finally {
+      setPkBusy(false);
+    }
+  };
   const submit = async (e: Event) => {
     e.preventDefault();
     if (busy || throttled || !pass) return;
@@ -114,6 +137,18 @@ export function Unlock() {
     }
   };
   if (forgot) return <Forgot pin={pin} close={() => setForgot(false)} />;
+  const passkeyBtn = passkey && (
+    <>
+      <button type="button" class="btn primary" disabled={pkBusy} onClick={() => void tryPasskey(false)}>
+        {pk('unlock')}
+      </button>
+      {pkBad && (
+        <p class="error" role="alert">
+          {pk('unlockFailed')}
+        </p>
+      )}
+    </>
+  );
   const status = (
     <>
       {bad && !throttled && (
@@ -135,6 +170,7 @@ export function Unlock() {
       <main class="onboard">
         <div class="card pin-card">
           <h2 class="big-msg">{t('pin.enter')}</h2>
+          {passkeyBtn}
           <PinPad disabled={throttled} onComplete={(p) => attempt(p)} />
           {status}
           {forgotBtn}
@@ -145,6 +181,7 @@ export function Unlock() {
   return (
     <main class="onboard">
       <form class="card" onSubmit={submit}>
+        {passkeyBtn}
         <label class="field-label" for="pass">
           {t('lock.pass')}
         </label>

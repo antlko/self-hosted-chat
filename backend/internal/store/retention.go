@@ -4,6 +4,8 @@ import (
 	"context"
 	"log/slog"
 	"time"
+
+	"self-hosted-chat/internal/metrics"
 )
 
 // PurgeResult counts rows removed by Purge.
@@ -73,9 +75,11 @@ func (s *Store) RunRetention(ctx context.Context, retentionDays int, every time.
 		case <-t.C:
 			r, err := s.Purge(ctx, time.Now(), retentionDays)
 			if err != nil {
+				metrics.RetentionRan(time.Now(), false, r.Messages, r.Chats)
 				slog.Error("retention purge", "err", err)
 				continue
 			}
+			metrics.RetentionRan(time.Now(), true, r.Messages, r.Chats)
 			slog.Info("retention purge", "messages", r.Messages, "chats", r.Chats, "device_messages", r.DeviceMessages)
 		}
 	}

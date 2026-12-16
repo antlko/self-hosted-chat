@@ -17,7 +17,7 @@ import { Unlock } from './Unlock';
 beforeEach(() => {
   setDict(en, 'en');
   // the lock screen reads the kind and the wrong-attempt state from the engine
-  state.setEngineForTests({ appLockKind: 'passphrase', lockStatus: async () => ({ enabled: true, kind: 'passphrase', failures: 0, nextAllowedAt: 0, eraseAfter10: false }) } as unknown as Engine);
+  state.setEngineForTests({ appLockKind: 'passphrase', lockStatus: async () => ({ enabled: true, kind: 'passphrase', failures: 0, nextAllowedAt: 0, eraseAfter10: false, passkey: false }) } as unknown as Engine);
   erase.eraseThisDevice.mockClear();
   erase.deleteAccountAndErase.mockReset();
   erase.deleteAccountAndErase.mockResolvedValue(undefined);

@@ -839,3 +839,6 @@ func (s *Service) Run(ctx context.Context, retentionDays int, every time.Duratio
 		}
 	}
 }
+
+// DataDir is the directory that holds the media files (the admin dashboard reports its free disk space).
+func (s *Service) DataDir() string { return s.o.DataDir }

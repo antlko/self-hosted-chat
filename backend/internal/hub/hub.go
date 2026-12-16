@@ -579,3 +579,13 @@ func (h *Hub) Online(userID string) int {
 	defer h.mu.RUnlock()
 	return len(h.users[userID])
 }
+
+// Connections returns the number of live connections and of distinct online users (aggregate only, for the admin dashboard).
+func (h *Hub) Connections() (conns, users int) {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for _, s := range h.users {
+		conns += len(s)
+	}
+	return conns, len(h.users)
+}

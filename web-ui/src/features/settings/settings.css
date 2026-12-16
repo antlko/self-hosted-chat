@@ -82,9 +82,27 @@
 .sg-pad {
   padding: 16px;
 }
-.sg-extra:empty,
-.sg:has(> .sg-extra:empty) {
+.sg-extra {
+  padding: 16px;
+}
+.sg-extra:empty {
   display: none;
+}
+.sg-extra:has(> .sg-extra-row) {
+  padding: 0;
+}
+.sg-extra + .sg-extra:not(:empty) {
+  border-block-start: 1px solid var(--line);
+}
+/* no extra rendered anything (calls / push unavailable): the whole section, heading included, goes away */
+.sg-extras:not(:has(.sg-extra > *)) {
+  display: none;
+}
+.sg-extra .btn.secondary {
+  inline-size: 100%;
+}
+.sg-extra-row > .srow {
+  border-radius: var(--r-lg);
 }
 .sg-extra section + section {
   margin-block-start: 16px;
@@ -544,4 +562,86 @@
 :root[data-lowfx] .profile-card:has(.ph[data-has-bg='1']) :is(.profile-info, .profile-editbg) {
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+
+/* ---- active invite links: one card row per invite, title + meta on the left, the trash button on the right, Share / Copy underneath ---- */
+.link-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.link-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 12px 8px 12px 16px;
+}
+.link-row + .link-row {
+  border-block-start: 1px solid var(--line);
+}
+.link-main {
+  min-inline-size: 0;
+}
+.link-what {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.link-meta {
+  margin-block-start: 2px;
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.link-del {
+  grid-column: 2;
+  grid-row: 1;
+  color: var(--text-2);
+}
+.link-actions {
+  grid-column: 1 / -1;
+  min-inline-size: 0;
+  padding-inline-end: 8px;
+}
+.link-actions .invite-actions {
+  max-inline-size: none;
+}
+.link-actions .invite-actions .btn {
+  min-inline-size: 0;
+  white-space: nowrap;
+}
+
+/* the group heading already says "Notifications and calls": the inner section heading of the notifications row would repeat it */
+.sg-extras .sg-extra > section > .section:first-child {
+  display: none;
+}
+
+/* the notifications extra repeats the group heading above it */
+.sg-extra > section > h4.section {
+  display: none;
+}
+
+/* passkey screens */
+.pk-screen {
+  align-items: stretch;
+}
+.pk-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.pk-body {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.pk-msg {
+  margin: 0;
+  color: var(--text-2);
+  font-size: 14px;
+}
+.srow-sub.pk-warn {
+  color: var(--text-2);
 }

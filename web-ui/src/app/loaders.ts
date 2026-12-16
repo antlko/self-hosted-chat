@@ -14,3 +14,4 @@ export const loadInvite = () => import('../features/chats/InviteScreen');
 export const loadWallpaperPicker = () => import('../features/wallpaper/Picker');
 export const loadSafety = () => import('../features/messages/SafetyScreen');
 export const loadInviteManager = () => import('../features/chats/InviteManager');
+export const loadAdminScreen = () => import('../features/admin/AdminScreen');

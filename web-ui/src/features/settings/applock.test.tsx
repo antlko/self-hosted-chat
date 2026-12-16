@@ -30,7 +30,7 @@ class FakeLock {
   getProfile = async () => ({ name: '' });
   getShowPresence = async () => true;
   listInvites = async () => [];
-  lockStatus = async () => ({ enabled: !!this.kind, kind: this.kind ?? 'passphrase', failures: 0, nextAllowedAt: 0, eraseAfter10: this.eraseOn });
+  lockStatus = async () => ({ enabled: !!this.kind, kind: this.kind ?? 'passphrase', failures: 0, nextAllowedAt: 0, eraseAfter10: this.eraseOn, passkey: false });
   setEraseAfterFailures = async (on: boolean) => void (this.eraseOn = on);
   lock = vi.fn(async () => undefined);
   private check(s: string) {

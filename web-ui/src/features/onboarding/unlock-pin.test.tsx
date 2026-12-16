@@ -35,7 +35,7 @@ beforeEach(() => {
     get appLockKind() {
       return kind;
     },
-    lockStatus: async () => ({ enabled: true, kind, ...status }),
+    lockStatus: async () => ({ enabled: true, kind, passkey: false, ...status }),
     unlock: unlockSpy,
     listChats: () => [],
     sessionState: 'locked',

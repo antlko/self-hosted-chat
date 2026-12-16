@@ -4,8 +4,9 @@ import { appLock, engine } from '../../app/state';
 import { EngineError, type LockKind, pinProblem } from '../../engine';
 import { t } from '../../i18n';
 import { Hint } from '../../ui/Hint';
-import { IconLock } from '../../ui/Icons';
+import { IconEyeOff, IconKey, IconLock, IconRefresh } from '../../ui/Icons';
 import { PinPad } from '../../ui/PinPad';
+import { PasskeyFlow, PasskeyRow, usePasskeySupport } from './Passkey';
 import { Pad, Row, SwitchRow, Tile } from './ui';
 
 type Action = 'set' | 'change' | 'switch' | 'off';
@@ -113,6 +114,8 @@ export function AppLock() {
   const [pick, setPick] = useState<LockKind>('pin'); // action 'set': which kind was chosen
   const [phase, setPhase] = useState<'verify' | 'new'>('verify');
   const [old, setOld] = useState('');
+  const [passkey, setPasskey] = useState(false); // the passkey screens are open
+  const support = usePasskeySupport();
   const reset = () => {
     setAction(null);
     setPhase('verify');
@@ -130,6 +133,7 @@ export function AppLock() {
     </button>
   );
 
+  if (enabled && passkey) return <PasskeyFlow enrolled={engine.appLockPasskey === true} current={current} onClose={() => setPasskey(false)} />;
   if (action) {
     const target: LockKind = action === 'set' ? pick : action === 'switch' ? other(current) : current;
     const done = (on: boolean) => {
@@ -194,11 +198,12 @@ export function AppLock() {
   return (
     <>
       {head}
-      <Row label={t(current === 'pin' ? 'pin.change' : 'lock.change')} chevron onClick={() => start('change')} />
-      <Row label={t(current === 'pin' ? 'lock.switch.pass' : 'lock.switch.pin')} chevron onClick={() => start('switch')} />
-      <Row label={t('lock.off')} onClick={() => start('off')} />
-      <Row label={t('lock.now')} onClick={() => void engine.lock()} />
+      <Row icon={IconKey} tone="blue" label={t(current === 'pin' ? 'pin.change' : 'lock.change')} chevron onClick={() => start('change')} />
+      <Row icon={IconRefresh} tone="blue" label={t(current === 'pin' ? 'lock.switch.pass' : 'lock.switch.pin')} chevron onClick={() => start('switch')} />
+      <PasskeyRow enrolled={engine.appLockPasskey === true} support={support} onOpen={() => setPasskey(true)} />
+      <Row icon={IconLock} tone="orange" label={t('lock.now')} onClick={() => void engine.lock()} />
       <EraseToggle />
+      <Row icon={IconEyeOff} tone="red" danger label={t('lock.off')} onClick={() => start('off')} />
     </>
   );
 }

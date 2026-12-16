@@ -17,6 +17,7 @@ import (
 
 	"self-hosted-chat/internal/auth"
 	"self-hosted-chat/internal/hub"
+	"self-hosted-chat/internal/metrics"
 	"self-hosted-chat/internal/ratelimit"
 	"self-hosted-chat/internal/store"
 )
@@ -139,6 +140,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		return
 	}
+	metrics.C.WSConnects.Add(1)
 	wsc.SetReadLimit(MaxFrame)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -173,6 +175,7 @@ func (c *conn) writer() {
 				c.cl.Close()
 				return
 			}
+			metrics.C.WSBytesOut.Add(int64(len(b)))
 		case <-c.cl.Done():
 			return
 		}
@@ -210,6 +213,7 @@ func (c *conn) readLoop() {
 			return
 		}
 		idle.Reset(c.h.o.IdleTimeout)
+		metrics.C.WSBytesIn.Add(int64(len(data)))
 		c.cl.Touch()
 		if pr := c.h.o.Presence; pr != nil {
 			pr.Activity(c.p.DeviceID)
@@ -228,6 +232,7 @@ func (c *conn) readLoop() {
 			l = syncLim
 		}
 		if f.T == "hello" && !helloLim.Allow() {
+			metrics.C.RateLimited.Add(1)
 			c.reply(ErrorFrame("rate_limited", f.Ref))
 			continue
 		}
@@ -236,6 +241,7 @@ func (c *conn) readLoop() {
 				_ = c.ws.Close(websocket.StatusPolicyViolation, "rate limit")
 				return
 			}
+			metrics.C.RateLimited.Add(1)
 			c.reply(ErrorFrame("rate_limited", f.Ref))
 			continue
 		}
@@ -250,8 +256,13 @@ func (c *conn) readLoop() {
 	}
 }
 
-func (c *conn) reply(b []byte)        { c.cl.Send(b) }
-func (c *conn) fail(code, ref string) { c.reply(ErrorFrame(code, ref)) }
+func (c *conn) reply(b []byte) { c.cl.Send(b) }
+func (c *conn) fail(code, ref string) {
+	if code == "rate_limited" {
+		metrics.C.RateLimited.Add(1)
+	}
+	c.reply(ErrorFrame(code, ref))
+}
 
 func (c *conn) dispatch(f inFrame) {
 	ctx, cancel := context.WithTimeout(c.ctx, 20*time.Second)
@@ -445,6 +456,7 @@ func (c *conn) doSend(ctx context.Context, f inFrame) {
 	if res.Dup {
 		return
 	}
+	metrics.C.Messages.Add(1)
 	// Only members that joined before this seq may see it (a join racing the send must not leak message N).
 	members, err := st.ActiveMemberIDsAfter(ctx, chatID, res.Seq)
 	if err != nil {
@@ -521,6 +533,7 @@ func (c *conn) doSendDM(ctx context.Context, f inFrame) {
 		c.internal(err, f.Ref)
 		return
 	}
+	metrics.C.DMs.Add(1)
 	c.h.o.Hub.SendDevice(toUser, to, dmFrame(store.DM{ID: id, From: c.p.DeviceID, ChatID: chatID, Payload: payload}))
 }
 
