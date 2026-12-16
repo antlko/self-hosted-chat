@@ -21,6 +21,22 @@
   position: relative;
   z-index: 1;
 }
+/* THE LAYOUT CONTRACT (docs/UX.md "Profile background"): every header is a calm SKY above and a GROUND STRIP below. --ph-ground is the strip's height; the
+   content rows end above it (padding-block-end), so the search field, the tabs, the title, the avatar and the name never lie on a silhouette. --ph-soft is the
+   part of the bottom edge that melts into the list below (a card keeps a hard edge). The scene reads both (scene/mount.ts) and stands houses, trees, hay, palms,
+   flowers and snow banks only in the strip; the sky keeps soft, dim, slow things. */
+.ph-list[data-season='1'] {
+  --ph-ground: 60px;
+  --ph-soft: 14px;
+}
+.ph-drawer[data-season='1'] {
+  --ph-ground: 52px;
+  --ph-soft: 16px;
+}
+.ph-info[data-season='1'] {
+  --ph-ground: 52px;
+  --ph-soft: 0px;
+}
 .ph-info[data-has-bg='1'] {
   min-block-size: 240px;
   border-radius: var(--r-lg, 16px);
@@ -32,6 +48,9 @@
   padding: 28px 16px 18px;
   box-sizing: border-box;
 }
+.ph-info[data-season='1'] > .ph-content {
+  padding-block-end: calc(var(--ph-ground) + 10px);
+}
 /* the chat list and the drawer: square, full bleed; the art fades out at the bottom into the list's own background (a mask, so it fits any colour);
    the extra padding keeps the tabs on the solid part of the art */
 .ph-list[data-has-bg='1'],
@@ -42,6 +61,10 @@
 .ph-list[data-has-bg='1'] > .ph-content,
 .ph-drawer[data-has-bg='1'] > .ph-content {
   padding-block-end: 22px;
+}
+.ph-list[data-season='1'] > .ph-content,
+.ph-drawer[data-season='1'] > .ph-content {
+  padding-block-end: var(--ph-ground);
 }
 .ph-list[data-has-bg='1'] .ph-art,
 .ph-drawer[data-has-bg='1'] .ph-art {
@@ -83,7 +106,11 @@
   display: block;
 }
 /* The 24 skies: `--l` (light theme kind) and `--d` (dark theme kind) of each `<season>-<n>`. The scene canvas draws only what stands in front of them. */
+/* the horizon: the sky is calm down to --y1 (just above the strip, behind the last row), the glow of the horizon lives in the strip */
 .ph-sky {
+  --y0: calc(100% - var(--ph-ground, 30%));
+  --y1: calc(var(--y0) - 2px);
+  --y2: calc(var(--y0) + 16px);
   background: var(--l);
 }
 :root[data-theme='dark'] .ph-sky {
@@ -95,52 +122,52 @@
   }
 }
 .ph-sky[data-s='autumn-1'] {
-  --l: linear-gradient(172deg, #ffd486 0%, #f7a14c 42%, #d3623b 78%, #a8402c 100%);
-  --d: linear-gradient(180deg, #2a1636 0%, #6a2c42 45%, #b4503a 85%, #d98a4a 100%);
+  --l: linear-gradient(180deg, #b8532a 0%, #d4742f var(--y1), #ffd486 var(--y2), #f7a14c 100%);
+  --d: linear-gradient(180deg, #2a1636 0%, #6a2c42 var(--y1), #d98a4a var(--y2), #e8a050 100%);
 }
 .ph-sky[data-s='autumn-2'] {
-  --l: linear-gradient(180deg, #f6dfa0 0%, #e6c077 48%, #b99458 100%);
-  --d: linear-gradient(180deg, #0c1c24 0%, #1a3840 55%, #2c5452 100%);
+  --l: linear-gradient(180deg, #9a7430 0%, #b68a3e var(--y1), #f6dfa0 var(--y2), #e6c077 100%);
+  --d: linear-gradient(180deg, #0c1c24 0%, #1a3840 var(--y1), #2c5452 var(--y2), #3c6a66 100%);
 }
 .ph-sky[data-s='autumn-3'] {
-  --l: linear-gradient(180deg, #ffd78f 0%, #ffb55c 50%, #f08440 100%);
-  --d: linear-gradient(180deg, #1a1840 0%, #5a2f58 45%, #c0643c 90%, #e89a50 100%);
+  --l: linear-gradient(180deg, #b86024 0%, #d0802f var(--y1), #ffd78f var(--y2), #ffb55c 100%);
+  --d: linear-gradient(180deg, #1a1840 0%, #5a2f58 var(--y1), #c0643c var(--y2), #e89a50 100%);
 }
 .ph-sky[data-s='winter-1'] {
-  --l: linear-gradient(180deg, #5aa6e8 0%, #9fd0f4 55%, #dff0fc 100%);
-  --d: linear-gradient(180deg, #0a1a45 0%, #1b3a82 48%, #4a78c0 85%, #86a8dc 100%);
+  --l: linear-gradient(180deg, #2f86dc 0%, #5aa8e8 var(--y1), #bfe0f8 var(--y2), #e6f3fd 100%);
+  --d: linear-gradient(180deg, #0a1a45 0%, #1b3a82 var(--y1), #4a78c0 var(--y2), #9ab8e4 100%);
 }
 .ph-sky[data-s='winter-2'] {
-  --l: linear-gradient(180deg, #9ab6ec 0%, #cdbfec 45%, #f6cfd6 80%, #ffe6d4 100%);
-  --d: linear-gradient(180deg, #080f2e 0%, #17235a 55%, #2f4182 100%);
+  --l: linear-gradient(180deg, #5a6ec0 0%, #7872bc var(--y1), #f6cfd6 var(--y2), #ffe6d4 100%);
+  --d: linear-gradient(180deg, #080f2e 0%, #17235a var(--y1), #2f4182 var(--y2), #5a6fb4 100%);
 }
 .ph-sky[data-s='winter-3'] {
-  --l: linear-gradient(180deg, #7ac2ee 0%, #b4e0f6 50%, #e6dcf6 100%);
-  --d: linear-gradient(180deg, #040a20 0%, #0a2244 55%, #10405a 100%);
+  --l: linear-gradient(180deg, #3589cc 0%, #5aa2dc var(--y1), #d8ecf8 var(--y2), #e6dcf6 100%);
+  --d: linear-gradient(180deg, #040a20 0%, #0a2244 var(--y1), #10405a var(--y2), #1a5a74 100%);
 }
 .ph-sky[data-s='spring-1'] {
-  --l: linear-gradient(180deg, #ffc4da 0%, #fddbe8 42%, #d6f2e2 78%, #b6e8cc 100%);
-  --d: linear-gradient(180deg, #1c1745 0%, #43266a 50%, #8a4a82 100%);
+  --l: linear-gradient(180deg, #c04477 0%, #d4608c var(--y1), #fddbe8 var(--y2), #d6f2e2 100%);
+  --d: linear-gradient(180deg, #1c1745 0%, #43266a var(--y1), #8a4a82 var(--y2), #a05a8c 100%);
 }
 .ph-sky[data-s='spring-2'] {
-  --l: linear-gradient(180deg, #64b8f0 0%, #aedcf6 55%, #e2f5d4 100%);
-  --d: linear-gradient(180deg, #141f4e 0%, #2f4a8a 55%, #6a7cb8 100%);
+  --l: linear-gradient(180deg, #3f98e0 0%, #78bdee var(--y1), #e2f5d4 var(--y2), #e2f5d4 100%);
+  --d: linear-gradient(180deg, #141f4e 0%, #2f4a8a var(--y1), #6a7cb8 var(--y2), #8090c8 100%);
 }
 .ph-sky[data-s='spring-3'] {
-  --l: linear-gradient(180deg, #7ea2c0 0%, #a8c6da 50%, #cfe4dc 100%);
-  --d: linear-gradient(180deg, #0d1730 0%, #1b3052 55%, #2c4a68 100%);
+  --l: linear-gradient(180deg, #4f7898 0%, #6f94b0 var(--y1), #cfe4dc var(--y2), #cfe4dc 100%);
+  --d: linear-gradient(180deg, #0d1730 0%, #1b3052 var(--y1), #2c4a68 var(--y2), #38607a 100%);
 }
 .ph-sky[data-s='summer-1'] {
-  --l: linear-gradient(180deg, #2e9ff0 0%, #7fd0fa 38%, #fff0c0 60%, #fff0c0 100%);
-  --d: linear-gradient(180deg, #2a1f6a 0%, #7b3a86 26%, #e8607a 46%, #ffa064 60%, #2a1f5a 100%);
+  --l: linear-gradient(180deg, #1d86e0 0%, #52b4f0 var(--y1), #bfe8fa var(--y2), #fff0c0 100%);
+  --d: linear-gradient(180deg, #1c1650 0%, #5a2f7a var(--y1), #e8607a var(--y2), #2a1f5a 100%);
 }
 .ph-sky[data-s='summer-2'] {
-  --l: linear-gradient(180deg, #5a7cd8 0%, #b985cf 32%, #ff9f86 60%, #ffcf88 100%);
-  --d: linear-gradient(180deg, #25266a 0%, #7d3b8e 30%, #f0705a 62%, #ffb868 84%, #ffe19a 100%);
+  --l: linear-gradient(180deg, #4a64c8 0%, #b070c0 var(--y1), #ffb38a var(--y2), #ffcf88 100%);
+  --d: linear-gradient(180deg, #181a56 0%, #6a2f80 var(--y1), #f0705a var(--y2), #ffb868 100%);
 }
 .ph-sky[data-s='summer-3'] {
-  --l: linear-gradient(180deg, #1f90ee 0%, #58b6f8 50%, #b4e2fc 100%);
-  --d: linear-gradient(180deg, #070b30 0%, #16246a 50%, #3a4fa6 100%);
+  --l: linear-gradient(180deg, #1a7fe0 0%, #48a8f0 var(--y1), #b4e2fc var(--y2), #cfeefc 100%);
+  --d: linear-gradient(180deg, #070b30 0%, #16246a var(--y1), #3a4fa6 var(--y2), #5a70c0 100%);
 }
 /* a pale sky in the light kind gets a little more scrim so the white text stays legible */
 .ph-sky::after {
@@ -166,12 +193,18 @@
   --ph-over: 72px;
   --ph-fade: linear-gradient(to bottom, #000 calc(100% - 38px), rgba(0, 0, 0, 0.55) calc(100% - 22px), transparent);
 }
+.ph[data-season='1'][data-over='1'] {
+  --ph-fade: linear-gradient(to bottom, #000 calc(100% - var(--ph-soft, 0px)), transparent);
+}
 .ph-drawer[data-over='1'] {
   --ph-over: 56px;
 }
 .ph-info[data-over='1'] {
   --ph-over: 64px;
   --ph-fade: none;
+}
+.ph-info[data-season='1'][data-over='1'] {
+  --ph-fade: none; /* a card keeps its rounded, hard bottom edge */
 }
 .ph[data-has-bg='1'][data-over='1'] {
   overflow: visible;
@@ -292,9 +325,22 @@ html:root .ph-sky.ph-sky-over {
   color: #1c2540;
   text-shadow: none;
 }
-/* a bar-wide scrim (not only the bottom one): the title, the search field and the tabs all need contrast, also on the pale spring sky */
-.ph-list[data-has-bg='1'] .ph-art::after {
+/* a legacy (non-season) art keeps its old scrim: bar-wide on the chat list, bottom-weighted elsewhere (.ph-art::after above) */
+.ph-list[data-has-bg='1']:not([data-season]) .ph-art::after {
   background: linear-gradient(to bottom, rgba(8, 12, 24, 0.14), rgba(8, 12, 24, 0.24));
+}
+/* a seasonal art: a scrim over the SAFE ZONE only (the rows of content, down to the strip): the title, the search field and the tabs all need contrast, also on the pale
+   spring sky; it ends at the strip so the ground keeps its own colours. Stronger in the light kind (a bright sky), where white text is hardest. */
+.ph[data-season='1'] .ph-art::after {
+  background: linear-gradient(to bottom, rgba(8, 12, 24, 0.2), rgba(8, 12, 24, 0.3) calc(100% - var(--ph-ground, 30%)), rgba(8, 12, 24, 0) calc(100% - var(--ph-ground, 30%) + 12px));
+}
+:root[data-theme='dark'] .ph[data-season='1'] .ph-art::after {
+  background: linear-gradient(to bottom, rgba(8, 12, 24, 0.1), rgba(8, 12, 24, 0.16) calc(100% - var(--ph-ground, 30%)), rgba(8, 12, 24, 0) calc(100% - var(--ph-ground, 30%) + 12px));
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) .ph[data-season='1'] .ph-art::after {
+    background: linear-gradient(to bottom, rgba(8, 12, 24, 0.1), rgba(8, 12, 24, 0.16) calc(100% - var(--ph-ground, 30%)), rgba(8, 12, 24, 0) calc(100% - var(--ph-ground, 30%) + 12px));
+  }
 }
 
 /* Drawer: the profile block */

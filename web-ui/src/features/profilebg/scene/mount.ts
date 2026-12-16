@@ -8,7 +8,7 @@ import { FxLoop } from '../../wallpaper/fx/loop';
 import { watchFx } from '../../wallpaper/fx/watch';
 import { canonSeasonBg } from '../../../engine/profilebg';
 import { fallOver } from './kit';
-import { createScene, seedOf, STILL_T, type MkSprite, type Scene } from './seasons';
+import { createScene, seedOf, STILL_T, type Lay, type MkSprite, type Scene } from './seasons';
 
 export const SEASON_FPS = 30;
 export const MAX_PIXELS = 600_000;
@@ -57,6 +57,7 @@ export function mountSeason(o: SeasonMountOpts): () => void {
   }
   let scene: Scene | null = null;
   let overPx = 0; // canvas pixels of the overhang under the scene box
+  let layKey = ''; // the ground strip the scene was built for
   let fade: CanvasGradient | null = null; // erases the overhang towards its bottom edge (one fillRect a frame, no CSS mask on a moving canvas)
   const build = (): void => {
     const r = o.host.getBoundingClientRect();
@@ -67,11 +68,18 @@ export function mountSeason(o: SeasonMountOpts): () => void {
       const css = parseFloat(getComputedStyle(o.host).getPropertyValue('--ph-over')) || 0;
       if (css > 0 && hh > css * 1.5) ov = Math.round((css * s.h) / hh); // not laid out yet (or a tiny box): no overhang
     }
-    if (scene && o.canvas.width === s.w && o.canvas.height === s.h && ov === overPx) return;
+    // the ground strip (CSS px, set per header variant in profilebg.css) and the fade of the header's bottom edge, in canvas pixels; none (a tile) = the default strip
+    const gCss = parseFloat(getComputedStyle(o.host).getPropertyValue('--ph-ground')) || 0;
+    const sCss = parseFloat(getComputedStyle(o.host).getPropertyValue('--ph-soft')) || 0;
+    const k = s.h / hh;
+    const lay: Lay | undefined = gCss > 0 && hh > gCss * 1.5 ? { g: Math.round(gCss * k), soft: Math.round(sCss * k) } : undefined;
+    const lk = lay ? `${lay.g}/${lay.soft}` : '';
+    if (scene && o.canvas.width === s.w && o.canvas.height === s.h && ov === overPx && lk === layKey) return;
     o.canvas.width = s.w;
     o.canvas.height = s.h;
     overPx = ov;
-    scene = createScene(o.id, s.w, s.h - ov, isDark(), seedOf(canonSeasonBg(o.id)), mkSprite);
+    layKey = lk;
+    scene = createScene(o.id, s.w, s.h - ov, isDark(), seedOf(canonSeasonBg(o.id)), mkSprite, lay);
     fade = null;
     if (ov > 0 && ctx) {
       const g = ctx.createLinearGradient(0, s.h - ov, 0, s.h);

@@ -365,7 +365,7 @@
 }
 .profile .ph[data-has-bg='1'] > .ph-content {
   min-block-size: 260px;
-  padding: 0;
+  padding: 0 0 var(--ph-ground, 0px); /* the content stays above the ground strip of the art (profilebg.css) */
   justify-content: flex-end;
 }
 .profile .ph[data-has-bg='1'] .profile-head {

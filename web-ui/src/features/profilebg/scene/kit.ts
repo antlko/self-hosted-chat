@@ -10,8 +10,56 @@ export interface Scene {
   /** Draws the frame at time `t` (seconds). Returns the number of primitives (drawImage calls) used. The caller clears the canvas first. */
   draw(ctx: CanvasRenderingContext2D, t: number, dt: number): number;
 }
-/** A scene builder: canvas size, theme kind, seeded random, sprite factory, seed. */
-export type Build = (w: number, h: number, dark: boolean, rnd: () => number, mk: MkSprite, seed: number) => Scene;
+/**
+ * The layout contract of a header (docs/UX.md "Profile background"): the art is a calm SKY above and a GROUND STRIP below. Everything with detail
+ * (houses, trees, hay, palms, flowers, snow banks, the horizon) stands only in the strip, which sits under the last row of the header's content,
+ * so the search field, the tabs, the title and the avatar never lie on it. The sky keeps only soft, dim, slow things. All values are canvas pixels.
+ */
+export interface Lay {
+  /** Height of the ground strip at the bottom of the box. */
+  g: number;
+  /** The lowest `soft` pixels of the box are faded out by the caller (a header that blends into the list below); 0 = a hard edge (a card). */
+  soft: number;
+}
+/** The nominal strip height in CSS px: ground pieces are drawn for it and scale with `g / GROUND_NOM`. */
+export const GROUND_NOM = 44;
+/** The default layout (a thumbnail, a test): the strip is the lower 30 % of the box, no fade. */
+export const defaultLay = (h: number): Lay => ({ g: Math.max(8, Math.round(h * 0.3)), soft: 0 });
+/** The pieces of a layout every scene needs: the scale `s`, the strip top `y0`, the foot line `yb` where things stand, the tallest thing that fits `H`. */
+export function ground(h: number, lay: Lay): { s: number; y0: number; yb: number; H: number } {
+  const s = Math.max(0.35, lay.g / GROUND_NOM);
+  const y0 = h - lay.g;
+  const yb = lay.soft > 0 ? h - lay.soft : h - lay.g * 0.12; // things stand where the fade has not begun yet
+  return { s, y0, yb, H: yb - y0 };
+}
+/** Erases the lowest `soft` pixels of a sprite towards the bottom edge (a header that melts into the list below). Call it last when painting the ground. */
+export function fadeFoot(c: CanvasRenderingContext2D, w: number, h: number, soft: number): void {
+  if (soft <= 0) return;
+  const g = c.createLinearGradient(0, h - soft, 0, h);
+  g.addColorStop(0, 'rgba(0,0,0,0)');
+  g.addColorStop(1, 'rgba(0,0,0,1)');
+  c.globalCompositeOperation = 'destination-out';
+  c.fillStyle = g;
+  c.fillRect(0, h - soft, w, soft);
+  c.globalCompositeOperation = 'source-over';
+}
+/** A soft ground band: its top edge is a slow wave around `y`, filled down to the bottom of the box. */
+export function band(c: CanvasRenderingContext2D, w: number, h: number, y: number, amp: number, color: string, ph = 0, waves = 1.2): void {
+  c.fillStyle = color;
+  c.beginPath();
+  c.moveTo(0, h);
+  for (let x = 0; x <= w + 4; x += 4) c.lineTo(x, y + amp * sin((x / w) * TAU * waves + ph));
+  c.lineTo(w, h);
+  c.closePath();
+  c.fill();
+}
+/** n x positions spread over the width with a seeded jitter, kept `margin` away from both edges (nothing is cut off at the header edge). */
+export function across(rnd: () => number, n: number, w: number, margin: number): number[] {
+  const span = w - 2 * margin;
+  return Array.from({ length: n }, (_, i) => margin + ((i + 0.5 + (rnd() - 0.5) * 0.5) / n) * span);
+}
+/** A scene builder: canvas size, theme kind, seeded random, sprite factory, seed, layout. */
+export type Build = (w: number, h: number, dark: boolean, rnd: () => number, mk: MkSprite, seed: number, lay: Lay) => Scene;
 /** Per-frame ceiling of primitives (plan: <= 90). */
 export const MAX_PRIMS = 90;
 /** The moment of the still frame (thumbnails, reduced motion). */

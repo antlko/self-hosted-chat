@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { LEGACY_SEASON_BG_IDS, SEASON_BG_IDS } from '../../../engine/profilebg';
-import { MAX_PRIMS, STILL_T, createScene, flashAt, hash01, seedOf, type MkSprite } from './seasons';
+import { MAX_PRIMS, STILL_T, createScene, flashAt, hash01, seedOf, type Lay, type MkSprite } from './seasons';
 import { sceneSize, MAX_PIXELS } from './mount';
 
 /** A recording context: every call (and every property write) is logged, nothing is drawn. */
@@ -30,8 +30,8 @@ const mk: MkSprite = (w, h, paint) => {
   paint(recorder().ctx); // the sprite painters run too (no throw, no NaN sizes)
   return { w, h } as unknown as CanvasImageSource;
 };
-const drawAt = (id: string, t: number, w = 720, h = 480, seed = 7, dark = false) => {
-  const sc = createScene(id, w, h, dark, seed, mk)!;
+const drawAt = (id: string, t: number, w = 720, h = 480, seed = 7, dark = false, lay?: Lay) => {
+  const sc = createScene(id, w, h, dark, seed, mk, lay)!;
   const r = recorder();
   const prims = sc.draw(r.ctx, t, 0.033);
   return { prims, log: r.log.join('|') };
@@ -58,6 +58,28 @@ describe('seasons', () => {
       expect(f.prims).toBeLessThanOrEqual(MAX_PRIMS);
       expect(f.log).not.toMatch(/NaN|Infinity/);
     }
+  });
+  it.each(SEASON_BG_IDS)('%s follows the header layouts (a list header with the ground strip and its fade, a hard-edged card, a tiny strip): cap, finite, deterministic', (id) => {
+    const layouts: [number, number, Lay][] = [
+      [750, 430, { g: 120, soft: 28 }], // the chat list at 375 x 215 css px, dpr 2
+      [640, 300, { g: 104, soft: 0 }], // an info card
+      [900, 330, { g: 104, soft: 32 }], // a wide drawer
+      [120, 90, { g: 27, soft: 0 }], // a picker tile
+      [300, 40, { g: 30, soft: 0 }], // a degenerate, very flat box: nothing may throw or turn NaN
+    ];
+    for (const [w, h, lay] of layouts)
+      for (const dark of [false, true]) {
+        for (const t of [STILL_T, 17.3, 61.9]) {
+          const f = drawAt(id, t, w, h, 5, dark, lay);
+          expect(f.prims).toBeLessThanOrEqual(MAX_PRIMS);
+          expect(f.log).not.toMatch(/NaN|Infinity/);
+        }
+        expect(drawAt(id, 5.5, w, h, 9, dark, lay).log).toBe(drawAt(id, 5.5, w, h, 9, dark, lay).log);
+      }
+  });
+  it('the layout reaches the scene: another strip height draws another picture of the same id', () => {
+    for (const id of SEASON_BG_IDS)
+      for (const dark of [false, true]) expect(drawAt(id, 4, 750, 430, 5, dark, { g: 120, soft: 28 }).log).not.toBe(drawAt(id, 4, 750, 430, 5, dark, { g: 200, soft: 28 }).log);
   });
   it('an unknown id has no scene', () => {
     expect(createScene('pf-monsoon', 100, 100, false, 1, mk)).toBeNull();

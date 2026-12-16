@@ -8,13 +8,13 @@
  */
 import { seasonOf } from '../../../engine/profilebg';
 import { autumn1, autumn2, autumn3 } from './autumn';
-import { mulberry32, type Build, type MkSprite, type Scene } from './kit';
+import { defaultLay, mulberry32, type Build, type Lay, type MkSprite, type Scene } from './kit';
 import { spring1, spring2, spring3 } from './spring';
 import { summer1, summer2, summer3 } from './summer';
 import { winter1, winter2, winter3 } from './winter';
 
 export { MAX_PRIMS, STILL_T, flashAt, hash01, mulberry32, seedOf } from './kit';
-export type { MkSprite, Scene, Sprite } from './kit';
+export type { Lay, MkSprite, Scene, Sprite } from './kit';
 
 const BUILDERS: Record<string, readonly [Build, Build, Build]> = {
   autumn: [autumn1, autumn2, autumn3],
@@ -23,9 +23,9 @@ const BUILDERS: Record<string, readonly [Build, Build, Build]> = {
   summer: [summer1, summer2, summer3],
 };
 
-/** Builds the scene of `pf-<season>[-<n>]` for a canvas of w x h pixels in the light or dark kind. Unknown id => null. */
-export function createScene(id: string, w: number, h: number, dark: boolean, seed: number, mk: MkSprite): Scene | null {
+/** Builds the scene of `pf-<season>[-<n>]` for a canvas of w x h pixels in the light or dark kind; `lay` = the ground strip (default: the lower 30 %). Unknown id => null. */
+export function createScene(id: string, w: number, h: number, dark: boolean, seed: number, mk: MkSprite, lay?: Lay): Scene | null {
   const s = seasonOf(id);
   if (!s) return null;
-  return BUILDERS[s.season][s.n - 1](w, h, dark, mulberry32(seed), mk, seed);
+  return BUILDERS[s.season][s.n - 1](w, h, dark, mulberry32(seed), mk, seed, lay ?? defaultLay(h));
 }

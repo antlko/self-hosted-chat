@@ -1,54 +1,58 @@
-/** Summer (ADR-016), three variations, each with a light-theme day look and a dark-theme evening / night look. The sky is CSS (profilebg.css). */
+/**
+ * Summer (ADR-016), three variations, each with a light-theme day look and a dark-theme evening / night look. The sky is CSS (profilebg.css). Layout contract (kit.ts `Lay`):
+ * the sky holds only dim, soft, slow things (the sun or moon sits in the free top-right corner of the title row); every silhouette (sea and beach, palm,
+ * meadow, hills, low clouds) stands in the ground strip at the bottom.
+ */
 import {
-  blitCloud, TAU, between, blit, blitBase, blitRot, blitWH, birdSprite, cloudSprite, crescent, disc, drawStars, fmod, flashAt, glow, hash01, hill, makeStars, puff, rest, sin, sparkle, unit, vfill, type Build, type Sprite,
+  across, band, between, birdSprite, blit, blitBase, blitCloud, blitRot, blitWH, cloudSprite, crescent, disc, drawStars, fadeFoot, flashAt, fmod, glow, ground, hash01, makeStars, puff, rest, sin, sparkle, TAU, vfill, type Build, type Sprite,
 } from './kit';
 
 /* -------------------------- 1: a beach, the sea, a palm, a sailboat -------------------------- */
 
-export const summer1: Build = (w, h, dark, rnd, mk) => {
-  const u = unit(w, h);
-  const hy = h * 0.6; // the horizon
-  const sx = w * (dark ? 0.7 : 0.74);
-  const sy = dark ? hy - 3 * u : h * 0.26;
-  const px = w * 0.13;
-  const py = h * 0.97;
-  const ph = h * 0.5;
-  const topX = px + 4 * u;
-  const topY = py - ph;
+export const summer1: Build = (w, h, dark, rnd, mk, _seed, lay) => {
+  const { s, y0, yb, H } = ground(h, lay);
+  const hy = y0 + H * 0.42; // the horizon: the sea is a band of the strip (the sun never rises above the strip)
+  const seaBot = y0 + H * 0.72;
+  const sx = w * 0.7;
+  const sy = dark ? hy : 22 * s;
+  const px = w * 0.12;
+  const topY = yb - H * 0.5;
+  const topX = px + 3 * s;
   const back = mk(w, h, (c) => {
-    if (dark) disc(c, sx, sy, 22 * u, '#ffd9a0');
-    else disc(c, sx, sy, 17 * u, '#fffbe0');
-    // the sea
-    vfill(c, 0, hy, w, h * 0.9, dark ? [[0, '#ff9a6a'], [0.25, '#b24a7a'], [1, '#2a1f5a']] : [[0, '#6fe0e8'], [0.4, '#2fc0d6'], [1, '#1590b8']]);
-    // (the sea is painted over the lower half of the setting sun)
-    hill(c, w, h, 0.86, 0.03, dark ? '#6a3a5a' : '#f9e2a8', false);
-    hill(c, w, h, 0.93, 0.03, dark ? '#4a2a48' : '#f2d28a', true);
+    if (dark) disc(c, sx, sy, 9 * s, '#ffd9a0');
+    else disc(c, sx, sy, 10 * s, '#fffbe0');
+    // the sea (painted over the lower half of the setting sun)
+    vfill(c, 0, hy, w, seaBot, dark ? [[0, '#ff9a6a'], [0.35, '#b24a7a'], [1, '#3a2a70']] : [[0, '#6fe0e8'], [0.4, '#2fc0d6'], [1, '#1590b8']]);
+    band(c, w, h, seaBot - 1 * s, 1.2 * s, dark ? '#6a3a5a' : '#f9e2a8', 0.4, 1.6);
+    band(c, w, h, yb - 1.5 * s, 1.4 * s, dark ? '#4a2a48' : '#f2d28a', 2.1, 1.4);
     // the palm trunk
     c.strokeStyle = dark ? '#1b0f30' : '#8a5a3a';
     c.lineCap = 'round';
-    c.lineWidth = Math.max(2, 4 * u);
+    c.lineWidth = Math.max(2, 2.8 * s);
     c.beginPath();
-    c.moveTo(px, py);
-    c.quadraticCurveTo(px + 9 * u, py - ph * 0.55, topX, topY);
+    c.moveTo(px, yb);
+    c.quadraticCurveTo(px + 6 * s, yb - H * 0.28, topX, topY);
     c.stroke();
-    disc(c, topX, topY + 2 * u, 3.2 * u, dark ? '#1b0f30' : '#6a3f26');
+    disc(c, topX, topY + 1.2 * s, 2.2 * s, dark ? '#1b0f30' : '#6a3f26');
+    fadeFoot(c, w, h, lay.soft);
   });
   const lw = Math.max(1, Math.round(w));
-  const foam = mk(lw, Math.ceil(8 * u), (c) => {
+  const fh2 = Math.ceil(6 * s);
+  const foam = mk(lw, fh2, (c) => {
     c.strokeStyle = dark ? 'rgba(255,200,180,.55)' : 'rgba(255,255,255,.8)';
-    c.lineWidth = Math.max(1, 1.5 * u);
+    c.lineWidth = Math.max(1, 1.1 * s);
     c.lineCap = 'round';
     c.beginPath();
     for (let x = 0; x <= lw; x += 3) {
-      const y = 4 * u + sin((x / lw) * TAU * 4) * 2 * u;
+      const y = 3 * s + sin((x / lw) * TAU * 4) * 1.4 * s;
       if (x === 0) c.moveTo(x, y);
       else c.lineTo(x, y);
     }
     c.stroke();
   });
-  const fw = Math.ceil(16 * u);
-  const frond = mk(fw, Math.ceil(44 * u), (c) => {
-    const fh = Math.ceil(44 * u);
+  const fw = Math.ceil(10 * s);
+  const fh = Math.ceil(H * 0.4);
+  const frond = mk(fw, fh, (c) => {
     c.fillStyle = dark ? '#1b0f30' : '#2fa159';
     c.beginPath();
     c.moveTo(fw / 2, fh);
@@ -56,77 +60,74 @@ export const summer1: Build = (w, h, dark, rnd, mk) => {
     c.quadraticCurveTo(fw * 0.95, fh * 0.5, fw / 2, fh);
     c.closePath();
     c.fill();
-    if (!dark) {
-      c.strokeStyle = 'rgba(255,255,255,.3)';
-      c.lineWidth = Math.max(1, u * 0.7);
-      c.beginPath();
-      c.moveTo(fw / 2, fh);
-      c.quadraticCurveTo(fw * 0.4, fh * 0.5, fw * 0.3, u);
-      c.stroke();
-    }
   });
-  const fa = [-2.0, -1.35, -0.65, 0.45, 1.15, 1.85];
-  const sunGlow = glow(mk, 130 * u, dark ? '255,170,100' : '255,240,180', 0.95);
-  const glint = glow(mk, 10 * u, dark ? '255,200,150' : '255,255,255', 1);
-  const glints = Array.from({ length: 9 }, (_, i) => ({ dx: (rnd() - 0.5) * (10 + i * 5) * u, y: hy + (4 + i * 5.2) * u * (h / 200), f: 0.8 + rnd(), ph: rnd() * TAU, d: (10 + i * 2.5) * u }));
-  const boat = mk(Math.ceil(26 * u), Math.ceil(26 * u), (c) => {
+  const fa = [-2.2, -1.5, -0.8, 0.8, 1.5, 2.2]; // spread and drooping: the palm stays inside the strip
+  const sunGlow = glow(mk, 60 * s, dark ? '255,170,100' : '255,240,180', 0.6);
+  const glint = glow(mk, 7 * s, dark ? '255,200,150' : '255,255,255', 1);
+  const glints = Array.from({ length: 7 }, (_, i) => ({ dx: (rnd() - 0.5) * (6 + i * 3) * s, y: hy + (2 + i * 2.2) * s, f: 0.8 + rnd(), ph: rnd() * TAU, d: (7 + i * 1.4) * s }));
+  const bs = Math.ceil(18 * s);
+  const boat = mk(bs, bs, (c) => {
     c.fillStyle = dark ? '#1b0f30' : '#ffffff';
     c.beginPath();
-    c.moveTo(12 * u, 2 * u);
-    c.lineTo(12 * u, 16 * u);
-    c.lineTo(4 * u, 16 * u);
+    c.moveTo(8 * s, 1 * s);
+    c.lineTo(8 * s, 11 * s);
+    c.lineTo(2.8 * s, 11 * s);
     c.closePath();
     c.fill();
     c.fillStyle = dark ? '#2a1a40' : '#ff7a59';
     c.beginPath();
-    c.moveTo(13.5 * u, 6 * u);
-    c.lineTo(13.5 * u, 16 * u);
-    c.lineTo(20 * u, 16 * u);
+    c.moveTo(9.2 * s, 4 * s);
+    c.lineTo(9.2 * s, 11 * s);
+    c.lineTo(13.5 * s, 11 * s);
     c.closePath();
     c.fill();
     c.fillStyle = dark ? '#120a22' : '#7a4a30';
     c.beginPath();
-    c.moveTo(2 * u, 17.5 * u);
-    c.lineTo(23 * u, 17.5 * u);
-    c.lineTo(19 * u, 22 * u);
-    c.lineTo(6 * u, 22 * u);
+    c.moveTo(1.5 * s, 12 * s);
+    c.lineTo(15.5 * s, 12 * s);
+    c.lineTo(13 * s, 15.5 * s);
+    c.lineTo(4 * s, 15.5 * s);
     c.closePath();
     c.fill();
   });
-  const gull = birdSprite(mk, u, dark ? '#3a2848' : '#ffffff');
-  const bw = Math.ceil(10 * u);
-  const bh = Math.ceil(5 * u);
+  const gull = birdSprite(mk, s, dark ? '#3a2848' : '#ffffff');
+  const bw = Math.ceil(10 * s);
+  const bh = Math.ceil(5 * s);
+  const boatX = 0.25 + 0.4 * rnd(); // where the boat starts and where the gulls fly (seeded)
+  const gullX = [0.4 + 0.2 * rnd(), 0.5 + 0.25 * rnd()];
   return {
     draw(ctx, t) {
       let n = 0;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      blit(ctx, sunGlow, sx, sy, 340 * u, (0.8 + 0.1 * sin(t * 0.5)) * (dark ? 0.85 : 0.9));
+      if (dark) blitWH(ctx, sunGlow, sx, sy, 110 * s, 50 * s, 0, (0.75 + 0.08 * sin(t * 0.5)) * 0.85); // a flat glow: the horizon, not a lamp above the rows
+      else blit(ctx, sunGlow, sx, sy, 130 * s, (0.75 + 0.08 * sin(t * 0.5)) * 0.9);
       ctx.globalAlpha = 1;
       ctx.drawImage(back, 0, 0);
       n += 2;
       // the sun's path on the water
-      for (const g of glints) {
-        blit(ctx, glint, sx + g.dx + sin(t * 0.6 + g.ph) * 3 * u, g.y, g.d, 0.15 + 0.55 * Math.max(0, sin(t * g.f * 1.6 + g.ph)) ** 2);
-        n++;
-      }
+      if (dark)
+        for (const g of glints) {
+          blit(ctx, glint, sx + g.dx + sin(t * 0.6 + g.ph) * 2 * s, g.y, g.d, 0.15 + 0.5 * Math.max(0, sin(t * g.f * 1.6 + g.ph)) ** 2);
+          n++;
+        }
       for (const i of [0, 1]) {
-        const off = fmod(t * (6 + 4 * i) * u, w);
-        const yy = hy + (10 + 22 * i) * u * (h / 200);
-        ctx.globalAlpha = 0.9 - 0.3 * i;
+        const off = fmod(t * (6 + 4 * i) * s, w);
+        const yy = hy + (3 + 6 * i) * s;
+        ctx.globalAlpha = 0.85 - 0.3 * i;
         ctx.drawImage(foam, off, yy);
         ctx.drawImage(foam, off - lw, yy);
         n += 2;
       }
-      blit(ctx, boat, fmod(w * 0.36 + t * 1.6 * u, w + 60 * u) - 30 * u, hy - 8 * u + sin(t * 0.9) * 1.2 * u, 26 * u, 1);
+      blit(ctx, boat, fmod(w * boatX + t * 1.2 * s, w + 40 * s) - 20 * s, hy - 3 * s + sin(t * 0.9) * 0.8 * s, bs, 1);
       n++;
       fa.forEach((a, i) => {
-        blitBase(ctx, frond, topX, topY + 2 * u, fw * 1.15, 44 * u, a + sin(t * 0.8 + i * 1.3) * 0.045, 1);
+        blitBase(ctx, frond, topX, topY + 1.5 * s, fw * 1.1, fh, a + sin(t * 0.8 + i * 1.3) * 0.045, 1);
         n++;
       });
-      for (const [i, gx, gy] of [[0, 0.5, 0.18], [1, 0.58, 0.26]] as const) {
-          blitWH(ctx, gull, fmod(gx * w + t * 4 * u * (1 + i * 0.3), w + 40 * u) - 20 * u, gy * h + sin(t * 0.7 + i) * 4 * u, bw * 1.5, bh * 1.5 * (0.35 + 0.65 * Math.abs(sin(t * 3.2 + i))), 0, 0.9);
-          n++;
-        }
+      for (const [i, gx, gy] of [[0, gullX[0], 0.08], [1, gullX[1], 0.2]] as const) {
+        blitWH(ctx, gull, fmod(gx * w + t * 4 * s * (1 + i * 0.3), w + 40 * s) - 20 * s, y0 + gy * H + sin(t * 0.7 + i) * 2 * s, bw * 1.2, bh * 1.2 * (0.35 + 0.65 * Math.abs(sin(t * 3.2 + i))), 0, 0.85);
+        n++;
+      }
       rest(ctx);
       return n;
     },
@@ -135,46 +136,47 @@ export const summer1: Build = (w, h, dark, rnd, mk) => {
 
 /* -------------------------- 2: a meadow with fireflies (and distant heat lightning at night) -------------------------- */
 
-export const summer2: Build = (w, h, dark, rnd, mk, seed) => {
-  const u = unit(w, h);
-  const sx = w * (dark ? 0.66 : 0.2);
-  const sy = h * (dark ? 0.7 : 0.62);
-  const cloudAt = (c: CanvasRenderingContext2D, fill: string): void => puff(c, w * 0.2, h * 0.2, u, fill);
+export const summer2: Build = (w, h, dark, rnd, mk, seed, lay) => {
+  const { s, y0, yb, H } = ground(h, lay);
+  const sx = w * (dark ? 0.7 : 0.22);
+  const sy = y0 + H * 0.5; // the low sun (the moon at night) sits on the horizon, half behind the far hill, below the strip's top edge
+  const cx = w * 0.72;
+  const cy = 20 * s;
   const back = mk(w, h, (c) => {
-    if (dark) {
-      for (let i = 0; i < 12; i++) disc(c, rnd() * w, rnd() * h * 0.3, Math.max(0.8, (0.7 + rnd()) * u), `rgba(255,255,255,${0.35 + 0.35 * rnd()})`);
-      cloudAt(c, 'rgba(80,45,120,.55)');
-    } else {
-      cloudAt(c, 'rgba(255,214,200,.5)');
-      puff(c, w * 0.72, h * 0.3, u * 0.8, 'rgba(255,200,190,.4)');
+    if (dark) for (let i = 0; i < 10; i++) disc(c, rnd() * w, rnd() * (y0 - 8 * s), Math.max(0.7, (0.5 + rnd() * 0.7) * s), `rgba(255,255,255,${0.3 + 0.3 * rnd()})`);
+    else {
+      puff(c, w * 0.7, 22 * s, s * 0.5, 'rgba(255,214,200,.3)');
     }
-    disc(c, sx, sy, (dark ? 20 : 22) * u, dark ? '#fff1b8' : '#ffe9b0');
-    hill(c, w, h, 0.78, 0.05, dark ? '#4a2a66' : '#f08a64', false);
-    hill(c, w, h, 0.86, 0.05, dark ? '#2b1745' : '#c65a5a', true);
-    hill(c, w, h, 0.93, 0.03, dark ? '#1c0f30' : '#8f3d58', false);
+    disc(c, sx, sy, (dark ? 9 : 10) * s, dark ? '#fff1b8' : '#ffe9b0');
+    band(c, w, h, y0 + H * 0.3, H * 0.06, dark ? '#4a2a66' : '#f08a64', 0.3);
+    band(c, w, h, y0 + H * 0.55, H * 0.05, dark ? '#2b1745' : '#c65a5a', 2.2);
     // a few round bushes on the far hill
-    for (const [bx, by, br] of [[0.3, 0.84, 7], [0.37, 0.85, 5.5], [0.78, 0.82, 8]] as const) disc(c, w * bx, h * by, br * u, dark ? '#24153c' : '#a54a5a');
+    for (const bx of across(rnd, Math.max(2, Math.round(w / (120 * s))), w, 12 * s)) disc(c, bx, y0 + H * 0.55 + 1.5 * s, (4 + 2.5 * rnd()) * s, dark ? '#24153c' : '#a54a5a');
+    band(c, w, h, yb - 3 * s, 1.8 * s, dark ? '#1c0f30' : '#8f3d58', 1.1, 1.4);
+    fadeFoot(c, w, h, lay.soft);
   });
-  const lit = mk(w, h, (c) => cloudAt(c, 'rgba(255,215,235,1)'));
-  const flashGlow = glow(mk, 70 * u, '255,225,240', 1);
-  const sunGlow = glow(mk, 120 * u, dark ? '255,190,110' : '255,200,130', 0.95);
-  const fly = glow(mk, 9 * u, '255,252,150', 1);
-  const nf = dark ? 16 : 9;
+  const lit = cloudSprite(mk, s, 'rgba(255,215,235,1)', 0.64);
+  const dim = cloudSprite(mk, s, 'rgba(80,45,120,.45)', 0.64);
+  const flashGlow = glow(mk, 50 * s, '255,225,240', 1);
+  const sunGlow = glow(mk, 60 * s, dark ? '255,190,110' : '255,200,130', 0.6);
+  const fly = glow(mk, 7 * s, '255,252,150', 1);
+  const nf = dark ? 14 : 8;
+  // fireflies drift over the meadow (the strip and a little above it)
   const flies = Array.from({ length: nf }, () => ({
-    x0: 0.08 + 0.84 * rnd(),
-    y0: 0.5 + 0.38 * rnd(),
-    ax: (10 + 22 * rnd()) * u,
-    ay: (6 + 14 * rnd()) * u,
+    x0: 0.06 + 0.88 * rnd(),
+    y0: y0 + H * (0.0 + 0.8 * rnd()),
+    ax: (8 + 16 * rnd()) * s,
+    ay: (4 + 8 * rnd()) * s,
     f1: 0.25 + 0.3 * rnd(),
     f2: 0.3 + 0.3 * rnd(),
     p1: rnd() * TAU,
     p2: rnd() * TAU,
     fl: 0.5 + 0.7 * rnd(),
     p3: rnd() * TAU,
-    d: (11 + 8 * rnd()) * u,
+    d: (8 + 6 * rnd()) * s,
   }));
-  const bwd = Math.ceil(7 * u);
-  const bht = Math.ceil(22 * u);
+  const bwd = Math.ceil(5 * s);
+  const bht = Math.ceil(13 * s);
   const blade = (col: string): Sprite =>
     mk(bwd, bht, (c) => {
       c.fillStyle = col;
@@ -186,35 +188,39 @@ export const summer2: Build = (w, h, dark, rnd, mk, seed) => {
       c.fill();
     });
   const bl = dark ? [blade('#1a0d2e'), blade('#241440')] : [blade('#7a3550'), blade('#a04858')];
-  const grass = Array.from({ length: 34 }, (_, i) => ({ sp: bl[i % 2], x: ((i + 0.5 + 0.5 * (rnd() - 0.5)) / 34) * w, s: between(rnd, 0.8, 1.7), f: between(rnd, 0.7, 1.3), ph: rnd() * TAU }));
-  const seed2 = glow(mk, 5 * u, '255,250,235', 1);
-  const seeds = Array.from({ length: dark ? 0 : 12 }, () => ({ x: rnd(), y: 0.35 + 0.5 * rnd(), a: between(rnd, 6, 18) * u, f: between(rnd, 0.2, 0.5), ph: rnd() * TAU }));
+  const ng = Math.min(36, Math.round(w / (11 * s)));
+  const grass = Array.from({ length: ng }, (_, i) => ({ sp: bl[i % 2], x: ((i + 0.5 + 0.5 * (rnd() - 0.5)) / ng) * w, s: between(rnd, 0.8, 1.5), f: between(rnd, 0.7, 1.3), ph: rnd() * TAU }));
+  const seed2 = glow(mk, 4 * s, '255,250,235', 1);
+  const seeds = Array.from({ length: dark ? 0 : 8 }, () => ({ x: rnd(), y: y0 + H * (0.05 + 0.7 * rnd()), a: between(rnd, 4, 10) * s, f: between(rnd, 0.2, 0.5), ph: rnd() * TAU }));
   return {
     draw(ctx, t) {
       let n = 0;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      blit(ctx, sunGlow, sx, sy, 300 * u, (0.8 + 0.1 * sin(t * 0.6)) * (dark ? 0.75 : 0.9));
+      blitWH(ctx, sunGlow, sx, sy, 120 * s, 56 * s, 0, (0.75 + 0.08 * sin(t * 0.6)) * (dark ? 0.75 : 0.9));
       ctx.globalAlpha = 1;
+      if (dark) {
+        blitCloud(ctx, dim, cx, cy, 64 * s, 1);
+        n++;
+      }
       ctx.drawImage(back, 0, 0);
       n += 2;
       const fa = dark ? flashAt(t, seed) : 0;
       if (fa > 0) {
-        ctx.globalAlpha = fa;
-        ctx.drawImage(lit, 0, 0);
-        blit(ctx, flashGlow, w * 0.2, h * 0.2, 200 * u, fa);
+        blitCloud(ctx, lit, cx, cy, 64 * s, fa);
+        blit(ctx, flashGlow, cx, cy, 100 * s, fa);
         n += 2;
       }
       for (const f of flies) {
-        const s = sin(t * f.fl + f.p3);
-        blit(ctx, fly, f.x0 * w + sin(t * f.f1 + f.p1) * f.ax, f.y0 * h + sin(t * f.f2 + f.p2) * f.ay, f.d * 2, (dark ? 0.25 : 0.12) + (dark ? 0.75 : 0.5) * Math.max(0, s) ** 2);
+        const sn = sin(t * f.fl + f.p3);
+        blit(ctx, fly, f.x0 * w + sin(t * f.f1 + f.p1) * f.ax, f.y0 + sin(t * f.f2 + f.p2) * f.ay, f.d * 2, (dark ? 0.2 : 0.1) + (dark ? 0.7 : 0.45) * Math.max(0, sn) ** 2);
         n++;
       }
-      for (const s of seeds) {
-        blit(ctx, seed2, fmod(s.x * w + t * 7 * u, w + 20 * u) - 10 * u, s.y * h + sin(t * s.f + s.ph) * s.a, 9 * u, 0.7);
+      for (const sd of seeds) {
+        blit(ctx, seed2, fmod(sd.x * w + t * 7 * s, w + 20 * s) - 10 * s, sd.y + sin(t * sd.f + sd.ph) * sd.a, 6 * s, 0.7);
         n++;
       }
       for (const g of grass) {
-        blitBase(ctx, g.sp, g.x, h * 1.01, bwd * g.s * 1.3, bht * g.s * 1.3, sin(t * g.f + g.ph + (g.x / w) * 4) * 0.12, 1);
+        blitBase(ctx, g.sp, g.x, yb - 0.5 * s, bwd * g.s * 1.2, bht * g.s * 1.2, sin(t * g.f + g.ph + (g.x / w) * 4) * 0.12, 1);
         n++;
       }
       rest(ctx);
@@ -225,15 +231,23 @@ export const summer2: Build = (w, h, dark, rnd, mk, seed) => {
 
 /* -------------------------- 3: a sunny sky with clouds and a kite (a starry one at night) -------------------------- */
 
-export const summer3: Build = (w, h, dark, rnd, mk, seed) => {
-  const u = unit(w, h);
+export const summer3: Build = (w, h, dark, rnd, mk, seed, lay) => {
+  const { s, y0, yb, H } = ground(h, lay);
   const sx = w * 0.82;
-  const sy = h * 0.24;
+  const sy = 22 * s;
   const back = mk(w, h, (c) => {
-    hill(c, w, h, 0.84, 0.05, dark ? '#1d3a6a' : '#7fd47a', false);
-    hill(c, w, h, 0.92, 0.04, dark ? '#13294f' : '#4fb866', true);
+    band(c, w, h, y0 + H * 0.45, H * 0.06, dark ? '#1d3a6a' : '#7fd47a', 0.4);
+    // a few round trees on the far hill
+    for (const [tx, k] of across(rnd, Math.max(3, Math.round(w / (90 * s))), w, 12 * s).map((x) => [x, 0.7 + 0.5 * rnd()] as const)) {
+      const th = H * 0.34 * k;
+      c.fillStyle = dark ? '#0f2244' : '#5a8a4a';
+      c.fillRect(tx - 0.9 * s, y0 + H * 0.5 - th * 0.5, 1.8 * s, th * 0.6);
+      disc(c, tx, y0 + H * 0.5 - th * 0.75, th * 0.52, dark ? '#16315e' : '#3fa05a');
+    }
+    band(c, w, h, yb - 3 * s, 1.8 * s, dark ? '#13294f' : '#4fb866', 2.4, 1.4);
+    fadeFoot(c, w, h, lay.soft);
   });
-  const rs = Math.ceil(150 * u);
+  const rs = Math.ceil(80 * s);
   const rays = mk(rs, rs, (c) => {
     const m = rs / 2;
     c.translate(m, m);
@@ -241,7 +255,7 @@ export const summer3: Build = (w, h, dark, rnd, mk, seed) => {
       c.save();
       c.rotate((i / 12) * TAU);
       const g = c.createLinearGradient(0, 0, 0, -m);
-      g.addColorStop(0, 'rgba(255,240,170,.7)');
+      g.addColorStop(0, 'rgba(255,240,170,.55)');
       g.addColorStop(1, 'rgba(255,240,170,0)');
       c.fillStyle = g;
       c.beginPath();
@@ -253,14 +267,15 @@ export const summer3: Build = (w, h, dark, rnd, mk, seed) => {
       c.restore();
     }
   });
-  const sunDisc = mk(Math.ceil(46 * u), Math.ceil(46 * u), (c) => disc(c, 23 * u, 23 * u, 16 * u, '#fff6c4'));
-  const sunGlow = glow(mk, 100 * u, '255,240,170', 0.95);
-  const moon = crescent(mk, 15 * u, '#fff6dc');
-  const moonGlow = glow(mk, 80 * u, '215,225,255', 0.6);
-  const star = sparkle(mk, 8 * u, '245,248,255');
-  const stars = dark ? makeStars(rnd, 20, w, h, 0.55, u, 2, 5) : [];
-  const clouds = [0, 1, 2].map((i) => ({ sp: cloudSprite(mk, u, dark ? 'rgba(150,160,230,.55)' : 'rgba(255,255,255,.95)', 1.2 - i * 0.2), x: rnd(), y: [0.22, 0.46, 0.34][i], v: [3, 5, 2.2][i], d: [130, 110, 90][i] * u }));
-  const ks = Math.ceil(34 * u);
+  const sunDisc = mk(Math.ceil(26 * s), Math.ceil(26 * s), (c) => disc(c, 13 * s, 13 * s, 8.5 * s, '#fff6c4'));
+  const sunGlow = glow(mk, 55 * s, '255,240,170', 0.6);
+  const moon = crescent(mk, 10 * s, '#fff6dc');
+  const moonGlow = glow(mk, 44 * s, '215,225,255', 0.45);
+  const star = sparkle(mk, 6 * s, '245,248,255');
+  const stars = dark ? makeStars(rnd, Math.max(10, Math.round(w / (36 * s))), w, y0 - 6 * s, 0.95, s, 1.6, 3.6) : [];
+  // clouds: low ones peek over the hills in the strip (opaque, they are scenery); the sky itself stays clear
+  const lowClouds = [0, 1, 2].map((i) => ({ sp: cloudSprite(mk, s, dark ? 'rgba(150,160,230,.7)' : 'rgba(255,255,255,.95)', 0.7 - i * 0.1), x: rnd(), y: y0 + H * (0.6 + 0.05 * i), v: [3, 5, 2.2][i], d: [64, 52, 44][i] * s }));
+  const ks = Math.ceil(22 * s);
   const kc = dark ? ['#2ec4b6', '#ff7aa8', '#7a8cff', '#ffd166'] : ['#ff5a5f', '#ffd23f', '#3ec1d3', '#ff9f1c'];
   const kite = mk(ks, ks, (c) => {
     const m = ks / 2;
@@ -276,7 +291,7 @@ export const summer3: Build = (w, h, dark, rnd, mk, seed) => {
       c.fill();
     });
     c.strokeStyle = 'rgba(255,255,255,.7)';
-    c.lineWidth = Math.max(1, u * 0.7);
+    c.lineWidth = Math.max(1, s * 0.6);
     c.beginPath();
     c.moveTo(m, 0);
     c.lineTo(m, ks);
@@ -284,87 +299,92 @@ export const summer3: Build = (w, h, dark, rnd, mk, seed) => {
     c.lineTo(ks, m * 0.8);
     c.stroke();
   });
+  const bs = Math.ceil(5 * s);
   const bow = (col: string): Sprite =>
-    mk(Math.ceil(8 * u), Math.ceil(8 * u), (c) => {
+    mk(bs, bs, (c) => {
       c.fillStyle = col;
       c.beginPath();
-      c.moveTo(4 * u, 4 * u);
-      c.lineTo(0, 0.5 * u);
-      c.lineTo(0, 7.5 * u);
+      c.moveTo(bs / 2, bs / 2);
+      c.lineTo(0, 0.4 * s);
+      c.lineTo(0, bs - 0.4 * s);
       c.closePath();
-      c.moveTo(4 * u, 4 * u);
-      c.lineTo(8 * u, 0.5 * u);
-      c.lineTo(8 * u, 7.5 * u);
+      c.moveTo(bs / 2, bs / 2);
+      c.lineTo(bs, 0.4 * s);
+      c.lineTo(bs, bs - 0.4 * s);
       c.closePath();
       c.fill();
     });
   const bows = kc.map((c) => bow(c));
-  const aura = glow(mk, 30 * u, '170,230,255', 0.5);
-  const gull = birdSprite(mk, u, dark ? '#9aa8e0' : '#ffffff');
-  const bw = Math.ceil(10 * u);
-  const bh = Math.ceil(5 * u);
-  const streak = mk(Math.ceil(60 * u), Math.ceil(3 * u), (c) => {
-    const g = c.createLinearGradient(0, 0, 60 * u, 0);
+  const aura = glow(mk, 20 * s, '170,230,255', 0.4);
+  const gull = birdSprite(mk, s, dark ? '#9aa8e0' : '#ffffff');
+  const bw = Math.ceil(10 * s);
+  const bh = Math.ceil(5 * s);
+  const streak = mk(Math.ceil(40 * s), Math.ceil(3 * s), (c) => {
+    const g = c.createLinearGradient(0, 0, 40 * s, 0);
     g.addColorStop(0, 'rgba(255,255,255,0)');
-    g.addColorStop(1, 'rgba(255,255,255,.9)');
+    g.addColorStop(1, 'rgba(255,255,255,.8)');
     c.fillStyle = g;
-    c.fillRect(0, 0, 60 * u, 2 * u);
+    c.fillRect(0, 0, 40 * s, 2 * s);
   });
   return {
     draw(ctx, t) {
       let n = 0;
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       if (dark) {
-        n += drawStars(ctx, star, stars, t);
-        blit(ctx, moonGlow, sx, sy, 190 * u, 0.85);
+        n += drawStars(ctx, star, stars, t, 0.7);
+        blit(ctx, moonGlow, sx, sy, 100 * s, 0.75);
         ctx.globalAlpha = 1;
-        ctx.drawImage(moon, sx - 16 * u, sy - 16 * u, 32 * u, 32 * u);
+        ctx.drawImage(moon, sx - 11 * s, sy - 11 * s, 22 * s, 22 * s);
         n += 2;
-        // a shooting star: every 13 s, 0.7 s long, soft (not a flash)
+        // a shooting star: every 13 s, 0.7 s long, soft (not a flash), high in the sky
         const k = Math.floor(t / 13);
         const p = (t - (k * 13 + 4 + 5 * hash01(k + seed))) / 0.7;
         if (p >= 0 && p < 1) {
-          blitWH(ctx, streak, w * (0.15 + 0.5 * hash01(k + 77)) + p * 70 * u, h * 0.1 + p * 30 * u, 60 * u, 3 * u, 0.4, 0.8 * sin(p * Math.PI));
+          blitWH(ctx, streak, w * (0.15 + 0.5 * hash01(k + 77)) + p * 50 * s, 8 * s + p * 18 * s, 40 * s, 3 * s, 0.4, 0.7 * sin(p * Math.PI));
           n++;
         }
       } else {
-        blit(ctx, sunGlow, sx, sy, 300 * u, 0.9);
-        blitRot(ctx, rays, sx, sy, 150 * u, t * 0.08, 1, 0.8 + 0.1 * sin(t * 0.7));
+        blit(ctx, sunGlow, sx, sy, 120 * s, 0.7);
+        blitRot(ctx, rays, sx, sy, 80 * s, t * 0.08, 1, 0.7 + 0.1 * sin(t * 0.7));
+        ctx.setTransform(1, 0, 0, 1, 0, 0); // blitRot leaves its rotation on the context
         ctx.globalAlpha = 1;
-        ctx.drawImage(sunDisc, sx - 23 * u, sy - 23 * u);
+        ctx.drawImage(sunDisc, sx - 13 * s, sy - 13 * s);
         n += 3;
       }
-      for (const c of clouds) {
-        blitCloud(ctx, c.sp, fmod(c.x * w + t * c.v * u, w + c.d * 2) - c.d, c.y * h, c.d, 1);
+      for (const c of lowClouds) {
+        blitCloud(ctx, c.sp, fmod(c.x * w + t * c.v * s, w + c.d * 2) - c.d, c.y, c.d, 1);
         n++;
       }
       ctx.globalAlpha = 1;
       ctx.drawImage(back, 0, 0);
       n++;
-      // the kite on its string
-      const kx = w * 0.46 + sin(t * 0.5) * 16 * u;
-      const ky = h * 0.34 + sin(t * 0.8) * 7 * u;
+      // the kite in the free corner of the title row, its string fading out below it
+      const kx = w * 0.62 + sin(t * 0.5) * 6 * s;
+      const ky = 22 * s + sin(t * 0.8) * 4 * s;
       const rot = sin(t * 0.9) * 0.16;
-      ctx.strokeStyle = dark ? 'rgba(220,230,255,.7)' : 'rgba(80,60,60,.7)';
-      ctx.lineWidth = Math.max(1, u * 0.8);
+      const sg = ctx.createLinearGradient(0, ky, 0, ky + 40 * s);
+      sg.addColorStop(0, dark ? 'rgba(220,230,255,.6)' : 'rgba(80,60,60,.5)');
+      sg.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.strokeStyle = sg;
+      ctx.lineWidth = Math.max(1, s * 0.7);
       ctx.beginPath();
-      ctx.moveTo(w * 0.3, h * 0.97);
-      ctx.quadraticCurveTo(w * 0.34 + sin(t * 0.6) * 5 * u, h * 0.6, kx, ky + 14 * u);
+      ctx.moveTo(kx, ky + 8 * s);
+      ctx.quadraticCurveTo(kx - 8 * s + sin(t * 0.6) * 3 * s, ky + 24 * s, kx - 4 * s, ky + 40 * s);
       ctx.stroke();
       n++;
       if (dark) {
-        blit(ctx, aura, kx, ky, 80 * u, 0.7);
+        blit(ctx, aura, kx, ky, 46 * s, 0.6);
         n++;
       }
-      for (let i = 0; i < 5; i++) {
+      for (let i = 0; i < 4; i++) {
         const k = i + 1;
-        blitRot(ctx, bows[i % 4], kx - sin(t * 1.1 - k * 0.7) * 7 * u * (k / 4) - k * 1.5 * u, ky + 18 * u + k * 9 * u, 8 * u, sin(t * 1.4 - k) * 0.5, 1, 1);
+        blitRot(ctx, bows[i % 4], kx - sin(t * 1.1 - k * 0.7) * 4 * s * (k / 4) - k * 1 * s, ky + 11 * s + k * 5 * s, bs, sin(t * 1.4 - k) * 0.5, 1, 1);
         n++;
       }
       blitRot(ctx, kite, kx, ky, ks, rot, 1, 1);
       n++;
-      for (const [i, gx, gy] of [[0, 0.1, 0.16], [1, 0.62, 0.12]] as const) {
-        blitWH(ctx, gull, fmod(gx * w + t * 5 * u * (1 + i * 0.4), w + 40 * u) - 20 * u, gy * h + sin(t * 0.7 + i) * 4 * u, bw * 1.5, bh * 1.5 * (0.35 + 0.65 * Math.abs(sin(t * 3.4 + i * 2))), 0, 0.9);
+      for (const [i, gx, gy] of [[0, 0.1, 0.1], [1, 0.62, 0.22]] as const) {
+        blitWH(ctx, gull, fmod(gx * w + t * 5 * s * (1 + i * 0.4), w + 40 * s) - 20 * s, y0 + gy * H + sin(t * 0.7 + i) * 2 * s, bw * 1.2, bh * 1.2 * (0.35 + 0.65 * Math.abs(sin(t * 3.4 + i * 2))), 0, 0.85);
         n++;
       }
       rest(ctx);

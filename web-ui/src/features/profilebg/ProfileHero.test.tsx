@@ -148,6 +148,22 @@ describe('the theme kind', () => {
   });
 });
 
+describe('the layout contract flag', () => {
+  const flag = (bg: string | undefined, variant: 'list' | 'drawer' | 'info') =>
+    (render(<ProfileHero bg={bg} variant={variant}>{kids}</ProfileHero>).container.querySelector('.ph') as HTMLElement).dataset.season;
+  it('every season id (also the bare v1.12.0 ids) in every placement is marked; a legacy art and no art are not', () => {
+    for (const bg of ['pf-autumn', ...SEASON_BG_IDS])
+      for (const v of ['list', 'drawer', 'info'] as const) {
+        expect(flag(bg, v), `${bg} ${v}`).toBe('1');
+        cleanup();
+      }
+    for (const bg of ['dusk', 'fx-snow', 'c-azure', undefined]) {
+      expect(flag(bg, 'list')).toBeUndefined();
+      cleanup();
+    }
+  });
+});
+
 describe('overhang (the snow goes on below the header)', () => {
   const ph = (variant: 'list' | 'drawer' | 'info', bg: string, overhang?: boolean) =>
     render(
