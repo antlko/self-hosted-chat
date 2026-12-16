@@ -22,7 +22,8 @@ export function FolderTabs() {
     const place = (first: boolean) => {
       const el = r.querySelector<HTMLElement>('[aria-selected="true"]');
       if (!el) return;
-      b.style.transform = `translateX(${el.offsetLeft}px) scaleX(${el.offsetWidth})`; // the bar is 1 px wide: scaleX = the tab width
+      const eb = el.getBoundingClientRect(); // fractional, unlike offsetLeft / offsetWidth
+      b.style.transform = `translateX(${eb.left - r.getBoundingClientRect().left + r.scrollLeft - r.clientLeft}px) scaleX(${eb.width})`; // the bar is 1 px wide: scaleX = the tab width
       if (first && !b.classList.contains('ready')) requestAnimationFrame(() => b.classList.add('ready')); // the first placement does not glide in from 0
     };
     place(true);

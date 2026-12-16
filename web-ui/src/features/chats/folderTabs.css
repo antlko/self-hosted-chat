@@ -1,7 +1,7 @@
 /* Folder tabs (ADR-014): one indicator moved by transform only; overrides the older width/transform transition in styles/components.css. */
 .folder-tabs .folder-underline {
-  inset-inline-start: auto;
   left: 0; /* physical on purpose: the script positions it with the tab's offsetLeft */
+  right: auto; /* (no logical inset here: the minified bundle let `auto` win over `left`, so the bar started at the row's 8 px padding, 8 px right of its tab) */
   inline-size: 1px;
   border-radius: 0;
   transform-origin: 0 50%;
