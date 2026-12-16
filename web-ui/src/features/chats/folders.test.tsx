@@ -104,7 +104,7 @@ describe('chat list with pins and folders', () => {
     expect(chatTab.value).toBe('f1');
   });
 
-  it('switching tabs slides the new list in from the side of its tab and the old one out the other way (opacity-only under low effects)', async () => {
+  it('switching tabs slides the new list in from the side of its tab and the old one out the other way (low-effects mode does not change it; reduced motion is opacity-only)', async () => {
     st({ folders: [{ id: 'f1', name: 'F', chatIds: ['b'], pins: [] }] });
     const calls: { kf: Keyframe[]; ghost: boolean }[] = [];
     const orig = HTMLElement.prototype.animate;
@@ -123,12 +123,10 @@ describe('chat list with pins and folders', () => {
       fireEvent.click(screen.getAllByRole('tab')[0]!);
       await waitFor(() => expect(lists().length).toBe(2));
       expect(lists()[1]!.kf[0]!.transform).toMatch(/^translateX\(-\d+px\)$/);
-      document.documentElement.setAttribute('data-lowfx', '');
-      const ghosts = calls.filter((c) => c.ghost).length;
+      document.documentElement.setAttribute('data-lowfx', ''); // only the glass goes: the slide stays
       fireEvent.click(screen.getAllByRole('tab')[1]!);
       await waitFor(() => expect(lists().length).toBe(3));
-      expect(lists()[2]!.kf[0]!.transform).toBe('none');
-      expect(calls.filter((c) => c.ghost).length).toBe(ghosts); // no copy of the old rows, no move
+      expect(lists()[2]!.kf[0]!.transform).toMatch(/^translateX\(\d+px\)$/);
     } finally {
       document.documentElement.removeAttribute('data-lowfx');
       HTMLElement.prototype.animate = orig;

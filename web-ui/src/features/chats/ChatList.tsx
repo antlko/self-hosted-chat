@@ -46,7 +46,7 @@ export function ChatList() {
   const shownTab = useRef(tab);
   const ghost = useRef<HTMLElement | null>(null);
   // the render pass of a tab change still sees the old rows in the DOM: keep a visual copy of them for the slide-out
-  if (shownTab.current !== tab && ul.current && !ghost.current && !reducedMotion() && !document.documentElement.hasAttribute('data-lowfx')) ghost.current = snapshotRows(ul.current);
+  if (shownTab.current !== tab && ul.current && !ghost.current && !reducedMotion()) ghost.current = snapshotRows(ul.current);
   const locale = lang.value;
   const rail = railMode.value;
   const newLabel = t('chats.new');

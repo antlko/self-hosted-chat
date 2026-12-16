@@ -245,7 +245,7 @@ export function Settings() {
       <div class="settings">
         <section class="sg profile" style="--i:0">
           <div class="sg-card profile-card">
-            <ProfileHero bg={own?.bg} variant="info" overhang>
+            <ProfileHero bg={own?.bg} variant="info">
               <div class="profile-head">
                 <PhotoControl size={96} actions />
                 <NameField />

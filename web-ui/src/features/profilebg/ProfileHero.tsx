@@ -1,5 +1,5 @@
 import type { ComponentChildren } from 'preact';
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { isKnownProfileBg, isSeasonBg } from '../../engine/profilebg';
 import { SeasonArt } from './SeasonArt';
 import './profilebg.css';
@@ -25,8 +25,11 @@ export function ProfileHero({ bg, variant, overhang, children }: { bg?: string; 
     };
   }, [has, season]);
   const over = season && (variant !== 'info' || !!overhang);
+  const root = useRef<HTMLDivElement>(null);
+  // the chat list header reaches up to the system bar: tint the browser / PWA status bar with the top of the sky, so there is no foreign strip above the art
+  useEffect(() => (season && variant === 'list' && root.current ? tintStatusBar(root.current) : undefined), [season, variant, bg]);
   return (
-    <div class={`ph ph-${variant}`} data-has-bg={has ? '1' : '0'} data-bg={has ? bg : ''} data-over={over ? '1' : undefined} data-season={season ? '1' : undefined}>
+    <div ref={root} class={`ph ph-${variant}`} data-has-bg={has ? '1' : '0'} data-bg={has ? bg : ''} data-over={over ? '1' : undefined} data-season={season ? '1' : undefined}>
       {has && (
         <div class="ph-art" aria-hidden="true">
           {season ? <SeasonArt id={bg ?? ''} over={over} /> : Legacy && <Legacy.C id={bg} />}
@@ -35,4 +38,21 @@ export function ProfileHero({ bg, variant, overhang, children }: { bg?: string; 
       <div class="ph-content">{children}</div>
     </div>
   );
+}
+
+/** First colour stop of the sky gradient (`.ph-sky`, painted by CSS) as #rrggbb, or null (jsdom, no gradient). */
+function skyTopColor(host: HTMLElement): string | null {
+  const sky = host.querySelector('.ph-sky');
+  if (!sky) return null;
+  const m = /rgba?\((\d+),\s*(\d+),\s*(\d+)/.exec(getComputedStyle(sky).backgroundImage);
+  return m ? `#${[m[1], m[2], m[3]].map((v) => Number(v).toString(16).padStart(2, '0')).join('')}` : null;
+}
+
+/** Sets every theme-color meta to the sky's top colour while the header is mounted; puts the previous values back after. */
+function tintStatusBar(host: HTMLElement): () => void {
+  const metas = Array.from(document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]'));
+  const old = metas.map((m) => m.getAttribute('content'));
+  const c = skyTopColor(host);
+  if (c) metas.forEach((m) => m.setAttribute('content', c));
+  return () => metas.forEach((m, i) => (old[i] === null ? m.removeAttribute('content') : m.setAttribute('content', old[i]!)));
 }

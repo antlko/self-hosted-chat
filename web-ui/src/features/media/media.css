@@ -10,7 +10,7 @@
 .attach-btn {
   color: var(--text-2);
 }
-/* paperclip menu (ADR-015): a 232 px popover anchored to the clip; rows are features/actions/ActionRow (actions.css). transform + opacity only. */
+/* paperclip menu (ADR-015): a 288 px popover anchored to the clip; rows are features/actions/ActionRow (actions.css). transform + opacity only. */
 .amenu {
   position: absolute;
   inset-inline-start: 0;
@@ -18,9 +18,9 @@
   z-index: 8;
   display: flex;
   flex-direction: column;
-  inline-size: 232px;
+  inline-size: 288px;
   max-inline-size: calc(100vw - 20px);
-  padding: 6px;
+  padding: 8px;
   border-radius: var(--r-lg);
   background: var(--menu-bg);
   -webkit-backdrop-filter: var(--menu-blur, none);
@@ -49,6 +49,22 @@
     opacity: 0;
     transform: scale(0.92) translateY(4px);
   }
+}
+
+/* a roomier menu than the `/` popup shares its rows with: bigger touch rows, text and icons */
+.amenu .arow {
+  min-block-size: 52px;
+  gap: 14px;
+  padding: 0 12px 0 8px;
+  font-size: 17px;
+}
+.amenu .arow-ico {
+  inline-size: 36px;
+  block-size: 36px;
+}
+.amenu .arow-ico .icon {
+  inline-size: 22px;
+  block-size: 22px;
 }
 
 /* upload tray: pending outgoing media above the composer */

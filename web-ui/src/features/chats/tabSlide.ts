@@ -43,7 +43,7 @@ const gen = new WeakMap<Element, number>();
 export function slideList(el: HTMLElement, ghost: HTMLElement | null, dir: number): void {
   const host = el.parentElement;
   if (typeof el.animate !== 'function' || !host) return;
-  const flat = reducedMotion() || document.documentElement.hasAttribute('data-lowfx') || dir === 0;
+  const flat = reducedMotion() || dir === 0; // low-effects mode only drops glass, the slide is transform-only
   // where the list visibly is right now (a slide may be running): the old copy continues from there
   const off = el.getBoundingClientRect().left - host.getBoundingClientRect().left - el.offsetLeft;
   el.getAnimations?.().forEach((a) => a.cancel());

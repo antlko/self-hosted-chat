@@ -59,7 +59,7 @@ describe('side menu (drawer)', () => {
     expect(burger().getAttribute('aria-expanded')).toBe('true');
     expect(document.body.style.overflow).toBe('hidden');
     await screen.findByText('Ann Lee');
-    expect(screen.getByRole('button', { name: /Ann Lee/ })).toBeTruthy();
+    expect(within(d).getByText('Ann Lee')).toBeTruthy();
     expect(within(d).getByRole('button', { name: 'New chat' })).toBeTruthy();
     expect(within(d).getByRole('button', { name: 'Settings' })).toBeTruthy();
     expect(within(d).getByRole('switch', { name: 'Night mode' })).toBeTruthy();
@@ -192,7 +192,7 @@ describe('side menu (drawer)', () => {
     expect(state()).toEqual({ depth: 1 });
   });
 
-  it('New chat goes to /new; the profile card opens Settings at the name field', async () => {
+  it('New chat goes to /new; the name in the profile card is plain text (no editing from the menu)', async () => {
     render(<ChatList />);
     const d = await openIt();
     fireEvent.click(within(d).getByRole('button', { name: 'New chat' }));
@@ -201,10 +201,10 @@ describe('side menu (drawer)', () => {
     history.replaceState({ depth: 0 }, '', '/');
     path.value = '/';
     await openIt();
-    await screen.findByText('Ann Lee');
-    fireEvent.click(screen.getByRole('button', { name: /Ann Lee/ }));
-    expect(path.value).toBe('/settings');
-    expect(settingsTarget.value).toBe('name');
+    const name = await screen.findByText('Ann Lee');
+    expect(name.closest('button')).toBeNull();
+    fireEvent.click(name);
+    expect(path.value).toBe('/');
   });
 
   it('Night mode uses the existing theme setting and toggles dark <-> light', async () => {

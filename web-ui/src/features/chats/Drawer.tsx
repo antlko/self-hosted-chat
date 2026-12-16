@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'preact/hooks';
 import type { RefObject } from 'preact';
-import { closeDrawer, closeDrawerTo, drawerOpen, restoreFocus, settingsTarget } from '../../app/drawer';
+import { closeDrawer, closeDrawerTo, drawerOpen, restoreFocus } from '../../app/drawer';
 import { chooseTheme, theme, themeKind } from '../../app/prefs';
 import { path } from '../../app/router';
 import { engine } from '../../app/state';
@@ -116,16 +116,9 @@ export function Drawer({ trigger, phase = 'open', onAnimationEnd }: { trigger: R
               <path d="M13.5 6.5l4 4" />
             </svg>
           </button>
-          <button
-            type="button"
-            class="drawer-name"
-            onClick={() => {
-              settingsTarget.value = 'name';
-              closeDrawerTo('/settings');
-            }}
-          >
+          <div class="drawer-name">
             <bdi>{title}</bdi>
-          </button>
+          </div>
         </div>
         </ProfileHero>
         <ul class="drawer-items">

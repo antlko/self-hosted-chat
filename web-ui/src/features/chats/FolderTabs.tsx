@@ -18,11 +18,20 @@ export function FolderTabs() {
   useLayoutEffect(() => {
     const r = row.current;
     const b = bar.current;
-    const el = r?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!r || !b || !el) return;
-    b.style.transform = `translateX(${el.offsetLeft}px) scaleX(${el.offsetWidth})`; // the bar is 1 px wide: scaleX = the tab width
-    if (!b.classList.contains('ready')) requestAnimationFrame(() => b.classList.add('ready')); // the first placement does not glide in from 0
-    el.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+    if (!r || !b) return;
+    const place = (first: boolean) => {
+      const el = r.querySelector<HTMLElement>('[aria-selected="true"]');
+      if (!el) return;
+      b.style.transform = `translateX(${el.offsetLeft}px) scaleX(${el.offsetWidth})`; // the bar is 1 px wide: scaleX = the tab width
+      if (first && !b.classList.contains('ready')) requestAnimationFrame(() => b.classList.add('ready')); // the first placement does not glide in from 0
+    };
+    place(true);
+    r.querySelector<HTMLElement>('[aria-selected="true"]')?.scrollIntoView?.({ inline: 'nearest', block: 'nearest' });
+    // the tabs change width after the first layout (web font swap, a badge leaving, a resize): keep the bar exactly under the active tab
+    const ro = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => place(false));
+    r.querySelectorAll('.folder-tab').forEach((t) => ro?.observe(t));
+    void document.fonts?.ready.then(() => place(false));
+    return () => ro?.disconnect();
   }, [cur, sig]);
   const move = (e: KeyboardEvent, i: number) => {
     const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
