@@ -8,7 +8,7 @@ import { AskNotifications } from './features/notifications/AskNotifications';
 import { Shell } from './app/Shell';
 import { Toasts } from './ui/Toasts';
 import { eraseNote } from './app/eraseNote';
-import { accountGone, boot, tabState } from './app/state';
+import { accountGone, boot, bootError, tabState } from './app/state';
 import { path } from './app/router';
 import { t } from './i18n';
 
@@ -65,7 +65,14 @@ export function App() {
         </MoveResume>
       );
     case 'failed':
-      return <main class="onboard"><div class="card"><button type="button" class="btn primary" onClick={() => location.reload()}>↻</button></div></main>;
+      return (
+        <main class="onboard">
+          <div class="card">
+            {bootError.value && <p class="muted move-link" dir="ltr" role="alert">{bootError.value}</p>}
+            <button type="button" class="btn primary" onClick={() => location.reload()}>↻</button>
+          </div>
+        </main>
+      );
     default:
       return <div class="splash" />;
   }

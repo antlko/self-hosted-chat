@@ -4,7 +4,7 @@ import { initPrefs } from './app/prefs';
 import { initLowFx } from './app/lowfx';
 import { initRouter } from './app/router';
 import { finishPendingWipe } from './app/erase';
-import { bootstrap, boot } from './app/state';
+import { bootstrap, boot, bootError } from './app/state';
 import { initOverlays } from './ui/overlays';
 import { initViewport } from './app/viewport';
 import './features';
@@ -27,6 +27,7 @@ async function main() {
     await bootstrap();
   } catch (e) {
     console.error(e);
+    bootError.value = e instanceof Error ? `${e.name}: ${e.message}`.slice(0, 200) : String(e).slice(0, 200);
     boot.value = 'failed';
   }
 }

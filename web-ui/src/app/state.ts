@@ -12,6 +12,8 @@ import { toast, toasts } from './toast';
 export type Boot = 'loading' | 'busy' | 'onboarding' | 'locked' | 'ready' | 'failed';
 
 export const boot = signal<Boot>('loading');
+/** Why the start failed (the error's name and message), shown on the failure screen so a report says what broke. */
+export const bootError = signal('');
 export const chats = signal<ChatSummary[]>([]);
 const NO_FOLDERS: ChatFoldersState = { pins: [], folders: [], allIndex: 0 };
 /** Pins and folders of this device (Engine.getChatFolders), refreshed on the `chatFolders` event. */
