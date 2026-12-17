@@ -64,6 +64,7 @@ test('scanning the setup QR code on the first screen goes straight to "Your name
   const u = await newUser(browser, stack, 'Alice');
   await fakeCamera(u.ctx, `${stack.url}/setup#${stack.setupToken}`);
   await u.page.goto('/');
+  await u.page.getByRole('button', { name: 'Start' }).click();
   await u.page.getByRole('button', { name: 'Scan QR code' }).click();
   await expect(u.page.getByLabel('Your name')).toBeVisible({ timeout: 20_000 });
   await expect(u.page.getByRole('dialog')).toHaveCount(0);
@@ -79,6 +80,7 @@ test('a QR code that is not an invite is refused with a hint; Close returns to t
   const u = await newUser(browser, stack, 'Alice');
   await fakeCamera(u.ctx, 'https://example.com/pay?x=1');
   await u.page.goto('/');
+  await u.page.getByRole('button', { name: 'Start' }).click(); // landing page -> invite-link step
   const scan = u.page.getByRole('button', { name: 'Scan QR code' });
   await scan.click();
   const dlg = u.page.getByRole('dialog', { name: 'Scan the QR code' });
@@ -95,6 +97,7 @@ test('a blocked camera explains what to do and does not break the page', async (
   const u = await newUser(browser, stack, 'Alice');
   await fakeCamera(u.ctx, 'unused', true);
   await u.page.goto('/');
+  await u.page.getByRole('button', { name: 'Start' }).click();
   await u.page.getByRole('button', { name: 'Scan QR code' }).click();
   await expect(u.page.getByRole('dialog').getByRole('status')).toContainText('The camera is blocked');
   await u.page.keyboard.press('Escape');

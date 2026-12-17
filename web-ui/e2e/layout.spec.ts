@@ -125,6 +125,7 @@ test('malformed invite fragments show a calm error with one recovery action', as
   await expect(p.getByRole('alert')).toHaveText('This is not an invite link');
   expect(new URL(p.url()).hash).toBe(''); // fragment removed from the address bar
   await p.getByRole('button', { name: 'Enter another link' }).click();
+  await p.getByRole('button', { name: 'Start' }).click(); // back on the landing page
   await expect(p.getByLabel('Invite link')).toBeVisible();
   await p.goto('/setup#%E0%A4');
   await expect(p.getByRole('alert')).toBeVisible();

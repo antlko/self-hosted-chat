@@ -360,6 +360,13 @@ func (e *env) registerViaInvite(admin acct) (acct, resp) {
 func TestRegistrationModes(t *testing.T) {
 	e := newEnv(t, withSetup)
 	admin := e.admin()
+	mode := func(want string) {
+		t.Helper()
+		if r := e.do("GET", "/api/registration", nil, ""); r.Status != 200 || r.Body["mode"] != want {
+			t.Fatalf("mode want %s: %v", want, r)
+		}
+	}
+	mode("invite")
 	// invite mode (default): needs an invite, which is single-use.
 	if _, r := e.register(nil); r.Status != 403 || r.Body["error"] != "invite_required" {
 		t.Fatalf("%v", r)
@@ -391,8 +398,10 @@ func TestRegistrationModes(t *testing.T) {
 	if _, r := e.register(map[string]any{"inviteId": store.B64(liveb)}); r.Status != 403 || r.Body["error"] != "registration_closed" {
 		t.Fatalf("%v", r)
 	}
+	mode("closed")
 	// open: no invite needed.
 	e.do("PUT", "/api/admin/registration", map[string]any{"mode": "open"}, admin.token)
+	mode("open")
 	if a, r := e.register(nil); r.Status != 201 || a.role != "user" {
 		t.Fatalf("%v", r)
 	}

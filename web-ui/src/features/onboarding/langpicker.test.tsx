@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/preact';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { lang, setDict } from '../../i18n';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { lang, matchLang, setDict } from '../../i18n';
 import en from '../../i18n/en.json';
 import { LangPicker, needsLangChoice, orderedLangs, resetLangPickerForTests } from './LangPicker';
 
@@ -12,10 +12,22 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('first-open language picker', () => {
-  it('is needed only while no language is saved', () => {
+  const langs = (l: string[]) => vi.spyOn(navigator, 'languages', 'get').mockReturnValue(l);
+  afterEach(() => vi.restoreAllMocks());
+  it('is not needed when the device language is supported (it is applied silently)', () => {
+    langs(['ru-RU', 'en']);
+    expect(needsLangChoice()).toBe(false);
+  });
+  it('is needed only when no device language is supported and none is saved', () => {
+    langs(['de-DE', 'fr']);
     expect(needsLangChoice()).toBe(true);
     localStorage.setItem('lang', 'ru');
     expect(needsLangChoice()).toBe(false);
+  });
+  it('matchLang takes the first supported entry of the preference list', () => {
+    expect(matchLang(['de', 'uk-UA', 'ru'])).toBe('uk');
+    expect(matchLang(['de', 'zh-CN'])).toBeNull();
+    expect(matchLang([])).toBeNull();
   });
   it('detected language first, the others after it', () => {
     expect(orderedLangs('ru')).toEqual(['ru', 'en', 'uk']);

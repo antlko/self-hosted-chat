@@ -28,7 +28,8 @@ const storage = (p: Page) =>
 
 /** The first-run language picker (erase wipes the saved language too): pick English and carry on. */
 async function firstRunLanguage(page: import('@playwright/test').Page): Promise<void> {
-  await page.getByRole('button', { name: 'English' }).click({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'English' }).click({ timeout: 30_000 }); // the language switch on the landing page (the language itself is detected)
+  await page.getByRole('button', { name: 'Start' }).click(); // landing page -> the invite-link step (default registration mode)
 }
 
 test('Sign out of this device (erase): nothing is left in the browser, the first-run screen shows, the old session is dead', async ({ browser, stack }) => {

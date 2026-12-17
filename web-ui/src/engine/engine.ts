@@ -37,6 +37,8 @@ export interface OnboardInput {
   setupToken?: string;
   /** Invite code (from `/j#<code>`). A chat invite also joins that chat. */
   inviteCode?: string;
+  /** Neither of the above: registration without an invite, accepted by the server only in mode `open` (see `registrationMode()`). */
+  open?: boolean;
   /** Display name, sent as an encrypted `profile` message to the chats you join. */
   displayName?: string;
   /** Enable the passphrase lock right away (recommended). */
@@ -252,7 +254,8 @@ export class Engine {
    */
   async onboard(input: OnboardInput): Promise<{ userId: string; role: 'admin' | 'user'; chatId?: string }> {
     if (this.session.state !== 'unregistered') throw new EngineError('ALREADY_REGISTERED');
-    if (!!input.setupToken === !!input.inviteCode) throw new EngineError('BAD_ARGUMENT', 'provide exactly one of setupToken / inviteCode');
+    if (!!input.setupToken === !!input.inviteCode && !(input.open && !input.setupToken && !input.inviteCode))
+      throw new EngineError('BAD_ARGUMENT', 'provide exactly one of setupToken / inviteCode (or open: true)');
     const preview = input.inviteCode ? await this.ctx.chatsvc.previewInvite(input.inviteCode) : undefined;
     await this.session.register(this.ctx.api, { inviteId: preview?.inviteId, setupToken: input.setupToken });
     this.setSessionState();
@@ -952,6 +955,15 @@ export class Engine {
   purgeInvite(id: string): Promise<void> {
     this.guard();
     return this.links.purge(id);
+  }
+  /** Safe before registration. How this server takes new people: `open` (anyone), `invite` (needs a link) or `closed`. Throws OFFLINE without a connection. */
+  async registrationMode(): Promise<'open' | 'invite' | 'closed'> {
+    try {
+      return (await this.ctx.api.registrationMode()).mode;
+    } catch (e) {
+      if (e instanceof ApiError && !e.isNetwork && e.status !== 429) throw new EngineError('SERVER', `request failed (${e.code})`);
+      throw new EngineError('OFFLINE');
+    }
   }
   /** Fingerprint-checked lookup (throws INVITE_FP_MISMATCH on mismatch). Safe before registration. */
   async previewInvite(code: string): Promise<InvitePreview> {

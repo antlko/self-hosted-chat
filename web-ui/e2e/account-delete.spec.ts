@@ -10,8 +10,15 @@ const sid = async (u: User) => {
   return `${c!.name}=${c!.value}`;
 };
 const status = (url: string, path: string, cookie: string, method = 'GET') => fetch(`${url}${path}`, { method, headers: { Cookie: cookie, Origin: url } }).then((r) => r.status);
-const firstRun = async (p: Page) => {
+const firstRun = async (p: Page, online = true) => {
   await p.getByRole('button', { name: 'English' }).click({ timeout: 30_000 });
+  if (!online) {
+    // offline the landing page cannot ask the server how to register: it stays put and says so
+    await p.getByRole('button', { name: 'Start' }).click();
+    await expect(p.getByRole('alert')).toHaveText('No connection');
+    return;
+  }
+  await p.getByRole('button', { name: 'Start' }).click(); // landing page -> invite-link step
   await expect(p.getByRole('textbox', { name: 'Invite link' })).toBeVisible({ timeout: 30_000 });
   await expect(p.getByRole('button', { name: 'New chat' })).toHaveCount(0);
 };
@@ -129,7 +136,7 @@ test('lock screen, server unreachable: "Sign out anyway" erases the device, keep
   await a.page.getByRole('button', { name: 'Forgot passphrase?' }).click();
   await a.page.getByRole('button', { name: 'Delete my account' }).click();
   await a.page.getByRole('button', { name: 'Sign out anyway' }).click({ timeout: 15_000 });
-  await firstRun(a.page);
+  await firstRun(a.page, false);
   await expect(a.page.getByText('could not be removed from the server')).toBeVisible();
   expect(stack.sql(`select count(*) from users where deleted_at is not null`)).toBe('0');
 });

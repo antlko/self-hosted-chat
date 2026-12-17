@@ -5,6 +5,7 @@ import { navigate, chatPath } from '../../app/router';
 import { EngineError } from '../../engine';
 import { t } from '../../i18n';
 import { Lazy } from '../../ui/Lazy';
+import { Landing, SelfHostLink } from './Landing';
 import { sc } from './scanStrings';
 
 /** Accepts a full invite/setup/restore link or a bare invite code. */
@@ -37,6 +38,7 @@ export const IconScan = () => (
 );
 export const cameraSupported = (): boolean => typeof navigator !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
 
+type Step = 'home' | 'invite' | 'open' | 'closed';
 type Err = { msg: string; action: 'another' | 'reset' | 'retry' } | null;
 
 export function errorFor(e: unknown): NonNullable<Err> {
@@ -77,6 +79,9 @@ export function Onboarding() {
   const [scanning, setScanning] = useState(false);
   const [restoring, setRestoring] = useState(false);
   const [moving, setMoving] = useState(false);
+  const [step, setStep] = useState<Step>('home');
+  const [checking, setChecking] = useState(false);
+  const [homeErr, setHomeErr] = useState<string | null>(null);
   const scanBtn = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
@@ -102,7 +107,7 @@ export function Onboarding() {
     setBusy(true);
     setErr(null);
     try {
-      const r = await engine.onboard(e.kind === 'setup' ? { setupToken: e.value, displayName } : { inviteCode: e.value, displayName });
+      const r = await engine.onboard(e.kind === 'setup' ? { setupToken: e.value, displayName } : e.kind === 'none' ? { open: true, displayName } : { inviteCode: e.value, displayName });
       clearEntry(r.chatId ? chatPath(r.chatId) : '/');
       await onboarded();
       askLock.value = !lockAsked(); // one skippable "Protect this app" step before the chat list
@@ -125,7 +130,22 @@ export function Onboarding() {
     entry.value = p;
   };
 
+  /** "Start": ask the server how it takes new people and show the matching step. */
+  const begin = async () => {
+    if (checking) return;
+    setChecking(true);
+    setHomeErr(null);
+    try {
+      setStep(await engine.registrationMode());
+    } catch (x) {
+      setHomeErr(errorFor(x).msg);
+    } finally {
+      setChecking(false);
+    }
+  };
+
   const resetEntry = () => {
+    setStep('home');
     setErr(null);
     setLink('');
     entry.value = { kind: 'none', value: '' };
@@ -167,10 +187,29 @@ export function Onboarding() {
   if (restoring) return <Lazy load={() => import('../recovery/Restore')} pick={(m) => m.RestoreWithCode} onBack={() => setRestoring(false)} />;
   if (moving) return <Lazy load={() => import('../move/NewDevice')} pick={(m) => m.NewDevice} onBack={() => setMoving(false)} />;
 
-  if (e.kind === 'none') {
+  if (e.kind === 'none' && step === 'home') return <Landing onStart={() => void begin()} busy={checking} err={homeErr} onRestore={() => setRestoring(true)} onMove={() => setMoving(true)} />;
+
+  if (e.kind === 'none' && step === 'closed') {
     return (
       <main class="onboard">
-        <form class="card" onSubmit={submitLink}>
+        <div class="card lp-card">
+          <h2>{t('lp.closed.title')}</h2>
+          <p class="lp-text">{t('lp.closed.text')}</p>
+          <button type="button" class="btn primary" onClick={resetEntry}>
+            {t('common.back')}
+          </button>
+          <SelfHostLink />
+        </div>
+      </main>
+    );
+  }
+
+  if (e.kind === 'none' && step === 'invite') {
+    return (
+      <main class="onboard">
+        <form class="card lp-card" onSubmit={submitLink}>
+          <h2>{t('lp.invite.title')}</h2>
+          <p class="lp-text">{t('lp.invite.text')}</p>
           <label class="field-label" for="link">
             {t('on.link')}
           </label>
@@ -189,12 +228,10 @@ export function Onboarding() {
           <button type="submit" class="btn primary" disabled={!link.trim()}>
             {t('common.continue')}
           </button>
-          <button type="button" class="btn text" onClick={() => setRestoring(true)}>
-            {t('rec.restore.link')}
+          <button type="button" class="btn text" onClick={resetEntry}>
+            {t('common.back')}
           </button>
-          <button type="button" class="btn text" onClick={() => setMoving(true)}>
-            {t('move.fromOther')}
-          </button>
+          <SelfHostLink />
         </form>
         {scanning && (
           <Lazy
@@ -217,7 +254,13 @@ export function Onboarding() {
 
   return (
     <main class="onboard">
-      <form class="card" onSubmit={start}>
+      <form class={e.kind === 'none' ? 'card lp-card' : 'card'} onSubmit={start}>
+        {e.kind === 'none' && (
+          <>
+            <h2>{t('lp.open.title')}</h2>
+            <p class="lp-text">{t('lp.open.text')}</p>
+          </>
+        )}
         <label class="field-label" for="name">
           {t('on.name')}
         </label>
@@ -230,6 +273,11 @@ export function Onboarding() {
         <button type="submit" class="btn primary" disabled={busy || !name.trim()}>
           {err ? t('common.retry') : t('common.start')}
         </button>
+        {e.kind === 'none' && (
+          <button type="button" class="btn text" onClick={resetEntry}>
+            {t('common.back')}
+          </button>
+        )}
       </form>
     </main>
   );

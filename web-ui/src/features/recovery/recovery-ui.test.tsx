@@ -272,11 +272,11 @@ describe('first screen: Restore with recovery code', () => {
     await screen.findByRole('heading', { name: 'Restore your account' });
   };
 
-  it('is a small secondary action under the invite link field', () => {
+  it('is a small text action on the landing page, under the Start button', () => {
     render(<Onboarding />);
     const b = screen.getByRole('button', { name: 'Restore with recovery code' });
     expect(b.className).toContain('text');
-    expect(screen.getByLabelText('Invite link')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Start' })).toBeTruthy();
   });
 
   it('formats while typing and pasting; no name is asked; submit restores and moves on', async () => {
@@ -313,10 +313,10 @@ describe('first screen: Restore with recovery code', () => {
     expect(nav.restoredDevice).not.toHaveBeenCalled();
   });
 
-  it('Back returns to the invite link screen', async () => {
+  it('Back returns to the landing page', async () => {
     await open();
     btn('Back');
-    await screen.findByLabelText('Invite link');
+    await screen.findByRole('button', { name: 'Start' });
   });
 });
 

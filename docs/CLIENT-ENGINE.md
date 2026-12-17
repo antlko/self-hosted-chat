@@ -39,7 +39,7 @@ alive until `stop()`. `stop()` is idempotent and awaits in-flight frame handling
 resumes exactly where the old one stopped (outbox is resent byte-identically). `lock()` stops and forgets the LDK.
 `logoutAndWipe()` stops the engine, runs the `onWipe` hooks, calls `/api/logout` (best effort, 4 s cap) and clears the store (account is unrecoverable in v1). Settings, *Erase this device* (`src/app/erase.ts`) wraps it and also deletes everything the engine does not own (see SECURITY.md section 6).
 
-`onboard({setupToken | inviteCode, displayName?})`:
+`onboard({setupToken | inviteCode | open, displayName?})` (`open: true` = no invite, only when `registrationMode()` is `open`; `registrationMode()` = `GET /api/registration`, safe before registering, throws `OFFLINE`):
 * generates IK + SPK + device key + LDK (non-extractable keys), registers, calls `navigator.storage.persist()` (guarded);
 * with an invite code it first does the unauthenticated lookup and the **fingerprint-prefix check: mismatch = hard stop**
   (`INVITE_FP_MISMATCH`, nothing registered/consumed). A chat invite then also joins the chat (returns `chatId`).

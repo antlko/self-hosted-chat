@@ -145,6 +145,7 @@ func (s *Server) Mount(mux *http.ServeMux) {
 		s.ws.ServeHTTP(w, r)
 	}))
 	mux.Handle("POST /api/register", s.public(s.register))
+	mux.Handle("GET /api/registration", s.public(s.registrationInfo))
 	mux.Handle("POST /api/auth/challenge", s.public(s.challenge))
 	mux.Handle("POST /api/auth/login", s.public(s.login))
 	mux.Handle("POST /api/logout", s.guard(s.logout))

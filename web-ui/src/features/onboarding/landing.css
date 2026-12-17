@@ -1,0 +1,630 @@
+/* First screen of an unregistered device. Only theme tokens (follows light/dark and the seasonal accents); logical properties (RTL-ready). */
+.landing {
+  min-block-size: var(--app-h, 100dvh);
+  overflow-x: clip;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px calc(24px + var(--safe-b));
+  background:
+    radial-gradient(60% 50% at 85% 20%, var(--accent-soft), transparent 70%),
+    radial-gradient(50% 40% at 0% 100%, var(--accent-soft), transparent 70%), var(--bg);
+  animation: fade-in var(--dur) var(--ease) both;
+}
+.lp-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-inline-size: 1120px;
+  inline-size: 100%;
+  margin-inline: auto;
+}
+.lp-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 700;
+  font-size: 19px;
+}
+.lp-brand img {
+  border-radius: 9px;
+}
+.lp-lang {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: var(--r-pill);
+  background: var(--hover);
+}
+.lp-lang button {
+  min-inline-size: 40px;
+  min-block-size: 36px;
+  border: 0;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-weight: 600;
+  font-size: 13px;
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast);
+}
+.lp-lang button[aria-pressed='true'] {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--elev-1);
+}
+.lp-hero {
+  flex: 1;
+  display: grid;
+  align-items: center;
+  gap: 24px;
+  max-inline-size: 1120px;
+  inline-size: 100%;
+  margin-inline: auto;
+  padding-block: 20px 8px;
+}
+.lp-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 16px;
+  animation: lp-rise 600ms var(--ease-out) both;
+}
+.lp-copy h1 {
+  margin: 0;
+  font-size: clamp(32px, 8vw, 56px);
+  line-height: 1.05;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+.lp-sub {
+  margin: 0;
+  max-inline-size: 34em;
+  font-size: clamp(16px, 2.4vw, 19px);
+  line-height: 1.45;
+  color: var(--text-2);
+  text-wrap: pretty;
+}
+.lp-cta {
+  min-inline-size: 220px;
+  margin-block-start: 6px;
+  box-shadow: 0 8px 24px var(--accent-soft);
+}
+.lp-err {
+  margin: 0;
+}
+.lp-points {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.lp-points li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: var(--r-pill);
+  background: var(--panel);
+  box-shadow: var(--elev-1);
+  font-size: 14px;
+  color: var(--text-2);
+}
+.lp-points svg,
+.lp-chip svg {
+  color: var(--accent);
+  flex: none;
+}
+.lp-have {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 4px;
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--text-2);
+}
+.lp-have > span {
+  flex-basis: 100%;
+}
+.lp-have .btn {
+  padding-inline: 0;
+  margin-inline-end: 18px;
+}
+
+/* ---- the step cards after "Start" (invite / open / closed) ---- */
+.lp-card h2 {
+  margin: 0;
+  font-size: 22px;
+}
+.lp-card .lp-text {
+  margin: 0;
+  color: var(--text-2);
+  line-height: 1.45;
+}
+.onboard .card.lp-card {
+  inline-size: min(100%, 420px);
+}
+
+/* ---- phone ---- */
+.lp-phone {
+  --pw: min(64vw, 260px);
+  --cy: 18s;
+  position: relative;
+  justify-self: center;
+  inline-size: var(--pw);
+  font-size: calc(var(--pw) / 20);
+  animation: lp-rise 800ms 120ms var(--ease-out) both;
+}
+.lp-frame {
+  position: relative;
+  aspect-ratio: 9 / 18.5;
+  padding: 0.55em;
+  border-radius: 2.6em;
+  background: #11161b;
+  box-shadow: 0 2.4em 5em rgba(0, 0, 0, 0.28), 0 0 0 0.1em rgba(255, 255, 255, 0.08) inset;
+  contain: layout paint;
+}
+.lp-notch {
+  position: absolute;
+  inset-block-start: 1.05em;
+  inset-inline: 0;
+  margin-inline: auto;
+  inline-size: 4.4em;
+  block-size: 1.1em;
+  border-radius: 1em;
+  background: #11161b;
+  z-index: 3;
+}
+.lp-screen {
+  position: relative;
+  inline-size: 100%;
+  block-size: 100%;
+  overflow: hidden;
+  border-radius: 2.1em;
+  background: var(--chat-bg);
+  color: var(--text);
+}
+.lp-sc {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  opacity: 0;
+  background: var(--chat-bg);
+  animation: lp-scene var(--cy) infinite both;
+}
+.lp-s1 {
+  animation-delay: 0s;
+}
+.lp-s2 {
+  animation-delay: calc(var(--cy) / 3);
+  background: var(--panel);
+}
+.lp-s3 {
+  animation-delay: calc(var(--cy) / 3 * 2);
+  background: linear-gradient(180deg, var(--accent), color-mix(in srgb, var(--accent) 55%, #000));
+  color: #fff;
+}
+.lp-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.7em;
+  padding: 2.3em 1em 0.7em;
+  background: var(--panel);
+  box-shadow: var(--elev-1);
+}
+.lp-bar-t {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.lp-bar-t b,
+.lp-bar-big {
+  font-size: 1em;
+}
+.lp-bar-big {
+  font-size: 1.25em;
+}
+.lp-bar i,
+.lp-row i {
+  font-style: normal;
+  font-size: 0.8em;
+  color: var(--text-2);
+}
+.lp-ava {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 2.3em;
+  block-size: 2.3em;
+  border-radius: 50%;
+  background: var(--c);
+  color: #fff;
+  font-weight: 700;
+  font-size: 1em;
+}
+.lp-msgs,
+.lp-list {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5em;
+  padding: 0.8em;
+  min-block-size: 0;
+}
+.lp-list {
+  gap: 0;
+  padding: 0.3em 0;
+}
+.lp-it {
+  opacity: 0;
+  animation: lp-item var(--cy) infinite both;
+  animation-delay: calc(var(--i) * 0.85s + 0.5s);
+}
+.lp-s2 .lp-it {
+  animation-delay: calc(var(--cy) / 3 + var(--i) * 0.45s + 0.3s);
+}
+.lp-in,
+.lp-out {
+  max-inline-size: 78%;
+  padding: 0.55em 0.8em;
+  border-radius: 1.1em;
+  font-size: 0.9em;
+  line-height: 1.3;
+  box-shadow: var(--shadow);
+}
+.lp-in {
+  align-self: flex-start;
+  background: var(--bubble-in);
+  color: var(--bubble-text);
+  border-end-start-radius: 0.3em;
+}
+.lp-out {
+  align-self: flex-end;
+  background: var(--bubble-out);
+  color: var(--bubble-text);
+  border-end-end-radius: 0.3em;
+}
+.lp-photo {
+  padding: 0.25em;
+}
+.lp-photo span {
+  display: block;
+  inline-size: 11em;
+  block-size: 6.4em;
+  border-radius: 0.9em;
+  background:
+    radial-gradient(circle at 72% 30%, #ffe9a8 0 1.1em, transparent 1.2em),
+    linear-gradient(180deg, #8ec5f2 0 55%, #4f9d6a 55% 100%);
+}
+.lp-voice {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  inline-size: 12em;
+}
+.lp-voice em {
+  flex: none;
+  inline-size: 1.9em;
+  block-size: 1.9em;
+  border-radius: 50%;
+  background: var(--accent);
+  position: relative;
+}
+.lp-voice em::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  inline-size: 0;
+  block-size: 0;
+  border-block: 0.35em solid transparent;
+  border-inline-start: 0.55em solid #fff;
+  translate: 0.1em 0;
+}
+.lp-voice span {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 0.15em;
+  block-size: 1.6em;
+}
+.lp-voice u {
+  flex: 1;
+  block-size: var(--h);
+  border-radius: 1em;
+  background: var(--accent);
+  opacity: 0.6;
+}
+.lp-voice small {
+  font-size: 0.75em;
+  color: var(--text-2);
+}
+.lp-comp {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin: 0.5em 0.7em 0.9em;
+  padding: 0.6em 0.9em;
+  border-radius: 1.4em;
+  background: var(--panel);
+  color: var(--text-2);
+  font-size: 0.85em;
+}
+.lp-comp span {
+  flex: 1;
+}
+.lp-comp i {
+  inline-size: 1.6em;
+  block-size: 1.6em;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.lp-row {
+  display: flex;
+  align-items: center;
+  gap: 0.8em;
+  padding: 0.7em 1em;
+}
+.lp-row-t {
+  flex: 1;
+  min-inline-size: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.lp-row-t i {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lp-row-m {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 0.25em;
+}
+.lp-row-m small {
+  font-size: 0.75em;
+  color: var(--text-2);
+}
+.lp-row-m em {
+  min-inline-size: 1.6em;
+  padding-inline: 0.4em;
+  border-radius: 1em;
+  background: var(--accent);
+  color: #fff;
+  font-style: normal;
+  font-size: 0.75em;
+  font-weight: 700;
+  text-align: center;
+}
+.lp-call {
+  position: relative;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4em;
+  padding-block-end: 2em;
+}
+.lp-call i {
+  font-style: normal;
+  font-size: 0.85em;
+  opacity: 0.8;
+}
+.lp-call b {
+  font-size: 1.5em;
+}
+.lp-call-av {
+  position: relative;
+  display: grid;
+  place-items: center;
+  inline-size: 5.5em;
+  block-size: 5.5em;
+  margin-block-end: 1.2em;
+}
+.lp-call-ava {
+  inline-size: 100%;
+  block-size: 100%;
+  font-size: 2.2em;
+  z-index: 1;
+}
+.lp-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 0.15em solid rgba(255, 255, 255, 0.5);
+  animation: lp-ring 2.4s ease-out infinite;
+}
+.lp-call-btns {
+  display: flex;
+  gap: 1.1em;
+  margin-block-start: 3.2em;
+}
+.lp-call-btns span {
+  inline-size: 3em;
+  block-size: 3em;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.22);
+}
+.lp-call-btns .lp-end {
+  background: #e8504a;
+}
+/* floating chips beside the phone (wide screens) */
+.lp-chip {
+  position: absolute;
+  z-index: 4;
+  display: none;
+  align-items: center;
+  gap: 0.5em;
+  padding: 0.7em 1em;
+  border-radius: 1.4em;
+  background: var(--panel);
+  box-shadow: var(--elev-2);
+  font-size: 0.8em;
+  font-weight: 600;
+  white-space: nowrap;
+  animation: lp-float 6s ease-in-out infinite;
+}
+.lp-chip-a {
+  inset-inline-start: -7em;
+  inset-block-start: 60%;
+}
+.lp-chip-b {
+  inset-inline-end: -7em;
+  inset-block-end: 20%;
+  animation-delay: -3s;
+}
+
+[data-paused] *,
+[data-hidden] * {
+  animation-play-state: paused !important;
+}
+
+@keyframes lp-scene {
+  0% {
+    opacity: 0;
+  }
+  2.5%,
+  30.8% {
+    opacity: 1;
+  }
+  33.3%,
+  100% {
+    opacity: 0;
+  }
+}
+@keyframes lp-item {
+  0% {
+    opacity: 0;
+    transform: translateY(0.8em) scale(0.94);
+  }
+  2.5% {
+    opacity: 1;
+    transform: none;
+  }
+  30.8% {
+    opacity: 1;
+    transform: none;
+  }
+  33.3%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+@keyframes lp-ring {
+  0% {
+    transform: scale(0.7);
+    opacity: 0.8;
+  }
+  100% {
+    transform: scale(1.7);
+    opacity: 0;
+  }
+}
+@keyframes lp-float {
+  50% {
+    transform: translateY(-0.6em);
+  }
+}
+@keyframes lp-rise {
+  from {
+    opacity: 0;
+    transform: translateY(16px);
+  }
+}
+
+/* wide: text left, phone right */
+@media (min-width: 900px) {
+  .landing {
+    padding-inline: 40px;
+  }
+  .lp-hero {
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: 48px;
+  }
+  .lp-phone {
+    --pw: min(30vw, 340px);
+  }
+  .lp-chip {
+    display: inline-flex;
+  }
+}
+/* short or narrow phones: the button must stay above the fold, the phone peeks in from below */
+@media (max-width: 899px) {
+  .lp-hero {
+    align-content: start;
+  }
+  .lp-cta {
+    inline-size: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lp-copy,
+  .lp-phone,
+  .lp-chip,
+  .lp-ring {
+    animation: none;
+  }
+  .lp-sc,
+  .lp-it {
+    animation: none;
+    opacity: 1;
+  }
+  .lp-s2,
+  .lp-s3 {
+    display: none;
+  }
+}
+
+/* faded "host it yourself" button and the footer */
+.btn.lp-selfhost {
+  background: transparent;
+  color: var(--text-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+  font-weight: 500;
+  text-decoration: none;
+}
+.btn.lp-selfhost:hover {
+  background: var(--hover);
+}
+.lp-card .lp-selfhost {
+  inline-size: 100%;
+}
+.lp-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 16px;
+  max-inline-size: 1120px;
+  inline-size: 100%;
+  margin-inline: auto;
+  padding-block-start: 20px;
+  font-size: 13px;
+  color: var(--text-2);
+}
+.lp-foot a {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-block-size: 36px;
+  color: var(--text);
+  font-weight: 600;
+  text-decoration: none;
+}
+.lp-foot a:hover {
+  color: var(--accent);
+}
+@media (max-width: 899px) {
+  .lp-cta + .lp-err,
+  .lp-selfhost {
+    inline-size: 100%;
+  }
+}

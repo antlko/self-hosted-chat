@@ -73,6 +73,10 @@ export class ApiClient {
   register(req: RegisterRequest): Promise<RegisterResponse> {
     return this.raw('POST', '/api/register', req);
   }
+  /** Public: which first screen to show. */
+  registrationMode(): Promise<{ mode: 'open' | 'invite' | 'closed' }> {
+    return this.raw('GET', '/api/registration');
+  }
   challenge(deviceId: string): Promise<{ nonce: string; expiresInSec: number }> {
     return this.raw('POST', '/api/auth/challenge', { deviceId });
   }

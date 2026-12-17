@@ -19,7 +19,10 @@ async function chatList(page: Page): Promise<void> {
   await expect(list).toBeVisible({ timeout: 30_000 });
 }
 
-const english = (page: Page) => page.getByRole('button', { name: 'English' }).click({ timeout: 30_000 });
+const english = async (page: Page) => {
+  await page.getByRole('button', { name: 'English' }).click({ timeout: 30_000 });
+  await page.getByRole('button', { name: 'Start' }).click(); // landing page -> invite-link step
+};
 
 test('the server was reset ("I deleted the volume"): recovery screen, Start over, first run, register again with the new setup token', async ({ browser, stack }) => {
   test.setTimeout(150_000);
@@ -54,8 +57,7 @@ test('a NEW setup link opened in that browser is not lost: Start over lands on t
   await stack.reset();
   await a.page.goto(`/setup#${stack.setupToken}`); // the link of the re-created chat, opened in the browser that still has the old identity
   await expect(a.page.getByRole('heading', { name: 'Account not found' })).toBeVisible(GONE);
-  await a.page.getByRole('button', { name: 'Start over' }).click();
-  await english(a.page);
+  await a.page.getByRole('button', { name: 'Start over' }).click(); // no language question any more (detected) and the link skips the landing page
   await expect(a.page.getByLabel('Your name')).toBeVisible({ timeout: 30_000 }); // straight to the name: the link survived the wipe
   await a.page.getByLabel('Your name').fill('Alice again');
   await a.page.getByRole('button', { name: 'Start' }).click();

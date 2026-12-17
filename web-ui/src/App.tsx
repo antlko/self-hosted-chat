@@ -9,11 +9,13 @@ import { Shell } from './app/Shell';
 import { Toasts } from './ui/Toasts';
 import { eraseNote } from './app/eraseNote';
 import { accountGone, boot, tabState } from './app/state';
+import { path } from './app/router';
 import { t } from './i18n';
 
 // module-level loaders (stable identity: Lazy / prefetch cache the chunk per function)
 const loadAccountGone = () => import('./features/onboarding/AccountGone');
 const loadUnlock = () => import('./features/onboarding/Unlock');
+const loadMain = () => import('./features/onboarding/MainPage');
 const loadOnboarding = () => import('./features/onboarding/Onboarding');
 
 /** One calm line after an erase that could not remove the account from the server. */
@@ -31,6 +33,8 @@ function EraseNote() {
 }
 
 export function App() {
+  // /main: the project's landing page, also for people who already have an account (no private data on it, so it shows while the app is locked too)
+  if (path.value === '/main' && (boot.value === 'ready' || boot.value === 'locked')) return <Lazy key="main" load={loadMain} pick={(m) => m.MainPage} />;
   if (accountGone.value && boot.value === 'ready') return <Lazy key="gone" load={loadAccountGone} pick={(m) => m.AccountGone} />;
   if (tabState.value !== 'active' && boot.value === 'ready') return <Lazy key="other" load={loadUnlock} pick={(m) => m.OtherTab} unsupported={tabState.value === 'unsupported'} />;
   switch (boot.value) {

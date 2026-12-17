@@ -9,7 +9,7 @@ import { useOwnProfile } from '../../app/profile';
 import { ProfileHero } from '../profilebg/ProfileHero';
 import { pb } from '../profilebg/strings';
 import { PhotoControl } from '../profile/PhotoControl';
-import { IconArchive, IconMoon, IconPlus, IconSettings } from '../../ui/Icons';
+import { IconArchive, IconInfo, IconMoon, IconPlus, IconSettings } from '../../ui/Icons';
 import type { Phase } from '../../ui/motion';
 import { overlays, trapFocus } from '../../ui/overlays';
 import { archivedChats, archivedUnread } from './archive';
@@ -156,6 +156,12 @@ export function Drawer({ trigger, phase = 'open', onAnimationEnd }: { trigger: R
             </button>
           </li>
           <UpdateRow />
+          <li>
+            <button type="button" class="drawer-item" onClick={() => closeDrawerTo('/main')}>
+              <IconInfo />
+              <span>{t('lp.menu')}</span>
+            </button>
+          </li>
         </ul>
         <VersionLabel />
       </nav>

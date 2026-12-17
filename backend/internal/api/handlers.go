@@ -56,6 +56,21 @@ func checkSPK(deviceID [16]byte, ik []byte, k spkBody) (store.SPK, bool) {
 	return store.SPK{KeyID: *k.KeyID, Pub: k.Pub, Sig: k.Sig}, true
 }
 
+// registrationInfo tells the landing page which first screen to show: "open", "invite" or "closed". Public on purpose (the
+// registration form itself reveals the same thing); shares the invite-lookup limiter. No counts, no names.
+func (s *Server) registrationInfo(w http.ResponseWriter, r *http.Request) {
+	if l := s.c.Limits.Invite; l != nil && !l.Allow(s.ip(r)) {
+		writeErr(w, http.StatusTooManyRequests, "rate_limited")
+		return
+	}
+	mode := s.c.Store.RegistrationMode(r.Context(), s.c.RegistrationDefault)
+	if mode != "open" && mode != "closed" {
+		mode = "invite"
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, http.StatusOK, map[string]string{"mode": mode})
+}
+
 func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 	if !s.c.Limits.Register.Allow(s.ip(r)) {
 		writeErr(w, http.StatusTooManyRequests, "rate_limited")

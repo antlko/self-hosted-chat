@@ -13,6 +13,7 @@ The project ships with the placeholder owner `antlko` (`ghcr.io/antlko/self-host
 | `Dockerfile` | `org.opencontainers.image.source` label |
 | `Makefile` | `make docker` tag |
 | `README.md` | badge, clone URLs (three places) |
+| `web-ui/src/features/onboarding/links.ts` | the "GitHub" and "host your own server" links on the landing page |
 | `docs/RELEASE.md` | this page (examples below) |
 
 ```bash

@@ -24,6 +24,21 @@ export function detectLang(tag: string | undefined | null): Lang {
   return (LANGS as readonly string[]).includes(p ?? '') ? (p as Lang) : 'en';
 }
 
+/** First supported language in the browser's preference list (navigator.languages), or null when none is supported ("de", "zh"...): then the person is asked. */
+export function matchLang(tags: readonly string[] | undefined | null): Lang | null {
+  for (const tag of tags ?? []) {
+    const p = (tag ?? '').toLowerCase().split('-')[0];
+    if ((LANGS as readonly string[]).includes(p ?? '')) return p as Lang;
+  }
+  return null;
+}
+
+/** The device's preferred supported language, or null. */
+export function deviceLang(): Lang | null {
+  if (typeof navigator === 'undefined') return null;
+  return matchLang(navigator.languages?.length ? navigator.languages : [navigator.language]);
+}
+
 export async function setLang(l: Lang): Promise<void> {
   dict = await loaders[l]();
   try {

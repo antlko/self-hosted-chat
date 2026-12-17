@@ -1,5 +1,5 @@
 import { signal } from '@preact/signals';
-import { type Lang, LANGS, detectLang, setLang } from '../i18n';
+import { type Lang, LANGS, deviceLang, setLang } from '../i18n';
 import { lsGet, lsSet } from './storage';
 import { type Custom, type Kind, type Theme, DEFAULT_CUSTOM, KIND_OF, VAR_NAMES, clampCustom, isTheme, themeVars } from '../features/themes/palettes';
 
@@ -77,6 +77,6 @@ export async function initPrefs(): Promise<void> {
   const th = lsGet('theme');
   applyTheme(isTheme(th) ? th : 'system');
   const saved = lsGet('lang');
-  const l = saved && (LANGS as readonly string[]).includes(saved) ? (saved as Lang) : detectLang(navigator.language);
+  const l = saved && (LANGS as readonly string[]).includes(saved) ? (saved as Lang) : (deviceLang() ?? 'en');
   await setLang(l);
 }
