@@ -255,3 +255,22 @@
     transform: none;
   }
 }
+
+/* the multi-step flows (move to another device, recovery code) sit inside .dlg-card, which has no padding of its own */
+.dlg-flow {
+  padding: 22px 20px 16px;
+}
+.dlg-flow .card {
+  inline-size: 100%;
+  gap: 16px;
+}
+.dlg-flow .big-msg {
+  margin: 0;
+}
+.dlg-flow h4.section {
+  margin: 4px 0 0;
+}
+.dlg-flow .move-checks {
+  gap: 10px;
+  padding-block-end: 4px;
+}

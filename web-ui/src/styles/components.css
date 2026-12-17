@@ -247,6 +247,12 @@ h4.section .hint {
   display: none; /* a closed tip must not take part in layout: it would widen the scrollable area of its screen */
   pointer-events: none;
 }
+/* a hint at the right end of a row opens towards the left: anchored to its start it ran off the card and the screen */
+.srow-wrap .hint-tip,
+.switch-wrap .hint-tip {
+  inset-inline-start: auto;
+  inset-inline-end: 0;
+}
 .hint:hover .hint-tip,
 .hint:focus-within .hint-tip,
 .hint.open .hint-tip {

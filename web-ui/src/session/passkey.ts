@@ -83,7 +83,7 @@ export async function createPrf(api: WebAuthnApi, rpName: string, rpId: string, 
         { type: 'public-key', alg: -257 },
       ],
       attestation: 'none',
-      authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' },
+      authenticatorSelection: { residentKey: 'preferred', userVerification: 'required' },
       extensions: evalOf(salt),
       timeout: 120_000,
     } as PublicKeyCredentialCreationOptions);

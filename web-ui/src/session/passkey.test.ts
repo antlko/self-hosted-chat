@@ -114,7 +114,7 @@ describe('passkey enrolment', () => {
     expect(c.user.id.length).toBe(16);
     expect(c.attestation).toBe('none');
     expect(c.pubKeyCredParams.map((p) => p.alg)).toEqual([-7, -257]);
-    expect(c.authenticatorSelection).toEqual({ authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' });
+    expect(c.authenticatorSelection).toEqual({ residentKey: 'preferred', userVerification: 'required' });
     expect(c.extensions.prf.eval.first.length).toBe(32);
     const rec = (await store.getMeta<{ ldkPasskey: { rpId: string; blob: Uint8Array; backedUp: boolean; v: number; salt: Uint8Array } }>('device'))!.ldkPasskey;
     expect(rec).toMatchObject({ v: 1, rpId: HOST, backedUp: true });
