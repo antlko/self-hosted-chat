@@ -53,6 +53,16 @@ function backedUp(cred: unknown): boolean {
   }
 }
 
+/** Where the credential lives (internal = this device, hybrid = a phone, usb / nfc / ble = a key): shown next to "no PRF" so a report says which authenticator answered. */
+function transportsOf(cred: unknown): string {
+  try {
+    const t = (cred as { response?: { getTransports?: () => string[] } }).response?.getTransports?.();
+    return t && t.length > 0 ? t.join('+') : 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 /** Maps a WebAuthn rejection: dismissed prompt = CANCELLED (never counted), anything else = FAILED. */
 export function mapWebAuthnError(e: unknown): EngineError {
   if (e instanceof EngineError) return e;
@@ -96,7 +106,7 @@ export async function createPrf(api: WebAuthnApi, rpName: string, rpId: string, 
   const p = ext(cred);
   if (p?.enabled !== true && !p?.results?.first) {
     await forget(rpId, credId);
-    throw new EngineError('PASSKEY_UNSUPPORTED', 'authenticator has no PRF');
+    throw new EngineError('PASSKEY_UNSUPPORTED', `no PRF from the authenticator (prf: ${p === undefined ? 'absent' : JSON.stringify(p)}, transports: ${transportsOf(cred)})`);
   }
   if (p?.results?.first) return { credId, prf: toBytes(p.results.first), backedUp: bs };
   let prf: Bytes;

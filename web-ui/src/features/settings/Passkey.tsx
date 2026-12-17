@@ -164,7 +164,7 @@ export function PasskeyFlow({ enrolled, current, onClose }: { enrolled: boolean;
         const c = code(e);
         if (c === 'PASSKEY_CANCELLED') return setMsg(pk('cancelled')); // the hold is kept: the same button retries
         if (c === 'PASSKEY_UNSUPPORTED') {
-          setNote(pk('unsupported'));
+          setNote(`${pk('unsupported')}${e instanceof Error && e.message ? ` (${e.message})` : ''}`);
         } else {
           setNote(pk('failed'));
         }

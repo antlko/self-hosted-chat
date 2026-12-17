@@ -125,7 +125,8 @@ describe('Settings: passkey row', () => {
     };
     await openCreate();
     btn('Create passkey');
-    await waitFor(() => screen.getByText('This browser cannot use a passkey to protect your data'));
+    // the engine's reason is shown after the sentence, so a report says which authenticator answered
+    await waitFor(() => screen.getByText('This browser cannot use a passkey to protect your data (x)'));
     expect(screen.queryByRole('button', { name: 'Create passkey' })).toBeNull();
   });
 

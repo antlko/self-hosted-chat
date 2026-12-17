@@ -917,6 +917,7 @@ h4.section .hint {
 }
 .qr {
   inline-size: min(72vw, 280px);
+  margin-inline: auto; /* centred inside a stretching flex column (the move screen's .card), where a fixed width sat at the start */
   aspect-ratio: 1;
   background: #fff;
   border-radius: 16px;
