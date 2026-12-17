@@ -115,7 +115,8 @@ export function Unlock() {
   /** Unlock with the passkey: never a guess, so it ignores the countdown. `auto` = the prompt on mount: every failure stays silent. */
   const tryPasskey = async (auto: boolean): Promise<void> => {
     if (pkBusy) return;
-    setPkBusy(true);
+    // the prompt on mount must not grey out the button: a dialog the browser never shows (or one waiting for a phone) would leave no way to tap again
+    if (!auto) setPkBusy(true);
     setPkBad(false);
     try {
       await engine.unlockWithPasskey();
@@ -123,7 +124,7 @@ export function Unlock() {
     } catch (e) {
       if (!auto && !(e instanceof EngineError && e.code === 'PASSKEY_CANCELLED')) setPkBad(true);
     } finally {
-      setPkBusy(false);
+      if (!auto) setPkBusy(false);
     }
   };
   const submit = async (e: Event) => {
