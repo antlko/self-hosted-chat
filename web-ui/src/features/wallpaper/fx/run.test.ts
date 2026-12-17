@@ -83,8 +83,8 @@ describe('mountFx pausing rules', () => {
 
     document.documentElement.setAttribute('data-lowfx', '');
     localStorage.removeItem('wp-animate');
-    window.dispatchEvent(new Event(ANIM_EVENT)); // auto: low-effects mode wins
-    expect(overlay.dataset.fx).toBe('still');
+    window.dispatchEvent(new Event(ANIM_EVENT)); // auto: low-effects mode does not stop the animation (only reduce-motion does)
+    expect(overlay.dataset.fx).toBe('run');
     document.documentElement.removeAttribute('data-lowfx');
     window.dispatchEvent(new Event(ANIM_EVENT));
     expect(overlay.dataset.fx).toBe('run');

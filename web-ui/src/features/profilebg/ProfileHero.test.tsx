@@ -102,7 +102,7 @@ describe('a season follows the animation rules', () => {
     expect(await state()).toBe('still');
     reduce = false;
     document.documentElement.setAttribute('data-lowfx', '');
-    expect(await state()).toBe('still');
+    expect(await state()).toBe('run'); // low-effects mode only drops the glass blur
   });
   it('explicit on wins over reduced motion; explicit off stills it', async () => {
     reduce = true;

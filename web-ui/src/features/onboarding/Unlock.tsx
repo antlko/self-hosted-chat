@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { deleteAccountAndErase, eraseThisDevice, signOutKeepingAccount } from '../../app/erase';
 import { tryUnlock, type LockFailure } from '../../app/applock';
-import { boot, engine } from '../../app/state';
+import { boot, engine, unlockWithPasskey } from '../../app/state';
 import { EngineError } from '../../engine';
 import { t } from '../../i18n';
 import { pk } from '../settings/strings';
+import { IconFingerprint } from '../../ui/Icons';
 import { PinPad } from '../../ui/PinPad';
 import { LockWait, useCountdown } from './LockWait';
 
@@ -119,7 +120,7 @@ export function Unlock() {
     if (!auto) setPkBusy(true);
     setPkBad(false);
     try {
-      await engine.unlockWithPasskey();
+      await unlockWithPasskey();
       boot.value = 'ready';
     } catch (e) {
       if (!auto && !(e instanceof EngineError && e.code === 'PASSKEY_CANCELLED')) setPkBad(true);
@@ -138,11 +139,14 @@ export function Unlock() {
     }
   };
   if (forgot) return <Forgot pin={pin} close={() => setForgot(false)} />;
-  const passkeyBtn = passkey && (
+  /** The fingerprint key: a round icon button (in the empty slot of the PIN pad; under the field for a passphrase). The words stay in the label for screen readers and the tooltip. */
+  const bioKey = passkey && (
+    <button type="button" class="pin-key pin-bio" disabled={pkBusy} aria-label={pk('unlock')} title={pk('unlock')} onClick={() => void tryPasskey(false)}>
+      <IconFingerprint />
+    </button>
+  );
+  const pkError = passkey && (
     <>
-      <button type="button" class="btn primary" disabled={pkBusy} onClick={() => void tryPasskey(false)}>
-        {pk('unlock')}
-      </button>
       {pkBad && (
         <p class="error" role="alert">
           {pk('unlockFailed')}
@@ -171,8 +175,8 @@ export function Unlock() {
       <main class="onboard">
         <div class="card pin-card">
           <h2 class="big-msg">{t('pin.enter')}</h2>
-          {passkeyBtn}
-          <PinPad disabled={throttled} onComplete={(p) => attempt(p)} />
+          <PinPad disabled={throttled} onComplete={(p) => attempt(p)} extra={bioKey} />
+          {pkError}
           {status}
           {forgotBtn}
         </div>
@@ -182,7 +186,6 @@ export function Unlock() {
   return (
     <main class="onboard">
       <form class="card" onSubmit={submit}>
-        {passkeyBtn}
         <label class="field-label" for="pass">
           {t('lock.pass')}
         </label>
@@ -191,6 +194,8 @@ export function Unlock() {
         <button type="submit" class="btn primary" disabled={busy || throttled || !pass}>
           {t('lock.unlock')}
         </button>
+        {bioKey && <div class="pin-bio-row">{bioKey}</div>}
+        {pkError}
         {forgotBtn}
       </form>
     </main>

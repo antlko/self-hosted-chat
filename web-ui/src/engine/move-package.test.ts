@@ -99,6 +99,29 @@ describe('what the package carries', () => {
     await e.stop();
   });
 
+  it("carries each contact's announced app version (tag, build, time), and an older package without it still reads", async () => {
+    const { e, ctx, peer } = await oldDevice();
+    const ct = ctx.contacts.get(peer.userId)!;
+    ctx.contacts.set(peer.userId, { ...ct, app: 'v1.17.3', appBuild: 'a1b2c3d4', appAt: 1234 });
+    const chains = await readChains(ctx, new Set([...ctx.chats.keys()]));
+    const pkg = await buildPackage(ctx, { oldIk: ctx.session.identityPub, link: new Uint8Array(123), linkSig: new Uint8Array(64), prefs: {}, avatars: true, skipped: 2000, ts: 1 }, chains);
+    const j = JSON.parse(toJson(pkg)) as { contacts: Record<string, unknown>[] };
+    expect(j.contacts[0]).toMatchObject({ app: 'v1.17.3', appBuild: 'a1b2c3d4', appAt: 1234 });
+    const back = parseJson(toJson(pkg));
+    expect(back.contacts[0]).toMatchObject({ app: 'v1.17.3', appBuild: 'a1b2c3d4', appAt: 1234 });
+    // a build or a time without a tag is dropped, never invented into a version
+    const orphan = JSON.parse(toJson(pkg)) as { contacts: Record<string, unknown>[] };
+    delete orphan.contacts[0]!.app;
+    expect(parseJson(JSON.stringify(orphan)).contacts[0]).not.toHaveProperty('appBuild');
+    expect(parseJson(JSON.stringify(orphan)).contacts[0]).not.toHaveProperty('appAt');
+    delete j.contacts[0]!.app;
+    delete j.contacts[0]!.appBuild;
+    delete j.contacts[0]!.appAt;
+    const old = parseJson(JSON.stringify(j));
+    expect(old.contacts[0]!.app).toBeUndefined();
+    await e.stop();
+  });
+
   it('only ACTIVE chats move; a left chat and its members/contacts stay behind', async () => {
     const { e, ctx, chatId } = await oldDevice();
     const other = await e.createChat('group', 'Old');
@@ -182,6 +205,10 @@ describe('the NEW device treats the package as untrusted', () => {
       'avatar is not a JPEG': (j) => (j.profile.avatar = 'AAAAAAAAAAAAAAAA'),
       'avatar huge': (j) => (j.contacts[0].avatar = 'A'.repeat(30_000)),
       'unknown trust level': (j) => (j.contacts[0].trust = 'god'),
+      'app version with markup': (j) => (j.contacts[0].app = '<b>v1</b>'),
+      'app version too long': (j) => (j.contacts[0].app = 'v'.repeat(33)),
+      'app build with a space': (j) => ((j.contacts[0].app = 'v1.2.3'), (j.contacts[0].appBuild = 'a b')),
+      'app time as a string': (j) => ((j.contacts[0].app = 'v1.2.3'), (j.contacts[0].appAt = 'now')),
       'unknown chat kind': (j) => (j.chats[0].kind = 'channel'),
       'unknown role': (j) => (j.chats[0].role = 'owner'),
       'negative seq': (j) => (j.chats[0].cursor = -1),

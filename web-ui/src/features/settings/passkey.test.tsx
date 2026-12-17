@@ -28,6 +28,7 @@ class Fake {
   listInvites = async () => [];
   lockStatus = async () => ({ enabled: true, kind: 'pin', failures: 0, nextAllowedAt: 0, eraseAfter10: false, passkey: this.passkey });
   passkeySupport = async () => this.support;
+  passkeyProbeReason = () => 'because';
   async beginPasskeyEnroll(s: string) {
     this.calls.push(`begin:${s}`);
     if (s !== this.secret) throw new EngineError('WRONG_PASSPHRASE', 'x', { failures: 1, nextAllowedAt: 0, erase: false });
@@ -83,7 +84,7 @@ describe('Settings: passkey row', () => {
     fake.support = 'no';
     render(<Settings />);
     await waitFor(() => expect(rowBtn().disabled).toBe(true));
-    expect(screen.getByText('This browser cannot use a passkey to protect your data')).toBeTruthy();
+    expect(screen.getByText('This browser cannot use a passkey to protect your data (because)')).toBeTruthy();
   });
 
   it('wrong PIN stops at the check and never reaches the authenticator', async () => {

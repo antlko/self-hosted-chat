@@ -16,6 +16,8 @@ let nextAllowedAt: number;
 let pkImpl: () => Promise<void>;
 const pkSpy = vi.fn(() => pkImpl());
 const unlockSpy = vi.fn(async () => undefined);
+const startSpy = vi.fn(async () => undefined);
+let sessionState: 'locked' | 'ready';
 
 beforeEach(() => {
   setDict(en, 'en');
@@ -25,6 +27,8 @@ beforeEach(() => {
   pkImpl = async () => undefined;
   pkSpy.mockClear();
   unlockSpy.mockClear();
+  startSpy.mockClear();
+  sessionState = 'locked';
   boot.value = 'locked';
   setEngineForTests({
     get appLockKind() {
@@ -33,8 +37,14 @@ beforeEach(() => {
     lockStatus: async () => ({ enabled: true, kind, failures: 0, nextAllowedAt, eraseAfter10: false, passkey }),
     unlock: unlockSpy,
     unlockWithPasskey: pkSpy,
+    start: startSpy,
+    tabState: 'active',
+    accountGone: null,
+    appLockEnabled: true,
     listChats: () => [],
-    sessionState: 'locked',
+    get sessionState() {
+      return sessionState;
+    },
   } as unknown as Engine);
 });
 afterEach(() => {
@@ -51,6 +61,15 @@ describe('Unlock with a passkey', () => {
     await waitFor(() => expect(pkSpy).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(boot.value).toBe('ready'));
     expect(screen.getByRole('button', { name: '1' })).toBeTruthy(); // the pad stays
+  });
+
+  it('a passkey unlock STARTS the engine (sync, WebSocket, presence, outbox), exactly like a PIN unlock', async () => {
+    pkImpl = async () => {
+      sessionState = 'ready';
+    };
+    render(<Unlock />);
+    await waitFor(() => expect(startSpy).toHaveBeenCalledTimes(1));
+    expect(boot.value).toBe('ready');
   });
 
   it('a refused auto-prompt is silent and leaves the button, which retries on a tap', async () => {

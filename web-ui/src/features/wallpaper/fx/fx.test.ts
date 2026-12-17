@@ -2,27 +2,25 @@ import { describe, expect, it } from 'vitest';
 import { FX_IDS, MAX_OVERLAY_PIXELS, MAX_PRIMITIVES, createEffect, overlaySize, rng, type Ctx } from './effects';
 import { FX_FPS, FxLoop, animateAllowed, fxRunning, type Clock, type FxConditions } from './loop';
 
-const ok: FxConditions = { reduced: false, lowfx: false, hidden: false, visible: true, pref: 'on' };
+const ok: FxConditions = { reduced: false, hidden: false, visible: true, pref: 'on' };
 
 describe('fxRunning: when an animated background may run', () => {
   it('runs only when nothing stops it', () => {
     expect(fxRunning(ok)).toBe(true);
     expect(fxRunning({ ...ok, hidden: true })).toBe(false);
-    for (const k of ['reduced', 'lowfx'] as const) expect(fxRunning({ ...ok, pref: 'auto', [k]: true }), k).toBe(false);
+    expect(fxRunning({ ...ok, pref: 'auto', reduced: true })).toBe(false);
     expect(fxRunning({ ...ok, visible: false })).toBe(false);
     expect(fxRunning({ ...ok, pref: 'off' })).toBe(false);
   });
-  it('the switch has three states: auto respects reduce-motion and low-effects mode, on overrides both, off never animates', () => {
+  it('the switch has three states: auto respects reduce-motion, on overrides it, off never animates', () => {
     for (const reduced of [false, true]) {
-      for (const lowfx of [false, true]) {
-        expect(animateAllowed('on', reduced, lowfx), `on ${reduced} ${lowfx}`).toBe(true);
-        expect(animateAllowed('off', reduced, lowfx), `off ${reduced} ${lowfx}`).toBe(false);
-        expect(animateAllowed('auto', reduced, lowfx), `auto ${reduced} ${lowfx}`).toBe(!reduced && !lowfx);
-      }
+      expect(animateAllowed('on', reduced), `on ${reduced}`).toBe(true);
+      expect(animateAllowed('off', reduced), `off ${reduced}`).toBe(false);
+      expect(animateAllowed('auto', reduced), `auto ${reduced}`).toBe(!reduced);
     }
     // explicit on still needs a shown page and a visible canvas
-    expect(fxRunning({ reduced: true, lowfx: true, hidden: true, visible: true, pref: 'on' })).toBe(false);
-    expect(fxRunning({ reduced: true, lowfx: true, hidden: false, visible: true, pref: 'on' })).toBe(true);
+    expect(fxRunning({ reduced: true, hidden: true, visible: true, pref: 'on' })).toBe(false);
+    expect(fxRunning({ reduced: true, hidden: false, visible: true, pref: 'on' })).toBe(true);
   });
 });
 

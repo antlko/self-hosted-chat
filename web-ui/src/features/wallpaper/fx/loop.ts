@@ -7,8 +7,6 @@ import type { AnimPref } from '../mesh';
 export interface FxConditions {
   /** `prefers-reduced-motion: reduce` (the system or "remove animations" on a phone). */
   reduced: boolean;
-  /** `<html data-lowfx>`: a weak device or the user asked for less transparency (app/lowfx.ts). */
-  lowfx: boolean;
   /** `document.hidden`: the tab or the window is not shown. */
   hidden: boolean;
   /** The canvas is on screen (an IntersectionObserver; false for display:none, scrolled away, another screen on top). */
@@ -16,10 +14,10 @@ export interface FxConditions {
   /** The local "Animate background" switch: auto / on / off. */
   pref: AnimPref;
 }
-/** Motion allowed by the switch: "on" overrides the system's reduce-motion and low-effects mode, "auto" respects them, "off" never. */
-export const animateAllowed = (pref: AnimPref, reduced: boolean, lowfx: boolean): boolean => pref === 'on' || (pref === 'auto' && !reduced && !lowfx);
+/** Motion allowed by the switch: "on" overrides the system's reduce-motion, "auto" respects it, "off" never. Low-effects mode (weak device, less transparency) only turns the glass blur off: it never stills an animation. */
+export const animateAllowed = (pref: AnimPref, reduced: boolean): boolean => pref === 'on' || (pref === 'auto' && !reduced);
 /** True only when motion is allowed and the page is shown and the canvas is on screen. */
-export const fxRunning = (c: FxConditions): boolean => animateAllowed(c.pref, c.reduced, c.lowfx) && !c.hidden && c.visible;
+export const fxRunning = (c: FxConditions): boolean => animateAllowed(c.pref, c.reduced) && !c.hidden && c.visible;
 
 export interface Clock {
   raf(cb: (t: number) => void): number;

@@ -432,5 +432,7 @@
   "lp.selfhost": "Host your own server",
   "lp.openChat": "Open chat",
   "lp.foot": "Open source and self-hosted: your server, your data",
-  "lp.menu": "About the app"
+  "lp.menu": "About the app",
+  "boot.noStore.title": "This browser mode blocks storage",
+  "boot.noStore.body": "The app keeps your data on this device and needs the browser's local storage (IndexedDB), which is not available here. The usual cause is Safari Lockdown Mode or a private window. In Safari: Safari > Settings > Websites > Lockdown Mode, set this website to Off, then reload. In a private window, open a normal one. Lockdown Mode for the whole Mac is in System Settings > Privacy & Security."
 }

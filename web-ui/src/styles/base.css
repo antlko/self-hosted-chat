@@ -613,6 +613,14 @@ time {
 .pin-key:disabled {
   opacity: 0.45;
 }
+.pin-bio {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+.pin-bio-row {
+  display: flex;
+  justify-content: center;
+}
 .pin-back {
   background: transparent;
   color: var(--text-2);

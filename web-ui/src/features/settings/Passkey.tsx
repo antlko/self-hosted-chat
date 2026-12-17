@@ -41,13 +41,14 @@ const code = (e: unknown): string | undefined => (e instanceof EngineError ? e.c
 /** The row in the App lock group: Passkey, with the honest hint beside it (outside the button, like a switch row). */
 export function PasskeyRow({ enrolled, support, onOpen }: { enrolled: boolean; support: PasskeySupport | null; onOpen: () => void }) {
   const blocked = support === 'no';
+  const why = blocked ? engine.passkeyProbeReason() : '';
   return (
     <div class="srow-wrap">
       <button type="button" class="srow" disabled={blocked} onClick={onOpen}>
         <Tile icon={IconPasskey} tone="blue" />
         <span class="srow-main">
           <span class="srow-label">{pk('row')}</span>
-          <span class={`srow-sub${blocked ? ' pk-warn' : ''}`}>{blocked ? pk('unsupported') : pk('sub')}</span>
+          <span class={`srow-sub${blocked ? ' pk-warn' : ''}`}>{blocked ? `${pk('unsupported')}${why ? ` (${why})` : ''}` : pk('sub')}</span>
         </span>
         {enrolled && <span class="srow-val">{pk('on')}</span>}
         <IconChevron class="srow-chev" />

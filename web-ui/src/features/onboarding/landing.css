@@ -1,6 +1,6 @@
 /* First screen of an unregistered device. Only theme tokens (follows light/dark and the seasonal accents); logical properties (RTL-ready). */
 .landing {
-  min-block-size: var(--app-h, 100dvh);
+  block-size: var(--app-h, 100dvh); /* a fixed height, so overflow-y scrolls here: html and body never scroll, a min-height just grew past the screen and was cut off */
   overflow-x: clip;
   overflow-y: auto;
   display: flex;

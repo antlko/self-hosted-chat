@@ -1,3 +1,4 @@
+import type { ComponentChildren } from 'preact';
 import { useEffect, useRef, useState } from 'preact/hooks';
 import { t } from '../i18n';
 
@@ -10,13 +11,15 @@ export interface PinPadProps {
   disabled?: boolean;
   /** Focus the pad on mount so physical digit keys work at once (default true). */
   autoFocus?: boolean;
+  /** Put in the empty key left of the 0 (the lock screen's fingerprint / passkey key). */
+  extra?: ComponentChildren;
 }
 
 /**
  * Phone-style PIN entry: 3x4 keys, 6 dots, physical digits / Backspace / Enter (window-level, unless another control has the focus). The grid is `dir="ltr"` (keypads are not mirrored).
  * No vibration, no storage of the digits beyond this component's state.
  */
-export function PinPad({ onComplete, disabled, autoFocus = true }: PinPadProps) {
+export function PinPad({ onComplete, disabled, autoFocus = true, extra }: PinPadProps) {
   const [digits, setDigits] = useState('');
   const [busy, setBusy] = useState(false);
   const [shake, setShake] = useState(false);
@@ -104,7 +107,7 @@ export function PinPad({ onComplete, disabled, autoFocus = true }: PinPadProps) 
       <div class="pin-grid" dir="ltr">
         {KEYS.map((k, i) =>
           k === '' ? (
-            <span key={i} aria-hidden="true" />
+            extra ? <span key={i}>{extra}</span> : <span key={i} aria-hidden="true" />
           ) : k === '<' ? (
             <button key={i} type="button" class="pin-key pin-back" aria-label={t('pin.delete')} disabled={off || digits.length === 0} onClick={back}>
               <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">

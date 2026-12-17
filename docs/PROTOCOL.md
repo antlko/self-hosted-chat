@@ -361,6 +361,7 @@ v 1, ts, oldIk(65, a valid P-256 point), link(123), linkSig(64)         the link
 profile?  {name 1..200, avatar? (JPEG, <= 24000 chars)}                  no rev / avatarRev: the new device re-announces the profile (rev and avatarRev restart at 2)
 prefs     {lang, theme, calls.direct, calls.loud}  values [a-z0-9.-]{1,16}   a whitelist; nothing else travels
 contacts  <= 5000 {userId, deviceId (lower-case uuids), identityPub (65, valid point), trust, firstSeenAt, name? (<= 200), avatar?, profileTs?, linkTs?,
+                   app? (the announced app tag, 1..32 of [A-Za-z0-9._+-]), appBuild? (same charset), appAt? (int; only with app; added 2026-12-17, no version bump: an older new device ignores them, an older package has none; ADR-011),
                    prior? {deviceId, identityPub, until}, moved? {kind move|recovery, at, noticed?, wasVerified?}, pendingChange? {identityPub, deviceId, detectedAt}}
           trust is carried EXACTLY (verified | vouched | unverified | awaiting | rejected): the comparison code was confirmed on both phones by construction; any other value refuses the package
 chats     <= 5000, ACTIVE chats only {chatId, kind direct|group, name? (<= 200), role, createdAt, joinedSeq, serverLastSeq, cursor, readSeq, lastActivityTs, trustedUsers (<= 100 uuids)}

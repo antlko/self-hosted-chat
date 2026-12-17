@@ -138,12 +138,12 @@ describe('ProfileArt animation pausing (animated banner follows the wallpaper ru
   it('runs when nothing forbids it (control)', async () => {
     expect(await fx()).toBe('run');
   });
-  it('the still frame under reduced motion, low-effects mode and a hidden page; thumbnails never run', async () => {
+  it('the still frame under reduced motion and a hidden page (low-effects mode does not stop it); thumbnails never run', async () => {
     reduce = true;
     expect(await fx()).toBe('still');
     reduce = false;
     document.documentElement.setAttribute('data-lowfx', '');
-    expect(await fx()).toBe('still');
+    expect(await fx()).toBe('run');
     document.documentElement.removeAttribute('data-lowfx');
     hidden = true;
     expect(await fx()).toBe('still');

@@ -38,13 +38,13 @@ describe('watchFx', () => {
     expect(seen.at(-1)).toBe(true); // explicit on wins over reduce-motion
     document.documentElement.setAttribute('data-lowfx', '');
     window.dispatchEvent(new Event(ANIM_EVENT));
-    expect(seen.at(-1)).toBe(true); // ... and over low-effects mode
+    expect(seen.at(-1)).toBe(true);
     setAnimatePref(false);
     expect(seen.at(-1)).toBe(false);
     localStorage.removeItem('wp-animate');
     reduce = false;
     window.dispatchEvent(new Event(ANIM_EVENT));
-    expect(seen.at(-1)).toBe(false); // auto + lowfx
+    expect(seen.at(-1)).toBe(true); // auto + lowfx: low-effects mode only drops the glass blur, it does not still the animation
     document.documentElement.removeAttribute('data-lowfx');
     window.dispatchEvent(new Event(ANIM_EVENT));
     expect(seen.at(-1)).toBe(true);

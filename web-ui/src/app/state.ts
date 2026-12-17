@@ -324,6 +324,13 @@ export async function unlock(pass: string): Promise<void> {
   await startEngine();
 }
 
+/** Unlock with the enrolled passkey. Same follow-up as `unlock`: the chat list is merged and the engine is STARTED (sync, WebSocket, presence, outbox); without it the app shows chats but sends nothing. */
+export async function unlockWithPasskey(): Promise<void> {
+  await engine.unlockWithPasskey();
+  chats.value = mergeChats(chats.value, engine.listChats());
+  await startEngine();
+}
+
 /** After onboarding succeeds. */
 export async function onboarded(): Promise<void> {
   openedWith = { kind: 'none', value: '' }; // the setup/invite link is consumed: "Start over" must never reopen it

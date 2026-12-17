@@ -465,6 +465,10 @@ export class Engine {
     await this.load();
     await this.acquireRole();
   }
+  /** Why passkeySupport() said 'no' (empty otherwise). */
+  passkeyProbeReason(): string {
+    return this.session.passkeyProbeReason();
+  }
   /** 'yes' | 'no' | 'unknown' (try it): can a passkey with PRF be made here? */
   passkeySupport(): Promise<'yes' | 'no' | 'unknown'> {
     return this.session.passkeySupport();

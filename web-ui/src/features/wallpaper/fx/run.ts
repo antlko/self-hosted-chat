@@ -5,7 +5,6 @@
  * those conditions (media query, visibilitychange, IntersectionObserver, the switch) re-evaluates at once and cancels the pending frame.
  * `data-fx` on the overlay reads `run` / `still` (conditions) and `data-frames` / `data-ms` count drawn frames and their draw time (measurements).
  */
-import { lowFx } from '../../../app/lowfx';
 import { MESH, meshPixels, putPixels, animatePref } from '../mesh';
 import { watchFx } from './watch';
 import { FxLoop, realClock, type Clock, type FxConditions } from './loop';
@@ -75,11 +74,10 @@ export function mountFx(o: FxMountOpts): FxMount | null {
   o.overlay.dataset.fx = 'still';
   o.overlay.dataset.frames = '0'; // a canvas reused for another effect counts from zero
   o.overlay.dataset.ms = '0';
-  if (o.still) return { stop: () => undefined, loop, conditions: () => ({ reduced: true, lowfx: false, hidden: false, visible: false, pref: 'off' }) };
+  if (o.still) return { stop: () => undefined, loop, conditions: () => ({ reduced: true, hidden: false, visible: false, pref: 'off' }) };
 
   const cond = (): FxConditions => ({
     reduced: reduceQuery()?.matches ?? false,
-    lowfx: lowFx(),
     hidden: typeof document !== 'undefined' && document.hidden,
     visible: loop.running || typeof IntersectionObserver === 'undefined', // approximation: watchFx owns the observer
     pref: animatePref(),

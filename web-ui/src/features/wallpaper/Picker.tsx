@@ -9,7 +9,6 @@ import { WallpaperArt } from './Layer';
 import { processPhoto } from './image';
 import { animatePref, setAnimatePref } from './mesh';
 import { reducedMotion } from '../../ui/motion';
-import { lowFx } from '../../app/lowfx';
 import { animateAllowed } from './fx/loop';
 import { FX_PRESETS, MAX_DIM, NONE, STILL_PRESETS, isFxPreset, sameWallpaper, type Preset, type Wallpaper } from './model';
 import type { Loaded } from './store';
@@ -225,7 +224,7 @@ export function WallpaperPicker({ chatId }: { chatId: string }) {
         <label class="wp-check">
           <input
             type="checkbox"
-            checked={animateAllowed(animate, reducedMotion(), lowFx())}
+            checked={animateAllowed(animate, reducedMotion())}
             data-testid="wp-animate"
             onChange={(e) => {
               const on = (e.target as HTMLInputElement).checked;

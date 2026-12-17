@@ -29,7 +29,7 @@ import { ascii, b64, bytesToUuid, concat, hex, isUuid, newUuid, unb64, uuidToByt
 import { type LocalStore, del, put } from '../store/types';
 import { ERASE_AFTER, type LockMirror, type LockState, ZERO_LOCK_STATE, browserMirror, delayAfter, mergeLockStates, parseLockState } from './lockstate';
 import { type LockKind, PIN_LEN, pinProblem } from './pin';
-import { type WebAuthnApi, browserWebAuthn, createPrf, currentRpId, forget, getPrf, probeSupport } from './passkey';
+import { type WebAuthnApi, browserWebAuthn, createPrf, currentRpId, forget, getPrf, probeReason, probeSupport } from './passkey';
 
 export type { LockKind } from './pin';
 /** What the lock screen needs to know, readable while locked. */
@@ -740,6 +740,10 @@ export class Session {
     clearTimeout(this.held.timer);
     this.held.ldk.fill(0);
     this.held = undefined;
+  }
+
+  passkeyProbeReason(): string {
+    return probeReason();
   }
 
   async passkeySupport(): Promise<'yes' | 'no' | 'unknown'> {

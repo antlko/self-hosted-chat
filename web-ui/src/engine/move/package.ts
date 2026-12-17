@@ -11,7 +11,7 @@ import { ReceiverChain, MAX_SKIP, importEcdsaPublic, parseLink, verify } from '.
 import { type Bytes, concat, copy, ctEqual, readU32 } from '../../crypto/bytes';
 import { moveLinkSigInput } from '../../crypto/move';
 import { type ChatRecord, type ContactRecord, type MemberRecord, type StoreOp, type TrustLevel, put } from '../../store/types';
-import { isValidAvatar } from '../body';
+import { isValidAppString, isValidAvatar } from '../body';
 import type { Ctx } from '../ctx';
 import { recvLabel, recvPrefix } from '../keys';
 import { avatarKeyOf } from '../profsync';
@@ -40,6 +40,10 @@ export interface PkgContact {
   avatar?: string;
   profileTs?: number;
   linkTs?: number;
+  /** The app version this contact announced (ADR-011): optional, so an older package or app simply has none; the new device would otherwise show "unknown" for everybody until each contact announces again. */
+  app?: string;
+  appBuild?: string;
+  appAt?: number;
   prior?: { deviceId: string; identityPub: Uint8Array; until: number };
   moved?: { kind: 'move' | 'recovery'; at: number; noticed?: true; wasVerified?: true };
   pendingChange?: { identityPub: Uint8Array; deviceId: string; detectedAt: number };
@@ -143,6 +147,11 @@ export async function buildPackage(ctx: Ctx, o: BuildOptions, chains: PkgChain[]
     if (o.avatars && k.avatar) pc.avatar = k.avatar;
     if (k.profileTs !== undefined) pc.profileTs = k.profileTs;
     if (k.linkTs !== undefined) pc.linkTs = k.linkTs;
+    if (k.app !== undefined) {
+      pc.app = k.app;
+      if (k.appBuild !== undefined) pc.appBuild = k.appBuild;
+      if (k.appAt !== undefined) pc.appAt = k.appAt;
+    }
     if (k.prior) pc.prior = { deviceId: k.prior.deviceId, identityPub: k.prior.identityPub, until: k.prior.until };
     if (k.moved) pc.moved = { ...k.moved };
     if (k.pendingChange) pc.pendingChange = { identityPub: k.pendingChange.identityPub, deviceId: k.pendingChange.deviceId, detectedAt: k.pendingChange.detectedAt };
@@ -203,6 +212,9 @@ export function toJson(p: MovePackage): string {
       ...opt('avatar', k.avatar),
       ...opt('profileTs', k.profileTs),
       ...opt('linkTs', k.linkTs),
+      ...opt('app', k.app),
+      ...opt('appBuild', k.appBuild),
+      ...opt('appAt', k.appAt),
       ...(k.prior ? { prior: { deviceId: k.prior.deviceId, identityPub: b64(k.prior.identityPub), until: k.prior.until } } : {}),
       ...opt('moved', k.moved),
       ...(k.pendingChange ? { pendingChange: { identityPub: b64(k.pendingChange.identityPub), deviceId: k.pendingChange.deviceId, detectedAt: k.pendingChange.detectedAt } } : {}),
@@ -286,6 +298,9 @@ export function parseJson(text: string): MovePackage {
     const avatar = optional(k.avatar, (a) => (isValidAvatar(a) ? (a as string) : bad()));
     const profileTs = optional(k.profileTs, int);
     const linkTs = optional(k.linkTs, int);
+    const app = optional(k.app, (y) => (isValidAppString(y) ? y : bad()));
+    const appBuild = app !== undefined ? optional(k.appBuild, (y) => (isValidAppString(y) ? y : bad())) : undefined;
+    const appAt = app !== undefined ? optional(k.appAt, int) : undefined;
     return {
       userId,
       deviceId: uuid(k.deviceId),
@@ -296,6 +311,7 @@ export function parseJson(text: string): MovePackage {
       ...(avatar !== undefined ? { avatar } : {}),
       ...(profileTs !== undefined ? { profileTs } : {}),
       ...(linkTs !== undefined ? { linkTs } : {}),
+      ...(app !== undefined ? { app, ...(appBuild !== undefined ? { appBuild } : {}), ...(appAt !== undefined ? { appAt } : {}) } : {}),
       ...(prior ? { prior } : {}),
       ...(moved ? { moved } : {}),
       ...(pendingChange ? { pendingChange } : {}),
@@ -541,6 +557,7 @@ export async function applyPackage(ctx: Ctx, p: MovePackage): Promise<{ chatIds:
       ...(k.avatar ? { avatar: k.avatar, avatarKey: avatarKeyOf(k.avatar) } : {}),
       ...(k.profileTs !== undefined ? { profileTs: k.profileTs } : {}),
       ...(k.linkTs !== undefined ? { linkTs: k.linkTs } : {}),
+      ...(k.app !== undefined ? { app: k.app, ...(k.appBuild !== undefined ? { appBuild: k.appBuild } : {}), ...(k.appAt !== undefined ? { appAt: k.appAt } : {}) } : {}),
       ...(k.prior ? { prior: k.prior } : {}),
       ...(k.moved ? { moved: k.moved } : {}),
       ...(k.pendingChange ? { pendingChange: k.pendingChange } : {}),

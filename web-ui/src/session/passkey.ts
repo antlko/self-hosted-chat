@@ -151,17 +151,23 @@ export async function forget(rpId: string, credId: Uint8Array): Promise<void> {
   }
 }
 
+/** Why the last probe said what it said (shown next to the disabled row, so a report names the reason without a console). */
+let probeWhy = '';
+export const probeReason = (): string => probeWhy;
+
 /** 'yes' = platform authenticator + PRF reported; 'no' = certainly not; 'unknown' = UV authenticator exists, PRF cannot be probed (try it). */
 export async function probeSupport(api: WebAuthnApi | undefined): Promise<'yes' | 'no' | 'unknown'> {
-  if (!api || !currentRpId()) return 'no';
+  probeWhy = '';
+  if (!api) return (probeWhy = 'no WebAuthn'), 'no';
+  if (!currentRpId()) return (probeWhy = 'no secure origin'), 'no';
   const PKC = (globalThis as { PublicKeyCredential?: { isUserVerifyingPlatformAuthenticatorAvailable?: () => Promise<boolean>; getClientCapabilities?: () => Promise<Record<string, boolean>> } }).PublicKeyCredential;
-  if (!PKC) return 'no';
+  if (!PKC) return (probeWhy = 'no PublicKeyCredential'), 'no';
   try {
-    if (typeof PKC.isUserVerifyingPlatformAuthenticatorAvailable === 'function' && !(await PKC.isUserVerifyingPlatformAuthenticatorAvailable())) return 'no';
+    if (typeof PKC.isUserVerifyingPlatformAuthenticatorAvailable === 'function' && !(await PKC.isUserVerifyingPlatformAuthenticatorAvailable())) return (probeWhy = 'no platform authenticator with user verification'), 'no';
     if (typeof PKC.getClientCapabilities === 'function') {
       const prf = (await PKC.getClientCapabilities())['extension:prf'];
       if (prf === true) return 'yes';
-      if (prf === false) return 'no';
+      if (prf === false) return (probeWhy = 'the browser reports no PRF support'), 'no';
     }
   } catch {
     /* fall through */

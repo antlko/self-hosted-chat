@@ -68,7 +68,15 @@ export function App() {
       return (
         <main class="onboard">
           <div class="card">
-            {bootError.value && <p class="muted move-link" dir="ltr" role="alert">{bootError.value}</p>}
+            {/* no IndexedDB (Safari Lockdown Mode, a private window): say how to fix it instead of an error code */}
+            {bootError.value.includes('IndexedDB') ? (
+              <>
+                <h1 class="big-msg">{t('boot.noStore.title')}</h1>
+                <p role="alert">{t('boot.noStore.body')}</p>
+              </>
+            ) : (
+              bootError.value && <p class="muted move-link" dir="ltr" role="alert">{bootError.value}</p>
+            )}
             <button type="button" class="btn primary" onClick={() => location.reload()}>↻</button>
           </div>
         </main>
