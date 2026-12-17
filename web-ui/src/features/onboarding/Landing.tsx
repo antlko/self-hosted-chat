@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'preact/hooks';
-import { chooseLang } from '../../app/prefs';
+import { chooseLang, chooseTheme, theme, themeKind } from '../../app/prefs';
 import { LANGS, currentLang, t } from '../../i18n';
 import { LANG_LABELS } from './LangPicker';
 import { REPO_URL, SELFHOST_URL } from './links';
@@ -148,6 +148,34 @@ export function PhoneShowcase() {
   );
 }
 
+const Sun = () => (
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <circle cx="12" cy="12" r="4" />
+    <path d="M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4" />
+  </svg>
+);
+const Moon = () => (
+  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">
+    <path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z" />
+  </svg>
+);
+
+/** Light / dark switch of this page (and of the app after it: the choice is the same saved theme). With "system" the OS decides which one shows as pressed. */
+export function ThemeSwitch() {
+  const k = themeKind(theme.value);
+  const dark = k === 'system' ? typeof matchMedia === 'function' && matchMedia('(prefers-color-scheme: dark)').matches : k === 'dark';
+  return (
+    <div class="lp-lang lp-theme" role="group">
+      <button type="button" aria-pressed={!dark} aria-label={t('settings.theme.light')} title={t('settings.theme.light')} onClick={() => chooseTheme('light')}>
+        <Sun />
+      </button>
+      <button type="button" aria-pressed={dark} aria-label={t('settings.theme.dark')} title={t('settings.theme.dark')} onClick={() => chooseTheme('dark')}>
+        <Moon />
+      </button>
+    </div>
+  );
+}
+
 /** Language switch: the three names are written in their own language, so they read the same whatever is active. */
 export function LangSwitch() {
   const cur = currentLang();
@@ -183,7 +211,10 @@ export function Landing({ onStart, busy, err, onRestore, onMove, registered = fa
           <img src="/icons/icon-192.png" alt="" width="32" height="32" decoding="async" />
           {t('app.name')}
         </span>
-        <LangSwitch />
+        <div class="lp-tools">
+          <ThemeSwitch />
+          <LangSwitch />
+        </div>
       </header>
       <section class="lp-hero">
         <div class="lp-copy">

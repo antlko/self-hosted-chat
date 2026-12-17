@@ -53,6 +53,16 @@
   color: var(--text);
   box-shadow: var(--elev-1);
 }
+.lp-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.lp-theme button {
+  min-inline-size: 40px;
+  display: grid;
+  place-items: center;
+}
 .lp-hero {
   flex: 1;
   display: grid;

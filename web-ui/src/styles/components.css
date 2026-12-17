@@ -249,7 +249,6 @@ h4.section .hint {
 }
 /* a hint at the right end of a row opens towards the left: anchored to its start it ran off the card and the screen */
 .srow .hint-tip,
-.srow .hint-tip,
 .srow-wrap .hint-tip,
 .switch-wrap .hint-tip {
   inset-inline-start: auto;
