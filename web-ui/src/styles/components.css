@@ -480,6 +480,12 @@ h4.section .hint {
   content-visibility: auto;
   contain-intrinsic-size: auto 56px;
 }
+/* Rows with photos / video notes: their height is known from the start (aspect-ratio on the bubble), but an unrendered row is estimated at 56px,
+   so scrolling up through a photo-heavy history grew every row by hundreds of px as it was drawn. Safari has no scroll anchoring, so the list
+   jumped. Such rows are always laid out (the images are decoded async; layout of a fixed-size box is cheap). */
+.vl-row:has(.pb, .vn-disc) {
+  content-visibility: visible;
+}
 .vl-row.vl-hdr {
   content-visibility: visible;
   overflow-anchor: none;
