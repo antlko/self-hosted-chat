@@ -28,6 +28,7 @@ import { fs } from '../chats/foldersStrings';
 import { PresenceToggle } from './PresenceToggle';
 import { settingsItems } from './slots';
 import { Group, Row, Segmented, Tile } from './ui';
+import { MermaidModeRow } from '../article/MermaidModeRow';
 import { ss } from './strings';
 import { th } from '../themes/strings';
 import { pb } from '../profilebg/strings';
@@ -279,6 +280,7 @@ export function Settings() {
         </Group>
         <Group head={ss('chats')} i={2}>
           <Row icon={IconFolder} tone="orange" chevron label={fs('open')} onClick={() => navigate('/folders')} />
+          <MermaidModeRow />
         </Group>
         <Group head={ss('privacy')} i={3}>
           <AppLock />

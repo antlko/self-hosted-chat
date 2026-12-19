@@ -57,7 +57,7 @@ export const noteOutsideTap = (): void => {
 
 /**
  * Props for the bubble element: single tap (touch, pen), right-click, Menu key / Enter / Space on the focused bubble open the menu;
- * a long touch press starts selection mode; a swipe to the right replies. A plain left click with a mouse does nothing.
+ * a long touch press starts selection mode (on a round video it opens the menu, which has Select); a swipe to the right replies. A plain left click with a mouse does nothing.
  */
 export function useBubbleGestures(msg: MessageView, enabled: boolean) {
   const st = useRef<{ timer?: ReturnType<typeof setTimeout>; x: number; y: number; fired: boolean; swipe: boolean; dx: number; pt: string }>({ x: 0, y: 0, fired: false, swipe: false, dx: 0, pt: '' });
@@ -99,10 +99,15 @@ export function useBubbleGestures(msg: MessageView, enabled: boolean) {
       st.current.dx = 0;
       st.current.x = e.clientX;
       st.current.y = e.clientY;
+      const el = e.currentTarget as HTMLElement;
+      // a round video fills its bubble with a play button, so a tap never reaches the menu: a long press there opens the menu (reactions, Select, ...) instead of selection mode
+      const onVnote = !!(e.target as HTMLElement).closest?.('.vn');
       st.current.timer = setTimeout(() => {
         st.current.fired = true;
         navigator.vibrate?.(12);
-        startSelect(msg, true);
+        if (onVnote && el.isConnected) {
+          openMenu(msg, { x: st.current.x, y: st.current.y }, el, false, true);
+        } else startSelect(msg, true);
       }, LONG_PRESS_MS);
     },
     /** Touch / pen: keep the composer focused (a tabindex'ed bubble would take focus and close the on-screen keyboard). */

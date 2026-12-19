@@ -4,7 +4,7 @@ import type { ArticleBody, MessageView } from '../../engine';
 import { IconMore } from '../../ui/Icons';
 import { cs } from '../cards/ui/strings';
 import { useCards } from '../cards/ui/use';
-import { type Block, blockChars, parseMarkdown } from './md/parse';
+import { type Block, blockChars, parseMarkdown, plainOf } from './md/parse';
 import { Markdown } from './md/render';
 
 const PREVIEW_SRC = 4096;
@@ -55,7 +55,14 @@ export function ArticleBubble({ msg }: { msg: MessageView }) {
   const v = useCards(msg.chatId)?.article(msg) ?? null;
   // the author's newest edit (feature state) replaces the sent text
   const b = sent && sent.t === 'article' ? { ...sent, title: v?.title ?? sent.title, md: v?.md ?? sent.md } : null;
-  const pv = useMemo(() => (b ? previewBlocks(b.md) : null), [b?.md ?? '']);
+  const pv = useMemo(() => {
+    if (!b) return null;
+    const p = previewBlocks(b.md);
+    // the title is shown above: a leading heading with the same text would repeat it
+    const h = p.blocks?.[0];
+    if (p.blocks && h && h.t === 'h' && plainOf(h.c).trim() === b.title.trim()) return { ...p, blocks: p.blocks.slice(1) };
+    return p;
+  }, [b?.md ?? '', b?.title ?? '']);
   if (!b || !pv) return <span class="muted-text">{cs('article')}</span>;
   const read = () => void openReader(b.title, b.md, `${msg.chatId}:${msg.senderUserId}:${msg.clientMsgId}:${v?.edited ? hashOf(b.md) : ''}`);
   const edit = () => void import('./ArticleEditor').then((m) => m.openArticleEditor(msg.chatId, b.title, { msg, md: b.md }));

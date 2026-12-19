@@ -12,7 +12,7 @@ import { ReactionPicker } from './ReactionPicker';
 import { closeMenu } from './actions';
 import { MessageMenuHost } from './menuHost';
 import { closePicker, openPicker, picker, reactionSig } from './reactions';
-import { clearSelection, startSelect } from './selection';
+import { clearSelection, selection, startSelect } from './selection';
 
 const HEART = '❤️';
 const view = (over: Partial<MessageView> = {}): MessageView =>
@@ -119,6 +119,31 @@ describe('chips', () => {
     setReaction.mockResolvedValueOnce('not-sent' as never);
     fireEvent.click(container.querySelector('.rx-chip')!);
     await waitFor(() => expect(toasts.value.length).toBe(1));
+  });
+});
+
+describe('round video on a touch screen', () => {
+  it('a long press on the disc opens the menu with the reaction row (not selection mode); a long press elsewhere still selects', async () => {
+    vi.useFakeTimers();
+    try {
+      const { container } = mount(view({ kind: 'vnote' }));
+      const bubble = container.querySelector<HTMLElement>('.bubble')!;
+      const disc = document.createElement('div');
+      disc.className = 'vn';
+      bubble.appendChild(disc); // the lazy VnoteBubble is not loaded here: only the marker class matters
+      fireEvent.pointerDown(disc, { pointerType: 'touch', button: 0, clientX: 10, clientY: 10 });
+      act(() => void vi.advanceTimersByTime(600));
+      expect(screen.getByRole('group', { name: 'Reactions' })).not.toBeNull();
+      fireEvent.pointerUp(disc, { pointerType: 'touch' });
+      fireEvent.click(screen.getByRole('menuitemcheckbox', { name: 'React with 👍' }));
+      expect(setReaction).toHaveBeenLastCalledWith('c', 'cm1', '👍');
+      expect(selection.value).toBeNull();
+      fireEvent.pointerDown(bubble, { pointerType: 'touch', button: 0, clientX: 10, clientY: 10 });
+      act(() => void vi.advanceTimersByTime(600));
+      expect(selection.value?.items.size).toBe(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

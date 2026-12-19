@@ -8,8 +8,8 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
 import { build, type Plugin, type ResolvedConfig } from 'vite';
 
-/** Large optional payloads stay lazy (cached on first use): the WASM opus fallback decoder. */
-const HEAVY = /opus/i;
+/** Large optional payloads stay lazy (cached on first use): the WASM opus fallback decoder and the mermaid diagram library (ADR-017). */
+const HEAVY = /opus|mermaid/i;
 
 /** Lazy chunks, their CSS and the self-hosted fonts (woff2, ADR-014) join the precache. */
 export const PRECACHE_LAZY = /\.(js|css|woff2)$/;
@@ -20,10 +20,38 @@ interface ChunkLike {
   type: 'chunk';
   fileName: string;
   imports: string[];
+  dynamicImports?: string[];
+  moduleIds?: string[];
+}
+
+/**
+ * Chunks that exist only for the mermaid library (ADR-017): it splits into dozens of generically named chunks (`dist-*`, `layout-*`...), so a
+ * file-name test cannot find them. Heavy = everything reachable from a chunk that holds a mermaid module, minus everything the app reaches from index.html
+ * without going through such a chunk (shared code stays precached).
+ */
+export function mermaidChunks(html: string, chunks: Record<string, ChunkLike>): Set<string> {
+  const isRoot = (c: ChunkLike): boolean => (c.moduleIds ?? []).some((m) => /[\\/]node_modules[\\/](mermaid|@mermaid-js)[\\/]/.test(m));
+  const roots = Object.keys(chunks).filter((k) => isRoot(chunks[k]!));
+  const walk = (from: string[], stop: Set<string>): Set<string> => {
+    const seen = new Set<string>();
+    const go = (f: string): void => {
+      if (seen.has(f) || stop.has(f) || !chunks[f]) return;
+      seen.add(f);
+      for (const i of [...chunks[f]!.imports, ...(chunks[f]!.dynamicImports ?? [])]) go(i);
+    };
+    from.forEach(go);
+    return seen;
+  };
+  const rootSet = new Set(roots);
+  const entries = [...html.matchAll(/(?:src|href)="\/(assets\/[^"]+)"/g)].map((m) => m[1]!);
+  // what the app itself reaches (the mermaid chunks import shared code back from the entry: that must not turn into "heavy")
+  const app = walk(entries, rootSet);
+  const heavy = walk(roots, app);
+  return heavy;
 }
 
 /** Everything the first paint needs: index.html's references plus the static import closure of its scripts. */
-export function collectPrecache(html: string, chunks: Record<string, ChunkLike>, extra: readonly string[], lazy: readonly string[] = []): string[] {
+export function collectPrecache(html: string, chunks: Record<string, ChunkLike>, extra: readonly string[], lazy: readonly string[] = [], heavy: ReadonlySet<string> = new Set()): string[] {
   const seen = new Set<string>();
   const add = (f: string): void => {
     if (seen.has(f)) return;
@@ -32,7 +60,7 @@ export function collectPrecache(html: string, chunks: Record<string, ChunkLike>,
   };
   for (const m of html.matchAll(/(?:src|href)="\/(assets\/[^"]+)"/g)) add(m[1]!);
   // lazy screens are precached too (small): Settings, New chat, calls... must open offline on the first offline session
-  for (const f of lazy) if (!HEAVY.test(f)) add(f);
+  for (const f of lazy) if (!HEAVY.test(f) && !heavy.has(f)) add(f);
   return ['/', ...[...seen].sort().map((f) => '/' + f), ...extra];
 }
 
@@ -87,11 +115,11 @@ export function swPlugin(): Plugin {
       const html = bundle['index.html'];
       const src = html && html.type === 'asset' ? String(html.source) : '';
       const chunks: Record<string, ChunkLike> = {};
-      for (const [k, v] of Object.entries(bundle)) if (v.type === 'chunk') chunks[k] = { type: 'chunk', fileName: v.fileName, imports: v.imports };
+      for (const [k, v] of Object.entries(bundle)) if (v.type === 'chunk') chunks[k] = { type: 'chunk', fileName: v.fileName, imports: v.imports, dynamicImports: v.dynamicImports, moduleIds: v.moduleIds };
       const extra = STATIC_PRECACHE.filter((p) => existsSync(join(cfg.publicDir, p)));
       if (!src) throw new Error('chat-sw: index.html missing from the bundle');
       const lazy = Object.keys(bundle).filter((k) => k.startsWith('assets/') && PRECACHE_LAZY.test(k));
-      list = collectPrecache(src, chunks, extra, lazy);
+      list = collectPrecache(src, chunks, extra, lazy, mermaidChunks(src, chunks));
       id = buildId(list, src);
       this.emitFile({ type: 'asset', fileName: 'version.json', source: JSON.stringify({ build: app, version }) });
       },

@@ -47,14 +47,14 @@ describe('Session keys and app-lock', () => {
     // a blob wrapped with fewer iterations than the policy minimum is rejected (downgrade guard)
     const weak = await open(new MemoryStore(), { lockIterations: 1000 });
     await weak.createKeys();
-    await weak.enableAppLock('pw');
+    await weak.enableAppLock('pw pw pw pw pw pw');
     const weakDev = (await (weak as unknown as { store: MemoryStore }).store.getMeta<{ ldkLock: Uint8Array }>('device'))!;
     expect(iters(weakDev.ldkLock)).toBe(1000);
     const strict = await open((weak as unknown as { store: MemoryStore }).store, { minIterations: 600_000 });
     expect(strict.state).toBe('unregistered'); // not registered yet; lock state still enforced below
-    await expect(strict.unlock('pw')).rejects.toMatchObject({ code: 'WRONG_PASSPHRASE' });
+    await expect(strict.unlock('pw pw pw pw pw pw')).rejects.toMatchObject({ code: 'WRONG_PASSPHRASE' });
     const lenient = await open((weak as unknown as { store: MemoryStore }).store, { minIterations: 1000 });
-    await lenient.unlock('pw');
+    await lenient.unlock('pw pw pw pw pw pw');
 
     // disabling restores the device-key wrapping
     await s.disableAppLock('hunter2 hunter2');

@@ -8,7 +8,7 @@ Orchestrator rulings are in section 9.
 - **Redis:** no. Single process, in-memory hub (userId -> conns). Multi-instance unsupported in v1.
 - **TLS:** bundled Caddy container (auto HTTPS, reverse proxy to app:8080). Secure context is mandatory (WebCrypto, SW, getUserMedia). Alternative: own proxy in front, Caddy removed.
 - **TURN:** `coturn/coturn`, `network_mode: host`, `use-auth-secret`, 3478 + TLS 5349, certs from Caddy mounted read-only; deny private ranges (`denied-peer-ip`).
-- **Frontend:** Preact + @preact/signals + TypeScript + Vite; plain CSS custom properties; tiny history-API router. Lazy chunks: sqlite worker, QR scanner (jsQR), calls, media editor.
+- **Frontend:** Preact + @preact/signals + TypeScript + Vite; plain CSS custom properties; tiny history-API router. Lazy chunks: sqlite worker, QR scanner (jsQR), calls, media editor, mermaid (diagrams in articles, ADR-017; split into many on-demand chunks, never precached).
 - **Embedding:** Vite builds `web-ui/dist`; Docker copies to `backend/internal/webui/dist`; `//go:embed all:dist`. `/api/*` and `/ws` to API; files served, else index.html. Hashed `/assets/*` immutable 1y; `index.html`/`sw.js` no-cache; precompressed .br/.gz. Dev: `-tags dev` proxies Vite.
 - **Repo layout (moneyfly-like):**
 ```
@@ -43,7 +43,7 @@ Primitives: ECDSA P-256/SHA-256 (IEEE P1363 r||s, 64 B); ECDH P-256 deriveBits 2
 
 **Safety number:** `SHA-512("sn-v1"||min(fpA,fpB)||max(fpA,fpB))`, first 30 B, each 5 B -> decimal mod 1e10 -> 12 groups of 5 digits; QR compare. Invite-paired chats auto "Verified". IK change of contact -> blocking banner, nothing sent until accepted.
 
-**At rest:** random 32 B LDK encrypts local SQLite + raw-byte secrets (CK, skipped MKs); LDK wrapped by non-extractable AES-GCM device key in IndexedDB (defence in depth only). Optional app-lock passphrase: PBKDF2-SHA256 600k iter, salt 16, wraps LDK; an optional local-only passkey (WebAuthn PRF) wraps the same LDK a second time (PROTOCOL.md 10.1, SECURITY.md). IK/SPK privates non-extractable. `navigator.storage.persist()` after onboarding.
+**At rest:** random 32 B LDK encrypts local SQLite + raw-byte secrets (CK, skipped MKs); LDK wrapped by non-extractable AES-GCM device key in IndexedDB (defence in depth only). Optional app-lock passphrase (PBKDF2-SHA256 600k iter; a 6-digit PIN uses 1,000,000), salt 16, wraps LDK; an optional local-only passkey (WebAuthn PRF, passphrase lock only, not PIN) wraps the same LDK a second time (PROTOCOL.md 10.1, SECURITY.md). IK/SPK privates non-extractable. `navigator.storage.persist()` after onboarding.
 
 **Server sees:** account ids, device pubkeys, membership graph, timestamps, padded sizes, media sizes, delivered/read cursors, connection times, IPs (not logged by default), push endpoints (opt-in), TURN usage. Never: plaintext, names, titles, keys.
 

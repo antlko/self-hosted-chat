@@ -7,9 +7,10 @@ import type { WebAuthnApi } from './passkey';
 import { randomBytes } from '../crypto';
 import { hmac } from '../crypto/primitives';
 
-const PIN = '482915';
-const PIN2 = '135792';
-const BAD = '482916';
+// passkeys are allowed only with a passphrase lock (the name PIN is kept for the lock secret used by the fixtures)
+const PIN = 'a long enough passphrase';
+const PIN2 = 'another long passphrase';
+const BAD = 'a long enough passphrasX';
 const SECRET = new Uint8Array(32).fill(7);
 const HOST = 'chat.example.org';
 
@@ -65,7 +66,7 @@ async function setup(wa = fake()) {
   const open = () => Session.open(store, { origin: 'http://x', lockIterations: 1000, minIterations: 1000, pinIterations: 1000, lockMirror: mirror, now: () => clock.t, webauthn: wa });
   const s = await open();
   await s.createKeys();
-  await s.enableAppLock(PIN, { kind: 'pin' });
+  await s.enableAppLock(PIN, { kind: 'passphrase' });
   return { s, wa, store, open };
 }
 const failures = async (s: Session) => (await s.lockStatus()).failures;
@@ -248,12 +249,35 @@ describe('passkey support probe', () => {
   });
 });
 
+describe('passkey needs a passphrase lock', () => {
+  it('refuses to enrol under a PIN lock, before any secret check or authenticator call', async () => {
+    const { s, wa } = await setup();
+    await s.changeAppLock(PIN, '482915', 'pin');
+    const before = await failures(s);
+    await expect(s.beginPasskeyEnroll('482915')).rejects.toMatchObject({ code: 'BAD_ARGUMENT', data: { reason: 'needs-passphrase' } });
+    await expect(s.beginPasskeyEnroll('000000')).rejects.toMatchObject({ data: { reason: 'needs-passphrase' } });
+    expect(await failures(s)).toBe(before);
+    expect(wa.creates).toBe(0);
+    expect(s.appLockPasskey).toBe(false);
+  });
+  it('a passkey enrolled before switching to a PIN keeps unlocking and can be removed', async () => {
+    const { s } = await setup();
+    await enroll(s);
+    await s.changeAppLock(PIN, '482915', 'pin');
+    expect(s.appLockPasskey).toBe(true);
+    s.lock();
+    await s.unlockWithPasskey();
+    await s.removePasskey();
+    expect(s.appLockPasskey).toBe(false);
+  });
+});
+
 describe('passkey and the lock secret', () => {
   it('changing the secret or switching kind keeps the passkey (and still needs the secret)', async () => {
     const { s, store } = await setup();
     await enroll(s);
     const before = (await store.getMeta<{ ldkPasskey: { blob: Uint8Array } }>('device'))!.ldkPasskey.blob;
-    expect(await code(s.changeAppLock(BAD, PIN2, 'pin'))).toBe('WRONG_PASSPHRASE');
+    expect(await code(s.changeAppLock(BAD, PIN2, 'passphrase'))).toBe('WRONG_PASSPHRASE');
     await s.changeAppLock(PIN, 'a long passphrase here', 'passphrase');
     expect(s.appLockPasskey).toBe(true);
     expect((await store.getMeta<{ ldkPasskey: { blob: Uint8Array } }>('device'))!.ldkPasskey.blob).toEqual(before);

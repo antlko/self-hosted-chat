@@ -29,6 +29,7 @@ import { ascii, b64, bytesToUuid, concat, hex, isUuid, newUuid, unb64, uuidToByt
 import { type LocalStore, del, put } from '../store/types';
 import { ERASE_AFTER, type LockMirror, type LockState, ZERO_LOCK_STATE, browserMirror, delayAfter, mergeLockStates, parseLockState } from './lockstate';
 import { type LockKind, PIN_LEN, pinProblem } from './pin';
+import { PASS_MIN_LEN, passphraseProblem } from './passphrase';
 import { type WebAuthnApi, browserWebAuthn, createPrf, currentRpId, forget, getPrf, probeReason, probeSupport } from './passkey';
 
 export type { LockKind } from './pin';
@@ -654,6 +655,9 @@ export class Session {
     if (kind === 'pin') {
       const p = pinProblem(secret);
       if (p) throw new EngineError('BAD_ARGUMENT', p === 'trivial' ? 'PIN too easy to guess' : `PIN must be ${PIN_LEN} digits`, { reason: p });
+    } else {
+      const p = passphraseProblem(secret);
+      if (p) throw new EngineError('BAD_ARGUMENT', p === 'short' ? `passphrase must have at least ${PASS_MIN_LEN} characters` : 'passphrase too easy to guess', { reason: `pass-${p}` });
     }
   }
 
@@ -756,6 +760,7 @@ export class Session {
     this.wipeHeld();
     const r = this.need();
     if (!r.ldkLock) throw new EngineError('BAD_ARGUMENT', 'app-lock is not enabled');
+    if (this.lockKind === 'pin') throw new EngineError('BAD_ARGUMENT', 'a passkey needs a passphrase lock, not a PIN', { reason: 'needs-passphrase' });
     this.webauthn();
     if (r.ldkPasskey && r.ldkPasskey.rpId !== currentRpId()) throw new EngineError('PASSKEY_UNSUPPORTED', 'passkey belongs to another origin; remove it first');
     const ldk = await this.verify(secret);

@@ -206,7 +206,7 @@ describe('group photo sealed at rest', () => {
       const raw = kind === 'memory' ? new MemoryStore() : await openIdbStore('gphoto-atrest', factory, IDBKeyRange);
       const be = new FakeBackend();
       const e = await Engine.create({ store: raw as MemoryStore, baseUrl: 'http://fake', origin: 'http://fake', fetch: be.fetch, webSocket: be.webSocket, env: new ManualEnv(), storage: null, allowUnlockedSingleTab: true, ackDebounceMs: 5, lockIterations: 1000, minIterations: 1000 });
-      await e.onboard({ setupToken: 't', displayName: 'Me', appLock: { passphrase: 'pw' } });
+      await e.onboard({ setupToken: 't', displayName: 'Me', appLock: { passphrase: 'pw pw pw pw pw pw' } });
       const chatId = await e.createChat('group', 'G');
       await e.start();
       await until('online', () => e.connectionState === 'connected');
@@ -216,7 +216,7 @@ describe('group photo sealed at rest', () => {
       expect(leaks(await dump(), M)).toBe(false);
       expect(leaks(await dump(), 'MARKER-GPHOTO-5521')).toBe(false);
       await e.lock();
-      await e.unlock('pw');
+      await e.unlock('pw pw pw pw pw pw');
       expect(e.getChat(chatId)!.avatar).toBe(M);
       expect(e.getChat(chatId)!.avatarKey).toBeTruthy();
       await e.stop();

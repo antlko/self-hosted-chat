@@ -1,7 +1,8 @@
 /* Articles (ADR-015): bubble preview, reader overlay, editor overlay, and the Markdown elements (.md-*). Logical properties; RTL-safe. */
 .ab {
-  inline-size: min(340px, 76vw);
-  min-inline-size: 220px;
+  inline-size: min(340px, 100%);
+  max-inline-size: 100%;
+  min-inline-size: 0;
 }
 .ab-head {
   display: flex;
@@ -54,6 +55,13 @@
 .ab-prev.cut {
   -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent);
   mask-image: linear-gradient(to bottom, #000 calc(100% - 56px), transparent);
+}
+.ab-prev .md-copy {
+  display: none;
+}
+.ab-prev .md-pre pre {
+  overflow-x: hidden;
+  padding-block-start: 10px;
 }
 .ab-prev .md-h {
   font-size: 15px;
@@ -180,6 +188,10 @@ h4.md-h {
 @media (hover: none) {
   .md-copy {
     opacity: 1;
+  }
+  /* the always-visible button must not cover the first line of code */
+  .md-pre pre {
+    padding-block-start: 34px;
   }
 }
 .md-raw {

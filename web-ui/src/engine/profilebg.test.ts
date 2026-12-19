@@ -136,7 +136,7 @@ describe('profile body with bg', () => {
 async function bootRx(store = new MemoryStore()) {
   const be = new FakeBackend();
   const e = await Engine.create({ store, baseUrl: 'http://fake', origin: 'http://fake', fetch: be.fetch, webSocket: be.webSocket, env: new ManualEnv(), storage: null, allowUnlockedSingleTab: true, ackDebounceMs: 5, lockIterations: 1000, minIterations: 1000 });
-  await e.onboard({ setupToken: 't', displayName: 'Me', appLock: { passphrase: 'pw' } });
+  await e.onboard({ setupToken: 't', displayName: 'Me', appLock: { passphrase: 'pw pw pw pw pw pw' } });
   const chatId = await e.createChat('group', 'G');
   await e.start();
   await until('online', () => e.connectionState === 'connected');
@@ -182,7 +182,7 @@ describe('receiving a profile background', () => {
     // sealed at rest: the id is not readable in the store; it comes back after a lock / unlock
     expect(leaks(raw.snapshot(), 'fx-embers')).toBe(false);
     await e.lock();
-    await e.unlock('pw');
+    await e.unlock('pw pw pw pw pw pw');
     expect(e.contactBackground(ann.userId)).toBe('fx-embers');
     await e.logoutAndWipe();
     expect(await raw.listContacts()).toEqual([]);
@@ -378,7 +378,7 @@ describe('sending my profile background', () => {
     await ctxOf(e).chatsvc.adoptKey(peer.userId, peer.deviceId, ik.publicRaw, { keepTrust: false });
     expect(e.contactBackground(peer.userId)).toBe('c-orchid');
     await e.lock();
-    await e.unlock('pw');
+    await e.unlock('pw pw pw pw pw pw');
     expect(e.contactBackground(peer.userId)).toBe('c-orchid');
     await e.stop();
   });

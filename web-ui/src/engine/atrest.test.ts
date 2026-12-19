@@ -17,7 +17,7 @@ const MARKERS = ['MARKER-TEXT-7731', 'MARKER-DRAFT-7731', 'MARKER-NAME-7731', 'M
 async function scenario(raw: LocalStore, be: FakeBackend) {
   const mk = () => Engine.create({ store: raw, baseUrl: 'http://fake', origin: 'http://fake', fetch: be.fetch, webSocket: be.webSocket, env: new ManualEnv(), storage: null, allowUnlockedSingleTab: true, lockIterations: 1000, minIterations: 1000, ackDebounceMs: 5 });
   const e = await mk();
-  await e.onboard({ setupToken: 't', displayName: 'MARKER-NAME-7731', appLock: { passphrase: 'pw' } });
+  await e.onboard({ setupToken: 't', displayName: 'MARKER-NAME-7731', appLock: { passphrase: 'pw pw pw pw pw pw' } });
   const chatId = await e.createChat('group', 'MARKER-GROUP-7731');
   await e.start();
   for (let i = 0; i < 500 && e.connectionState !== 'connected'; i++) await new Promise((r) => setTimeout(r, 10));
@@ -71,7 +71,7 @@ describe('encryption at rest (field-level, LDK-derived subkey)', () => {
     await expect(ctx.store.listOutbox()).resolves.toBeDefined(); // metadata still readable...
     await expect(ctx.store.getSetting('profile')).rejects.toBeDefined(); // ...sealed fields are not, without the LDK
     await expect(e.unlock('nope')).rejects.toMatchObject({ code: 'WRONG_PASSPHRASE' });
-    await e.unlock('pw');
+    await e.unlock('pw pw pw pw pw pw');
     expect(e.listChats().map((c) => c.chatId)).toEqual([chatId]);
     expect(e.getChat(chatId)!.draft).toBe('MARKER-DRAFT-7731');
     // swapping a sealed field between records fails authentication (AAD = table + primary key)

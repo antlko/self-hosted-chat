@@ -43,7 +43,7 @@ export function AskLock({ children }: { children: ComponentChildren }) {
           </>
         )}
         {mode === 'pin' && <PinSetup onDone={save('pin')} onFail={fail} />}
-        {mode === 'pass' && <PassSecret label={t('lock.new')} placeholder={t('lock.new')} autocomplete="new-password" autofocus submitLabel={t('common.save')} onSubmit={save('passphrase')} onFail={fail} />}
+        {mode === 'pass' && <PassSecret label={t('lock.new')} placeholder={t('lock.new')} autocomplete="new-password" hint autofocus submitLabel={t('common.save')} onSubmit={save('passphrase')} onFail={fail} />}
         {mode !== 'choose' && (
           <button type="button" class="btn text" onClick={() => setMode('choose')}>
             {t('common.cancel')}

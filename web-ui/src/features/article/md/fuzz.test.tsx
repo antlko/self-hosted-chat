@@ -164,7 +164,9 @@ describe('source rules', () => {
     for (const f of roots.flatMap(files)) {
       const src = readFileSync(f, 'utf8');
       expect(src, f).not.toMatch(/dangerouslySetInnerHTML|innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
-      expect(src, f).not.toMatch(/<img[\s>]/);
+      // the one exception: MermaidBlock shows its own generated SVG through a blob: URL (ADR-017); the author controls no address
+      if (f.endsWith('MermaidBlock.tsx')) expect(src, f).not.toMatch(/src=["'{]\s*["']?(https?:|\/\/)/);
+      else expect(src, f).not.toMatch(/<img[\s>]/);
       expect(src, f).not.toMatch(/createElement\(['"]img['"]\)/);
       expect(src, f).not.toMatch(/srcdoc|setHTML|DOMParser|new Image\(|<link[\s>]|<iframe|<object\s|<embed\s|\bping=|createContextualFragment/);
     }

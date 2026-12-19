@@ -7,6 +7,7 @@ import { Hint } from '../../ui/Hint';
 import { IconEyeOff, IconKey, IconLock, IconRefresh } from '../../ui/Icons';
 import { PinPad } from '../../ui/PinPad';
 import { PasskeyFlow, PasskeyRow, usePasskeySupport } from './Passkey';
+import { pk } from './strings';
 import { Pad, Row, SwitchRow, Tile } from './ui';
 
 type Action = 'set' | 'change' | 'switch' | 'off';
@@ -18,6 +19,11 @@ export function problemText(e: unknown, current: LockKind): string {
   if (f?.kind === 'wrong') return t(current === 'pin' ? 'pin.wrong' : 'lock.wrong');
   if (f) return t('lock.wait', { time: formatWait(f.until - Date.now()) });
   if (e instanceof EngineError && e.code === 'BAD_ARGUMENT' && e.data?.reason === 'trivial') return t('pin.trivial');
+  if (e instanceof EngineError && e.code === 'BAD_ARGUMENT') {
+    if (e.data?.reason === 'pass-short') return pk('passShort');
+    if (e.data?.reason === 'pass-common' || e.data?.reason === 'pass-repeat') return pk('passWeak');
+    if (e.data?.reason === 'needs-passphrase') return pk('passkeyPin');
+  }
   return t('on.err.generic');
 }
 
@@ -63,7 +69,7 @@ export function PinSetup({ onDone, onFail }: { onDone: (pin: string) => Promise<
   );
 }
 
-export function PassSecret({ label, placeholder, autocomplete, autofocus, submitLabel, onSubmit, onFail }: { label: string; placeholder: string; autocomplete: string; autofocus?: boolean; submitLabel: string; onSubmit: (s: string) => Promise<void>; onFail: (e: unknown) => string }) {
+export function PassSecret({ label, placeholder, autocomplete, autofocus, submitLabel, onSubmit, onFail, hint }: { hint?: boolean; label: string; placeholder: string; autocomplete: string; autofocus?: boolean; submitLabel: string; onSubmit: (s: string) => Promise<void>; onFail: (e: unknown) => string }) {
   const [v, setV] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
@@ -79,6 +85,7 @@ export function PassSecret({ label, placeholder, autocomplete, autofocus, submit
       }}
     >
       <input class="input" type="password" autocomplete={autocomplete} aria-label={label} placeholder={placeholder} autofocus={autofocus} value={v} onInput={(e) => setV((e.target as HTMLInputElement).value)} />
+      {hint && <p class="sg-note">{pk('passMin')}</p>}
       {err && <p class="error" role="alert">{err}</p>}
       <button type="submit" class="btn primary" disabled={busy || !v}>
         {submitLabel}
@@ -171,7 +178,7 @@ export function AppLock() {
     const fail = (e: unknown) => problemText(e, current);
     return (
       <Pad class="stack">
-        {target === 'pin' ? <PinSetup onDone={save} onFail={fail} /> : <PassSecret label={t('lock.new')} placeholder={t('lock.new')} autocomplete="new-password" autofocus submitLabel={t('common.save')} onSubmit={save} onFail={fail} />}
+        {target === 'pin' ? <PinSetup onDone={save} onFail={fail} /> : <PassSecret label={t('lock.new')} placeholder={t('lock.new')} autocomplete="new-password" hint autofocus submitLabel={t('common.save')} onSubmit={save} onFail={fail} />}
         {cancel}
       </Pad>
     );
@@ -192,6 +199,7 @@ export function AppLock() {
         <Row label={t('pin.set')} chevron onClick={() => start('set', 'pin')} />
         <Row label={t('lock.set')} chevron onClick={() => start('set', 'passphrase')} />
         <p class="sg-note">{t('lock.pin.hint')}</p>
+        <PasskeyRow enrolled={false} support={support} needLock="off" onOpen={() => undefined} />
       </>
     );
   }
@@ -200,7 +208,7 @@ export function AppLock() {
       {head}
       <Row icon={IconKey} tone="blue" label={t(current === 'pin' ? 'pin.change' : 'lock.change')} chevron onClick={() => start('change')} />
       <Row icon={IconRefresh} tone="blue" label={t(current === 'pin' ? 'lock.switch.pass' : 'lock.switch.pin')} chevron onClick={() => start('switch')} />
-      <PasskeyRow enrolled={engine.appLockPasskey === true} support={support} onOpen={() => setPasskey(true)} />
+      <PasskeyRow enrolled={engine.appLockPasskey === true} support={support} needLock={current === 'pin' ? 'pin' : undefined} onOpen={() => setPasskey(true)} />
       <Row icon={IconLock} tone="orange" label={t('lock.now')} onClick={() => void engine.lock()} />
       <EraseToggle />
       <Row icon={IconEyeOff} tone="red" danger label={t('lock.off')} onClick={() => start('off')} />

@@ -7,6 +7,7 @@ import type { ComponentChildren } from 'preact';
 import { useState } from 'preact/hooks';
 import { t } from '../../../i18n';
 import { cs } from '../../cards/ui/strings';
+import { MermaidBlock } from '../MermaidBlock';
 import { type Block, type Inline, parseMarkdown, plainOf } from './parse';
 
 /**
@@ -132,7 +133,7 @@ export function renderBlocks(list: readonly Block[], root?: { current: HTMLEleme
           </p>
         );
       case 'code':
-        return <CodeBlock key={i} lang={b.lang} s={b.s} />;
+        return b.lang === 'mermaid' ? <MermaidBlock key={i} s={b.s} code={<CodeBlock lang={b.lang} s={b.s} />} /> : <CodeBlock key={i} lang={b.lang} s={b.s} />;
       case 'quote':
         return (
           <blockquote key={i} class={`md-q${cv}`}>

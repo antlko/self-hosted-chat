@@ -140,6 +140,8 @@ func (s *Service) Mount(mux *http.ServeMux, guard Guard) {
 	mux.Handle("GET /api/media/{id}/state", guard(s.state))
 	mux.Handle("GET /api/media/{id}", guard(s.download))
 	mux.Handle("DELETE /api/media/{id}", guard(s.remove))
+	mux.Handle("POST /api/media/{id}/ref", guard(s.addRef))
+	mux.Handle("DELETE /api/media/{id}/ref", guard(s.delRef))
 }
 
 // MaxCiphertext is the largest accepted ciphertext for the configured plaintext cap.
@@ -223,6 +225,94 @@ func isMember(ctx context.Context, p *pgxpool.Pool, chat, user string) (bool, er
 	var ok bool
 	err := p.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM chat_members WHERE chat_id=$1 AND user_id=$2 AND left_at IS NULL)`, chat, user).Scan(&ok)
 	return ok, err
+}
+
+// canRead: the user is an active member of the blob's own chat or of any chat that holds a ref to it.
+func (s *Service) canRead(ctx context.Context, id, user string) (bool, error) {
+	var ok bool
+	err := s.o.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM chat_members cm WHERE cm.user_id=$2 AND cm.left_at IS NULL
+		AND cm.chat_id IN (SELECT chat_id FROM media WHERE id=$1 UNION SELECT chat_id FROM media_refs WHERE media_id=$1))`, id, user).Scan(&ok)
+	return ok, err
+}
+
+func (s *Service) hasRefs(ctx context.Context, id string) (bool, error) {
+	var ok bool
+	err := s.o.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM media_refs WHERE media_id=$1)`, id).Scan(&ok)
+	return ok, err
+}
+
+// addRef (POST /api/media/{id}/ref?chat=<uuid>) lets the chat get the blob without a re-upload (forward by reference). The caller must be an
+// active member of the target chat AND able to read the blob already; anything else (unknown blob, not complete, no membership) is 404, so
+// ids cannot be probed. An expired big file is 410 (the client falls back to "no longer on the server"). Idempotent: 204.
+func (s *Service) addRef(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	id, ok := store.NormUUID(r.PathValue("id"))
+	chat, ok2 := store.NormUUID(r.URL.Query().Get("chat"))
+	if !ok || !ok2 {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	ctx := r.Context()
+	rw, exists, err := s.get(ctx, id)
+	if err != nil {
+		internal(w, err)
+		return
+	}
+	if !exists || !rw.complete {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	src, err := s.canRead(ctx, id, p.UserID)
+	if err != nil {
+		internal(w, err)
+		return
+	}
+	dst, err := isMember(ctx, s.o.Pool, chat, p.UserID)
+	if err != nil {
+		internal(w, err)
+		return
+	}
+	if !src || !dst {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	if rw.big && (rw.expired || rw.expiresAt != nil && !rw.expiresAt.After(s.o.Now())) {
+		writeErr(w, http.StatusGone, "expired")
+		return
+	}
+	unlock := s.lock(id)
+	defer unlock()
+	if _, err := os.Stat(s.path(id)); err != nil { // purged between the checks (the purge holds the same lock)
+		writeErr(w, http.StatusGone, "expired")
+		return
+	}
+	if rw.chatID != chat {
+		if _, err := s.o.Pool.Exec(ctx, `INSERT INTO media_refs(media_id,chat_id,created_by,created_at) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`, id, chat, p.UserID, s.o.Now()); err != nil {
+			internal(w, err)
+			return
+		}
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// delRef (DELETE /api/media/{id}/ref?chat=) removes a ref the caller created (the forwarded message was deleted for everyone). Bytes stay while
+// any other chat holds the blob; the purge removes them later. Unknown or not the caller's: 404.
+func (s *Service) delRef(w http.ResponseWriter, r *http.Request, p store.Principal) {
+	id, ok := store.NormUUID(r.PathValue("id"))
+	chat, ok2 := store.NormUUID(r.URL.Query().Get("chat"))
+	if !ok || !ok2 {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	tag, err := s.o.Pool.Exec(r.Context(), `DELETE FROM media_refs WHERE media_id=$1 AND chat_id=$2 AND created_by=$3`, id, chat, p.UserID)
+	if err != nil {
+		internal(w, err)
+		return
+	}
+	if tag.RowsAffected() == 0 {
+		writeErr(w, http.StatusNotFound, "not_found")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func qInt(r *http.Request, k string) (int64, bool) {
@@ -631,7 +721,7 @@ func (s *Service) download(w http.ResponseWriter, r *http.Request, p store.Princ
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
-	if mem, err := isMember(r.Context(), s.o.Pool, rw.chatID, p.UserID); err != nil {
+	if mem, err := s.canRead(r.Context(), id, p.UserID); err != nil {
 		internal(w, err)
 		return
 	} else if !mem {
@@ -682,6 +772,15 @@ func (s *Service) remove(w http.ResponseWriter, r *http.Request, p store.Princip
 		writeErr(w, http.StatusNotFound, "not_found")
 		return
 	}
+	// A blob that other chats hold by reference (forwards) is never dropped on one message's deletion: the server cannot tell which message
+	// a delete belongs to. The purge removes it once no chat holds it any more; refs go through DELETE /api/media/{id}/ref.
+	if has, err := s.hasRefs(r.Context(), id); err != nil {
+		internal(w, err)
+		return
+	} else if has {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	// `?msg=deleted`: the uploader deleted the message that referenced the blob for everyone, so the window (which only protects a blob a
 	// message may still reference, e.g. against a stray upload cancel) does not apply. Still the uploader only; the server cannot verify the claim.
 	if rw.complete && rw.completedAt != nil && s.o.Now().Sub(*rw.completedAt) > refWindow && r.URL.Query().Get("msg") != "deleted" {
@@ -722,12 +821,20 @@ func (s *Service) Maintain(ctx context.Context, retentionDays int) (Result, erro
 		return res, err
 	}
 	cutoff := now.Add(-time.Duration(retentionDays) * 24 * time.Hour)
-	rows, err := s.o.Pool.Query(ctx, `SELECT m.id::text, m.complete FROM media m WHERE
-		(NOT EXISTS (SELECT 1 FROM chats c WHERE c.id=m.chat_id))
+	// A blob is held by its own chat (m.chat_id, since m.created_at) and by every media_refs chat (since the ref was made). It goes when no holder is
+	// live: a holder is live while its chat exists AND (it is younger than the retention window, OR a message was created within refWindow after it,
+	// OR an undelivered message was created since it). Same heuristic as before, applied per holder.
+	rows, err := s.o.Pool.Query(ctx, `WITH h AS (
+			SELECT m.id AS mid, m.chat_id AS cid, m.created_at AS at FROM media m
+			UNION ALL SELECT r.media_id, r.chat_id, r.created_at FROM media_refs r)
+		SELECT m.id::text, m.complete FROM media m WHERE
+		(NOT EXISTS (SELECT 1 FROM h JOIN chats c ON c.id=h.cid WHERE h.mid=m.id))
 		OR (m.complete AND m.completed_at < $1
-			AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.chat_id=m.chat_id AND x.created_at >= m.created_at AND x.created_at < m.created_at + $3::interval)
-			AND NOT EXISTS (SELECT 1 FROM messages x WHERE x.chat_id=m.chat_id AND x.created_at >= m.created_at
-				AND x.seq > COALESCE((SELECT min(delivered_seq) FROM chat_members WHERE chat_id=m.chat_id AND left_at IS NULL), 0)))
+			AND NOT EXISTS (SELECT 1 FROM h JOIN chats c ON c.id=h.cid WHERE h.mid=m.id AND (
+				h.at >= $1
+				OR EXISTS (SELECT 1 FROM messages x WHERE x.chat_id=h.cid AND x.created_at >= h.at AND x.created_at < h.at + $3::interval)
+				OR EXISTS (SELECT 1 FROM messages x WHERE x.chat_id=h.cid AND x.created_at >= h.at
+					AND x.seq > COALESCE((SELECT min(delivered_seq) FROM chat_members WHERE chat_id=h.cid AND left_at IS NULL), 0)))))
 		OR (NOT m.complete AND m.updated_at < $2)
 		LIMIT 5000`, cutoff.Add(-24*time.Hour), now.Add(-StaleUpload), fmt.Sprintf("%d seconds", int(refWindow.Seconds())))
 	if err != nil {
@@ -754,6 +861,10 @@ func (s *Service) Maintain(ctx context.Context, retentionDays int) (Result, erro
 		func() {
 			unlock := s.lock(c.id)
 			defer unlock()
+			var fresh bool // a ref made after the candidate query ran (forward by reference) keeps the blob
+			if err := s.o.Pool.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM media_refs WHERE media_id=$1 AND created_at >= $2)`, c.id, now).Scan(&fresh); err != nil || fresh {
+				return
+			}
 			if err := s.drop(ctx, c.id); err != nil {
 				slog.Error("media purge", "err", err)
 				return

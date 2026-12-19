@@ -39,16 +39,18 @@ export function usePasskeySupport(): PasskeySupport | null {
 const code = (e: unknown): string | undefined => (e instanceof EngineError ? e.code : undefined);
 
 /** The row in the App lock group: Passkey, with the honest hint beside it (outside the button, like a switch row). */
-export function PasskeyRow({ enrolled, support, onOpen }: { enrolled: boolean; support: PasskeySupport | null; onOpen: () => void }) {
+export function PasskeyRow({ enrolled, support, needLock, onOpen }: { enrolled: boolean; support: PasskeySupport | null; needLock?: 'off' | 'pin'; onOpen: () => void }) {
   const blocked = support === 'no';
   const why = blocked ? engine.passkeyProbeReason() : '';
+  // a passkey needs a passphrase lock: with no lock, or a PIN, the row shows why it is off (an already enrolled passkey stays removable via the PIN row)
+  const off = needLock === 'off' || (needLock === 'pin' && !enrolled);
   return (
     <div class="srow-wrap">
-      <button type="button" class="srow" disabled={blocked} onClick={onOpen}>
+      <button type="button" class="srow" disabled={blocked || off} onClick={onOpen}>
         <Tile icon={IconPasskey} tone="blue" />
         <span class="srow-main">
           <span class="srow-label">{pk('row')}</span>
-          <span class={`srow-sub${blocked ? ' pk-warn' : ''}`}>{blocked ? `${pk('unsupported')}${why ? ` (${why})` : ''}` : pk('sub')}</span>
+          <span class={`srow-sub${blocked || off ? ' pk-warn' : ''}`}>{off ? pk(needLock === 'pin' ? 'needPassPin' : 'needPass') : blocked ? `${pk('unsupported')}${why ? ` (${why})` : ''}` : pk('sub')}</span>
         </span>
         {enrolled && <span class="srow-val">{pk('on')}</span>}
         <IconChevron class="srow-chev" />

@@ -1,6 +1,6 @@
 /**
  * Forward: chat picker (full-screen layer) and the send. Text goes through the public `engine.sendText(..., {fwd})`; attachments are
- * re-encrypted and re-uploaded (forwardMedia.ts). The body carries only `fwd: {name}`: a snapshot of the ORIGINAL sender's display name,
+ * forwarded by reference (same blob and key, a server-side ref per target chat; re-uploaded only when the blob is gone, forwardMedia.ts). The body carries only `fwd: {name}`: a snapshot of the ORIGINAL sender's display name,
  * never an id (docs/PROTOCOL.md 5b, docs/SECURITY.md). Archived chats are listed after the others; closed chats are not listed;
  * chats waiting for a key-change decision are shown disabled.
  */

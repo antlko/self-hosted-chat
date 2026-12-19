@@ -12,21 +12,24 @@ import { pk, type PasskeyKey } from './strings';
 import { Settings } from './Settings';
 
 class Fake {
-  secret = '482915';
+  secret = 'a long enough passphrase';
+  kind: 'pin' | 'passphrase' = 'passphrase';
   passkey = false;
   support: 'yes' | 'no' | 'unknown' = 'yes';
   finishImpl: () => Promise<void> = async () => undefined;
   calls: string[] = [];
   me = { userId: 'u', deviceId: 'd', role: 'user', fingerprint: 'ab'.repeat(16) };
   appLockEnabled = true;
-  appLockKind = 'pin' as const;
+  get appLockKind() {
+    return this.kind;
+  }
   get appLockPasskey() {
     return this.passkey;
   }
   getProfile = async () => ({ name: '' });
   getShowPresence = async () => true;
   listInvites = async () => [];
-  lockStatus = async () => ({ enabled: true, kind: 'pin', failures: 0, nextAllowedAt: 0, eraseAfter10: false, passkey: this.passkey });
+  lockStatus = async () => ({ enabled: true, kind: this.kind, failures: 0, nextAllowedAt: 0, eraseAfter10: false, passkey: this.passkey });
   passkeySupport = async () => this.support;
   passkeyProbeReason = () => 'because';
   async beginPasskeyEnroll(s: string) {
@@ -50,8 +53,9 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-const tap = (digits: string) => {
-  for (const d of digits) fireEvent.click(screen.getByRole('button', { name: d }));
+const tap = (secret: string) => {
+  fireEvent.input(screen.getByLabelText('Passphrase'), { target: { value: secret } });
+  fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 };
 const rowBtn = () => screen.getByRole('button', { name: /^Passkey/ }) as HTMLButtonElement;
 const btn = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }));
@@ -59,23 +63,40 @@ const openCreate = async () => {
   render(<Settings />);
   await waitFor(() => expect(rowBtn().disabled).toBe(false));
   fireEvent.click(rowBtn());
-  tap('482915');
+  tap('a long enough passphrase');
   await waitFor(() => screen.getByRole('button', { name: 'Create passkey' }));
 };
 
 describe('Settings: passkey row', () => {
-  it('is not shown while the lock is off', () => {
+  it('is shown disabled, with the reason, while the lock is off', () => {
     fake.appLockEnabled = false;
     appLock.value = { enabled: false };
     render(<Settings />);
-    expect(screen.queryByRole('button', { name: /^Passkey/ })).toBeNull();
+    expect(rowBtn().disabled).toBe(true);
+    expect(screen.getByText('Set a password first to use a passkey')).toBeTruthy();
+  });
+
+  it('is disabled with a PIN lock and says to switch to a password', async () => {
+    fake.kind = 'pin';
+    render(<Settings />);
+    await waitFor(() => expect(rowBtn().disabled).toBe(true));
+    expect(screen.getByText('Passkey works with a password, not a PIN. Switch to a password first')).toBeTruthy();
+  });
+
+  it('a PIN lock with an already enrolled passkey keeps the row open so it can be removed', async () => {
+    fake.kind = 'pin';
+    fake.passkey = true;
+    render(<Settings />);
+    await waitFor(() => expect(rowBtn().disabled).toBe(false));
+    fireEvent.click(rowBtn());
+    expect(screen.getByRole('button', { name: 'Remove passkey' })).toBeTruthy();
   });
 
   it('sits right after the PIN rows and shows the sub-text', async () => {
     render(<Settings />);
     const names = screen.getAllByRole('button').map((b) => b.textContent ?? '');
     const i = names.findIndex((n) => n.startsWith('Passkey'));
-    expect(names[i - 1]).toBe('Switch to passphrase');
+    expect(names[i - 1]).toBe('Switch to PIN');
     expect(names[i]).toContain('Unlock with Face ID, Touch ID or your device passcode');
     expect(screen.getByText(/A passkey makes unlocking quick/)).toBeTruthy();
   });
@@ -91,15 +112,15 @@ describe('Settings: passkey row', () => {
     render(<Settings />);
     await waitFor(() => expect(rowBtn().disabled).toBe(false));
     fireEvent.click(rowBtn());
-    tap('111222');
-    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Wrong PIN'));
+    tap('wrong one wrong one');
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Wrong passphrase'));
     expect(fake.finishPasskeyEnroll).not.toHaveBeenCalled();
     expect(screen.queryByRole('button', { name: 'Create passkey' })).toBeNull();
   });
 
   it('enrol: PIN, then the Create button calls finish straight from the tap; the row shows On', async () => {
     await openCreate();
-    expect(fake.calls).toEqual(['begin:482915']);
+    expect(fake.calls).toEqual(['begin:a long enough passphrase']);
     btn('Create passkey');
     expect(fake.finishPasskeyEnroll).toHaveBeenCalledTimes(1); // synchronously inside the click
     await waitFor(() => expect(screen.getByRole('button', { name: /^Passkey/ })).toBeTruthy());
@@ -137,7 +158,7 @@ describe('Settings: passkey row', () => {
       await openCreate();
       vi.advanceTimersByTime(116_000);
       await waitFor(() => screen.getByText(/took too long/));
-      expect(screen.getByText('Enter your current PIN')).toBeTruthy();
+      expect(screen.getByLabelText('Passphrase')).toBeTruthy();
     } finally {
       vi.useRealTimers();
     }
@@ -164,13 +185,13 @@ describe('Settings: passkey row', () => {
     await waitFor(() => expect(rowBtn().disabled).toBe(false));
     fireEvent.click(rowBtn());
     btn('Replace passkey');
-    expect(screen.getByText('Enter your current PIN')).toBeTruthy();
+    expect(screen.getByLabelText('Passphrase')).toBeTruthy();
   });
 });
 
 describe('passkey strings', () => {
   it('exist in en, ru and uk, and ru/uk are translated', () => {
-    const keys = ['row', 'sub', 'on', 'unsupported', 'hint', 'createTitle', 'createBody', 'create', 'cancelled', 'expired', 'failed', 'manageBody', 'replace', 'remove', 'removeAsk', 'removeYes', 'added', 'removed', 'unlock', 'unlockFailed'] as PasskeyKey[];
+    const keys = ['needPass', 'needPassPin', 'passMin', 'passShort', 'passWeak', 'passkeyPin', 'row', 'sub', 'on', 'unsupported', 'hint', 'createTitle', 'createBody', 'create', 'cancelled', 'expired', 'failed', 'manageBody', 'replace', 'remove', 'removeAsk', 'removeYes', 'added', 'removed', 'unlock', 'unlockFailed'] as PasskeyKey[];
     const text = (l: 'en' | 'ru' | 'uk') => {
       lang.value = l;
       return keys.map((k) => pk(k));

@@ -105,6 +105,14 @@ export class Sender {
     });
   }
 
+  /**
+   * Forward by reference: the attachments are already on the server (the caller registered a ref for this chat), so nothing is uploaded; the
+   * message with the same keys is queued directly. Resolves once it is in the outbox, rejects when the engine refuses it.
+   */
+  reference(chatId: string, body: PhotoBody | FileBody | VoiceBody | VnoteBody): Promise<unknown> {
+    return this.d.enqueue(chatId, body);
+  }
+
   private add(chatId: string, kind: SendView['kind'], items: Item[], o: { thumb?: string; bg?: string; count: number; name?: string; build: Build }): Record {
     const r = new Record(chatId, kind, items, o, this.d, (rec) => this.run(rec), () => this.forget(r));
     this.records.add(r);

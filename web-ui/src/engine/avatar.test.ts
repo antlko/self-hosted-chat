@@ -101,7 +101,7 @@ describe('profile body decoding', () => {
 async function boot(store: MemoryStore = new MemoryStore(), lock = false) {
   const be = new FakeBackend();
   const e = await Engine.create({ store, baseUrl: 'http://fake', origin: 'http://fake', fetch: be.fetch, webSocket: be.webSocket, env: new ManualEnv(), storage: null, allowUnlockedSingleTab: true, ackDebounceMs: 5, lockIterations: 1000, minIterations: 1000 });
-  await e.onboard({ setupToken: 't', displayName: 'Me', ...(lock ? { appLock: { passphrase: 'pw' } } : {}) });
+  await e.onboard({ setupToken: 't', displayName: 'Me', ...(lock ? { appLock: { passphrase: 'pw pw pw pw pw pw' } } : {}) });
   const chatId = await e.createChat('group', 'G');
   await e.start();
   await until('online', () => e.connectionState === 'connected');
@@ -242,7 +242,7 @@ describe('avatars sealed at rest', () => {
     // survives a lock/unlock round trip (reloaded from the sealed record), together with the name; name-only contacts still open
     await e.lock();
     await expect(e.internals.ctx.store.listContacts()).rejects.toMatchObject({ code: 'LOCKED' }); // the photo is not readable without the LDK
-    await e.unlock('pw');
+    await e.unlock('pw pw pw pw pw pw');
     expect(avatarOf(e, chatId, peer.userId)).toBe(A);
     expect(e.getChat(chatId)!.members.find((m) => m.userId === peer.userId)!.name).toBe('Pia');
     expect(await e.getProfile()).toEqual({ name: 'Me', avatar: A });
@@ -263,7 +263,7 @@ describe('avatars sealed at rest', () => {
     const peer = await addPeer(e, chatId);
     await e.internals.ctx.chatsvc.applyProfile(peer.userId, 'Old Style'); // no avatar: stored in the original format
     await e.lock();
-    await e.unlock('pw');
+    await e.unlock('pw pw pw pw pw pw');
     const m = e.getChat(chatId)!.members.find((x) => x.userId === peer.userId)!;
     expect(m.name).toBe('Old Style');
     expect(m.avatar).toBeUndefined();
