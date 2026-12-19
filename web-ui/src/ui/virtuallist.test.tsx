@@ -9,6 +9,9 @@ const items = Array.from({ length: 200 }, (_, i) => ({ k: `r${i}`, hdr: i % 50 =
 let restore: (() => void)[] = [];
 /** Extra content height (an image that finished loading below the fold of the first layout). */
 let extra = 0;
+/** Rows from `shiftFrom` on sit `shiftBy` px lower (a row above them grew). */
+let shiftFrom = Infinity;
+let shiftBy = 0;
 
 beforeEach(() => {
   const def = (proto: object, name: string, get: (this: HTMLElement) => number) => {
@@ -17,7 +20,7 @@ beforeEach(() => {
     restore.push(() => (old ? Object.defineProperty(proto, name, old) : delete (proto as Record<string, unknown>)[name]));
   };
   const idx = (el: HTMLElement) => Number(el.dataset.k?.slice(1));
-  def(HTMLElement.prototype, 'offsetTop', function () { return el(this) ? idx(this) * ROW : 0; });
+  def(HTMLElement.prototype, 'offsetTop', function () { return el(this) ? idx(this) * ROW + (idx(this) >= shiftFrom ? shiftBy : 0) : 0; });
   def(HTMLElement.prototype, 'offsetHeight', function () { return el(this) ? ROW : 0; });
   def(Element.prototype, 'clientHeight', function () { return this.classList.contains('vl') ? clientH : 0; });
   def(Element.prototype, 'scrollHeight', function () { return this.classList.contains('vl') ? items.length * ROW + extra : 0; });
@@ -25,6 +28,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   extra = 0;
+  shiftFrom = Infinity;
+  shiftBy = 0;
   restore.forEach((f) => f());
   restore = [];
   vi.unstubAllGlobals();
@@ -122,6 +127,22 @@ describe('VirtualList (plain list: every item in the DOM, scroll position only w
     window.dispatchEvent(new Event('resize'));
     await tick();
     expect(v.top()).toBe(3000);
+  });
+
+  it('without native anchoring a layout shift above the anchor is corrected by the shift itself: a scroll the list has not seen yet is not rewound', async () => {
+    const cbs: (() => void)[] = [];
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: () => void) { cbs.push(cb); } observe() {} disconnect() {} });
+    const v = await mount();
+    await v.scrollEvent(3000); // anchor recorded here: row r30 at the top
+    expect(v.el.hasAttribute('data-noanchor')).toBe(true);
+    // momentum moved the list on (scrollTop already 5000) but its scroll event has not been dispatched yet; then a row above the viewport grew
+    shiftFrom = 30;
+    shiftBy = 60;
+    let wrote: number | null = null;
+    Object.defineProperty(Element.prototype, 'scrollTop', { configurable: true, get: () => 5000, set: (x: number) => { wrote = x; } });
+    cbs.forEach((f) => f());
+    await tick();
+    expect(wrote).toBe(5060); // old behaviour (stale screen offset): 3060, a 2000 px jump back
   });
 
   it('a scroll event caused by layout (content height changed, no user input) does not un-stick the list', async () => {

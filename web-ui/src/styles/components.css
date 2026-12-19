@@ -486,6 +486,13 @@ h4.section .hint {
 .vl-row:has(.pb, .vn-disc) {
   content-visibility: visible;
 }
+/* No scroll anchoring (Safari): an estimated row grows when it is first drawn and the content under it jumps. Lay every row out instead. */
+.vl[data-noanchor] {
+  overflow-anchor: none; /* the list corrects layout shifts itself (a browser that anchors only partly would be applied twice) */
+}
+.vl[data-noanchor] .vl-row {
+  content-visibility: visible;
+}
 .vl-row.vl-hdr {
   content-visibility: visible;
   overflow-anchor: none;

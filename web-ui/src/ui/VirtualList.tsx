@@ -58,7 +58,13 @@ const INPUT_MS = 400;
 /** The floating day pill fades out this long after the last user scroll event. */
 const FLOAT_MS = 1000;
 
-const nativeAnchoring = (): boolean => typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto');
+/**
+ * Chromium / Firefox anchor natively. WebKit is treated as not anchoring even where it reports the property: measured in a WebKit build that
+ * answers `CSS.supports('overflow-anchor', 'auto')` true, scrolling up through estimated rows still shifted the content by up to 290 px per
+ * frame (Chromium: none), so the list does the job itself there (and the CSS turns the browser's off: `.vl[data-noanchor]`).
+ */
+const nativeAnchoring = (): boolean =>
+  typeof CSS !== 'undefined' && typeof CSS.supports === 'function' && CSS.supports('overflow-anchor', 'auto') && !(typeof navigator !== 'undefined' && /^Apple/.test(navigator.vendor));
 
 interface S {
   stuck: boolean;
@@ -68,6 +74,8 @@ interface S {
   expect: number | null;
   anchorKey: string | null;
   anchorOff: number;
+  /** offsetTop of the anchor row when it was recorded: the layout shift since then = the correction in browsers without native anchoring. */
+  anchorTop: number;
   lastScroll: number;
   /** A smooth scroll to the bottom is running: the list is still "stuck" although it is not at the bottom yet. */
   smooth: boolean;
@@ -98,6 +106,7 @@ export function VirtualList<T>(props: VListProps<T>) {
       expect: null,
       anchorKey: null,
       anchorOff: 0,
+      anchorTop: 0,
       lastScroll: 0,
       smooth: false,
       rows: [],
@@ -191,6 +200,7 @@ export function VirtualList<T>(props: VListProps<T>) {
     if (first) {
       s.anchorKey = first.dataset.k!;
       s.anchorOff = first.offsetTop - el.scrollTop;
+      s.anchorTop = first.offsetTop;
     } else s.anchorKey = null;
   }
 
@@ -200,7 +210,10 @@ export function VirtualList<T>(props: VListProps<T>) {
     if (!row) return;
     const running = performance.now() - s.lastScroll < SCROLLING_MS;
     if (running && nativeAnchoring() && el.scrollTop > 2) return; // the browser anchors; a write now would fight the gesture
-    const diff = row.offsetTop - el.scrollTop - s.anchorOff;
+    // native anchoring already moved scrollTop: what is left is the difference to the recorded screen offset. Without it the correction is the
+    // layout shift of the anchor row itself: independent of scrollTop, so a scroll the list has not seen yet (the scroll event is dispatched
+    // after the layout / scroll position moved) is never rewound by a stale screen offset.
+    const diff = nativeAnchoring() ? row.offsetTop - el.scrollTop - s.anchorOff : row.offsetTop - s.anchorTop;
     if (Math.abs(diff) >= 1) write(el, el.scrollTop + diff);
   }
 
@@ -411,7 +424,7 @@ export function VirtualList<T>(props: VListProps<T>) {
   }
   return (
     <>
-      <div class={`vl ${props.class ?? ''}`} ref={scroller} role="list" aria-label={props.label}>
+      <div class={`vl ${props.class ?? ''}`} ref={scroller} role="list" aria-label={props.label} data-noanchor={nativeAnchoring() ? undefined : ''}>
         <div class="vl-inner">
           {days.map((d) => (
             <div key={d.key} class="vl-day">
